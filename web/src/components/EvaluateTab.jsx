@@ -44,7 +44,7 @@ export function ResultView({ r, mode }) {
 
 const KINDS = [["prompt", "Prompt"], ["shell", "Shell command"], ["file_read", "File read (a path)"], ["mcp_call", "MCP call (server tool input)"], ["tool_result", "Tool result"]];
 
-export default function EvaluateTab({ story, mode, config, resetSignal }) {
+export default function EvaluateTab({ story, mode, config, resetSignal, onRun = null }) {
   const [agent, setAgent] = useState(story.agents[0].id);
   const [scenario, setScenario] = useState(story.scenarios[0].id);
   const [custom, setCustom] = useState({ kind: "prompt", text: "" });
@@ -62,11 +62,11 @@ export default function EvaluateTab({ story, mode, config, resetSignal }) {
     const body = { mode, agent, vertical: story.vertical, config, ...(c ? { custom: c } : { scenario }) };
     postJson("/api/evaluate", body).then(({ ok, body: b }) => {
       if (mine !== seq.current) return;
-      if (ok) { setRes(b); setError(null); getJson("/api/audit").then((j) => { if (mine === seq.current) setAudit(j.audit); }, () => {}); } else { setRes(null); setError(`${b.error}: ${b.detail || ""}`); }
+      if (ok) { setRes(b); onRun?.(b); setError(null); getJson("/api/audit").then((j) => { if (mine === seq.current) setAudit(j.audit); }, () => {}); } else { setRes(null); onRun?.(null); setError(`${b.error}: ${b.detail || ""}`); }
     }, () => { if (mine === seq.current) setError("request failed"); });
   }, [mode, agent, scenario, story.vertical, config]);
 
-  useEffect(() => { setRes(null); if (!customOn) run(null); }, [run, customOn, resetSignal]);
+  useEffect(() => { setRes(null); onRun?.(null); if (!customOn) run(null); }, [run, customOn, resetSignal]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setAudit([]); }, [resetSignal]);
 
   return (
