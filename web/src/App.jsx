@@ -42,7 +42,7 @@ function initialFont() {
 }
 
 export default function App() {
-  const [vertical, setVertical] = useState("finance");
+  const [vertical, setVertical] = useState("airlines");
   const [story, setStory] = useState(null);
   const [mode, setModeState] = useState(null);
   const [config, setConfig] = useState(null);
@@ -123,7 +123,7 @@ export default function App() {
         </nav>
         <TopMenu
           mode={{ value: mode === "real" || mode === "live" ? "real" : "mock", onChange: switchSource, realAvailable, realHint: realWhy }}
-          vertical={{ value: vertical, onChange: setVertical, options: story ? story.verticals : ["finance"] }}
+          vertical={{ value: vertical, onChange: setVertical, options: story ? story.verticals : ["airlines"] }}
           theme={{ value: theme, onChange: pickTheme }}
           fontSize={{ value: fontStep, onChange: setFontStep }}
           present={{ active: presenter, onToggle: () => setPresenter((v) => !v) }}

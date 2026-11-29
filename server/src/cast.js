@@ -1,5 +1,5 @@
 // {{token}} templating for the story data. customer.config.json (optional, git-ignored) overrides the default cast.
-// Tokens are filled from one of three vertical packs. A test fails on any token a pack does not define.
+// Tokens are filled from one of four vertical packs (airlines is the default). A test fails on any token a pack does not define.
 import fs from 'node:fs';
 import { scanHosts } from './safety.js';
 
@@ -10,6 +10,10 @@ const ID = /^[a-z0-9.-]{1,40}$/;
 // Everything a story needs per vertical: who the developer is, which repository and device, which internal MCP server, what the
 // risky actions look like. Only brand, agentId (the developer's account name) and host are overridable by customer.config.json.
 export const VERTICALS = {
+  airlines: {
+    castBrand: 'AirGuard Airlines', castAgentId: 'alice.chen', castHost: 'airguard', castDevice: 'LT-5530', castRepo: 'reservations-api',
+    castMcp: 'itinerary-mcp', castSecretLabel: 'PSS gateway key', castTestCmd: 'npm test -- reservations', castCleanDir: 'reservations-cache',
+  },
   finance: {
     castBrand: 'Fabrikam Bank', castAgentId: 'maya.chen', castHost: 'fabrikam', castDevice: 'LT-4821', castRepo: 'payments-ledger',
     castMcp: 'ledger-mcp', castSecretLabel: 'payments gateway key', castTestCmd: 'npm test -- ledger', castCleanDir: 'ledger-cache',
@@ -23,7 +27,7 @@ export const VERTICALS = {
     castMcp: 'orders-mcp', castSecretLabel: 'checkout API key', castTestCmd: 'npm test -- checkout', castCleanDir: 'storefront-cache',
   },
 };
-export const DEFAULT_VERTICAL = 'finance';
+export const DEFAULT_VERTICAL = 'airlines';
 export const DEFAULT_CAST = VERTICALS[DEFAULT_VERTICAL];
 
 export const unfilled = (text, cast) => [...String(text).matchAll(TOKEN)].map((m) => m[1]).filter((k) => !Object.hasOwn(cast, k));

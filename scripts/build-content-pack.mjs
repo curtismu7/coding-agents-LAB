@@ -12,7 +12,7 @@ const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
 const UNV = 'Ping release claim, UNVERIFIED on our tenant.';
 
 export function buildPack() {
-  const story = buildStory(DEFAULT_CAST, 'finance');
+  const story = buildStory(DEFAULT_CAST, 'airlines');
   const sid = (n) => `S${String(n).padStart(2, '0')}`;
   const terms = {
     'secret-prompt': ['hook', 'native-response', 'secret-stop'], 'destructive-shell': ['hook', 'native-response', 'deterministic-rules'], 'shell-chain': ['alert-vs-block', 'audit-trail'],

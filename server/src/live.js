@@ -10,7 +10,7 @@ export const DEAD_GATEWAY = 'http://127.0.0.1:1/';
 
 const lines = (stderr, tag) => stderr.split('\n').filter((l) => l.startsWith(`${tag} `)).map((l) => { try { return JSON.parse(l.slice(tag.length + 1)); } catch { return null; } }).filter(Boolean);
 
-export function runHookScript({ agent, payload, certSubject, gateways, failClosed = false, vertical = 'finance', workspace = 'default', traceparent, timeoutMs = 3000, killAfterMs = 12000 }) {
+export function runHookScript({ agent, payload, certSubject, gateways, failClosed = false, vertical = 'airlines', workspace = 'default', traceparent, timeoutMs = 3000, killAfterMs = 12000 }) {
   return new Promise((resolve) => {
     const env = {
       LAB_GATEWAYS: gateways.join(','), LAB_FAIL_CLOSED: failClosed ? '1' : '0', LAB_DEVICE_CERT_SUBJECT: certSubject, LAB_VERTICAL: vertical,
