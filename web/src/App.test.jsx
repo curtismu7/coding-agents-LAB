@@ -39,6 +39,7 @@ const evaluate = async () => { await tab("Evaluate"); await screen.findByTestId(
 describe("shell", () => {
   it("says it is simulated and UNVERIFIED on every tab, in presenter mode too, and shows the mode", async () => {
     await mount();
+    expect(screen.getByTestId("vertical-select")).toHaveValue("airlines");
     expect(screen.getByTestId("banner")).toHaveTextContent(/MOCK mode/);
     expect(screen.getByTestId("mode")).toHaveTextContent("Mode: mock");
     // Standard app shell: the shell bar comes first, then main with the banner as its first child; the mode badge is in the bar.
@@ -151,7 +152,7 @@ describe("evaluate tab, Mock", () => {
     expect(screen.getByTestId("native-response")).toHaveTextContent('"decision": "block"');
     expect(screen.getByTestId("dialog")).toHaveAttribute("data-state", "denied");
     expect(screen.getByTestId("dialog")).toHaveTextContent(/never reaches the model provider|before it reaches the model provider/);
-    expect(screen.getByTestId("who")).toHaveTextContent("maya.chen@fabrikam.example");
+    expect(screen.getByTestId("who")).toHaveTextContent("alice.chen@airguard.example");
     expect(screen.getByTestId("channel-note")).toHaveTextContent(/documented/);
     expect(screen.getByTestId("scan-limit")).toHaveTextContent(/first 4000 and the last 4000/);
     expect(screen.getByTestId("cert")).toHaveTextContent("(MOCK)");
@@ -209,7 +210,7 @@ describe("evaluate tab, Mock", () => {
     await waitFor(() => expect(screen.getByTestId("verdict-word")).toHaveTextContent("ALERT"), T);
     expect(screen.getByTestId("dialog")).toHaveAttribute("data-state", "proceeds");
     await waitFor(() => expect(within(screen.getByTestId("audit")).getByText("ALERT-SHELL-CHAIN-EXFIL")).toBeInTheDocument(), T);
-    expect(within(screen.getByTestId("audit")).getAllByText("LT-4821").length).toBeGreaterThan(0);
+    expect(within(screen.getByTestId("audit")).getAllByText("LT-5530").length).toBeGreaterThan(0);
   }, 60000);
 
   it("your own action needs Live", async () => {

@@ -58,7 +58,7 @@ test('GET /api/info and /api/story: simulated, release 2026-11-02, UNVERIFIED, e
     assert.deepEqual(infoRest, { mode: 'mock', modes: ['mock', 'live', 'real'], simulated: true, release: '2026-11-02', unverified: true, realAvailable: false, source: 'mock' });
     assert.ok(typeof realReason === 'string' && realReason.includes('CODING_AGENTS_LAB_AIGATEWAY_URL'), 'the how-to names the key');
     assert.ok(!/Bearer\s+\S/.test(realReason), 'no value is shown');
-    for (const v of ['finance', 'health', 'retail']) {
+    for (const v of ['airlines', 'finance', 'health', 'retail']) {
       const j = await (await fetch(`${url}/api/story?vertical=${v}`)).json();
       assert.equal(j.vertical, v);
       assert.equal(j.scenarios.length, 7);
@@ -70,6 +70,13 @@ test('GET /api/info and /api/story: simulated, release 2026-11-02, UNVERIFIED, e
       assert.deepEqual(j.configFields.map((f) => f.name), ['Enabled', 'FailClosed', 'Agents', 'Gateways', 'AIGuard', 'AIIntent', 'Behaviour']);
       assert.match(j.certSubject, /MOCK/);
       assert.ok(!/https?:\/\/(?![^\s"]*\.(example|invalid))/.test(JSON.stringify(j.agents)), 'the story names no real URL; sources are in the README');
+    }
+    // No vertical given, or one the lab does not know: the airline default, without a crash.
+    for (const q of ['', '?vertical=nope', '?vertical=airline']) {
+      const j = await (await fetch(`${url}/api/story${q}`)).json();
+      assert.equal(j.vertical, 'airlines', q);
+      assert.equal(j.cast.castBrand, 'AirGuard Airlines', q);
+      assert.deepEqual(j.verticals, ['airlines', 'finance', 'health', 'retail']);
     }
   });
 });
@@ -172,7 +179,7 @@ test('gateway down: fail open proceeds and the gap list grows; FailClosed refuse
       assert.equal(closed.native.hookSpecificOutput.permissionDecision, 'deny');
       const gaps = (await (await fetch(`${url}/api/gaps`, { headers: { 'x-workspace': ws } })).json()).gaps;
       assert.deepEqual(gaps.map((g) => g.outcome), ['proceeded', 'refused'], mode);
-      assert.deepEqual([gaps[0].identity, gaps[0].device], ['maya.chen@fabrikam.example', 'LT-4821']);
+      assert.deepEqual([gaps[0].identity, gaps[0].device], ['alice.chen@airguard.example', 'LT-5530']);
     }
   });
 });

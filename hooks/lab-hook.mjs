@@ -59,7 +59,7 @@ async function ask(base, body) {
   if (!isLoopbackHost(u.hostname)) throw new Error(`not a loopback gateway: ${u.hostname}`);
   const r = await fetch(new URL('/api/hook', u), {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
-    headers: { 'content-type': 'application/json', origin: u.origin, traceparent, 'x-workspace': env.LAB_WORKSPACE || 'default', 'x-lab-vertical': env.LAB_VERTICAL || 'finance' },
+    headers: { 'content-type': 'application/json', origin: u.origin, traceparent, 'x-workspace': env.LAB_WORKSPACE || 'default', 'x-lab-vertical': env.LAB_VERTICAL || 'airlines' },
     body: JSON.stringify(body),
   });
   if (!r.ok) throw new Error(`gateway answered HTTP ${r.status}`);

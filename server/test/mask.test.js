@@ -206,7 +206,7 @@ test('masking leaves the lab\'s own text alone: agents, mock table, sources, sto
     for (const name of DIAGRAM_NAMES) same(`diagram ${name} ${vertical}`, buildDiagram(cast, name));
     same(`generated ${vertical}`, generateAll(defaultConfig(cast)));
   }
-  assert.equal(Object.keys(VERTICALS).length, 3);
+  assert.equal(Object.keys(VERTICALS).length, 4);
 });
 
 // ---------- the adapter itself: what the lab leaves alone (by shape, never by name alone), and the limits the README states ----------

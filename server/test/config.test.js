@@ -49,7 +49,7 @@ test('generated managed configuration: text only, parseable, carries the failure
   assert.equal(all.length, 6);
   for (const g of all) {
     assert.equal(typeof g.text, 'string');
-    assert.match(g.text, /--fail-closed/); assert.match(g.text, /tunnel-1\.fabrikam\.example/); assert.ok(g.bodyStatus === 'illustrative' && g.caveat);
+    assert.match(g.text, /--fail-closed/); assert.match(g.text, /tunnel-1\.airguard\.example/); assert.ok(g.bodyStatus === 'illustrative' && g.caveat);
     const jsonPart = g.text.slice(g.text.indexOf('{'), g.text.lastIndexOf('}') + 1);
     assert.doesNotThrow(() => JSON.parse(jsonPart), g.agent);
   }

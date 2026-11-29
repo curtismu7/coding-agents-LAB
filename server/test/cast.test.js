@@ -3,14 +3,42 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DEFAULT_CAST, VERTICALS, fill, fillDeep, loadCast, unfilled, verticalFrom } from '../src/cast.js';
-import { rawStory } from '../src/story.js';
-import { rawDiagram, DIAGRAM_NAMES } from '../src/diagramData.js';
+import { DEFAULT_CAST, DEFAULT_VERTICAL, VERTICALS, fill, fillDeep, loadCast, unfilled, verticalFrom } from '../src/cast.js';
+import { rawStory, buildStory } from '../src/story.js';
+import { rawDiagram, buildDiagram, DIAGRAM_NAMES } from '../src/diagramData.js';
+import { MOCK_TABLE } from '../src/mockTable.js';
+import { generateAll, defaultConfig } from '../src/codingConfig.js';
+import { mockCertSubject } from '../src/identity.js';
 import { SCENARIOS } from '../src/data.js';
 
-test('three vertical packs: finance, health, retail', () => {
-  assert.deepEqual(Object.keys(VERTICALS).sort(), ['finance', 'health', 'retail']);
-  assert.equal(verticalFrom('nope'), 'finance');
+test('four vertical packs: airlines (the default), finance, health, retail', () => {
+  assert.deepEqual(Object.keys(VERTICALS).sort(), ['airlines', 'finance', 'health', 'retail']);
+  assert.equal(DEFAULT_VERTICAL, 'airlines');
+  assert.equal(DEFAULT_CAST.castBrand, 'AirGuard Airlines');
+  assert.equal(DEFAULT_CAST.castHost, 'airguard');
+  assert.equal(verticalFrom('nope'), 'airlines', 'an unknown vertical id falls back to the airline default');
+  assert.equal(verticalFrom(undefined), 'airlines');
+  assert.equal(verticalFrom('finance'), 'finance', 'a saved finance or retail choice keeps working');
+  assert.equal(loadCast(null, 'retail').castBrand, 'Northwind Retail');
+  assert.equal(loadCast(null, 'nope').castBrand, 'AirGuard Airlines');
+});
+
+// The old brands (the three older packs, and the airline names this family has retired) never appear in the airline run.
+const OLD_BRANDS = /fabrikam|contoso|northwind|harbor|vellum|meridian|skyline air|tessera|maya\.chen|omar\.reyes|LT-4821|ledger|claims-|storefront/i;
+test('the airline run carries no old-brand wording: story, scenarios, diagrams, mock table and generated config', () => {
+  const cast = VERTICALS.airlines;
+  const rendered = JSON.stringify([
+    buildStory(cast, 'airlines'),
+    SCENARIOS.map((s) => fillDeep(s, cast)),
+    DIAGRAM_NAMES.map((n) => buildDiagram(cast, n)),
+    MOCK_TABLE.airlines,
+    generateAll(defaultConfig(cast)),
+    mockCertSubject(cast),
+  ]);
+  assert.match(rendered, /AirGuard Airlines/);
+  assert.match(rendered, /alice\.chen@airguard\.example/);
+  assert.doesNotMatch(rendered, OLD_BRANDS);
+  assert.ok(!rendered.includes('{{'));
 });
 
 test('every {{token}} in the story and diagram data is defined by every vertical pack', () => {
@@ -25,7 +53,7 @@ test('a test would catch an undefined token', () => {
 });
 
 test('fillDeep fills nested data and is not recursive (a very deep value does not overflow the stack)', () => {
-  assert.deepEqual(fillDeep({ a: ['{{castBrand}}', { b: '{{castHost}}' }], n: 1, z: null }, DEFAULT_CAST), { a: ['Fabrikam Bank', { b: 'fabrikam' }], n: 1, z: null });
+  assert.deepEqual(fillDeep({ a: ['{{castBrand}}', { b: '{{castHost}}' }], n: 1, z: null }, DEFAULT_CAST), { a: ['AirGuard Airlines', { b: 'airguard' }], n: 1, z: null });
   let deep = '{{castBrand}}'; for (let i = 0; i < 50_000; i++) deep = { x: deep };
   assert.ok(fillDeep(deep, DEFAULT_CAST));
 });
