@@ -48,6 +48,7 @@ export default function App() {
   const [config, setConfig] = useState(null);
   const [error, setError] = useState(null);
   const [tab, setTab] = useState(tabFromHash());
+  const [lastRun, setLastRun] = useState(null); // the evaluate tab's last run; the diagram tab shows its hops in the expanded boxes
   const [presenter, setPresenter] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [resetSignal, setResetSignal] = useState(0);
@@ -149,10 +150,10 @@ export default function App() {
                 </aside>
               )}
               {tab === "agents" && <AgentsTab story={story} />}
-              {tab === "evaluate" && <EvaluateTab key={vertical} story={story} mode={mode} config={config} resetSignal={resetSignal} />}
+              {tab === "evaluate" && <EvaluateTab key={vertical} story={story} mode={mode} config={config} resetSignal={resetSignal} onRun={setLastRun} />}
               {tab === "gateway" && <GatewayTab key={vertical} story={story} mode={mode} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
               {tab === "config" && <ConfigTab story={story} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
-              {tab === "diagram" && <DiagramTab vertical={vertical} resetSignal={resetSignal} />}
+              {tab === "diagram" && <DiagramTab vertical={vertical} resetSignal={resetSignal} run={lastRun} />}
               {tab === "talk" && <TalkTrack talk={story.talkTrack} />}
             </>
           )}
