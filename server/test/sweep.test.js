@@ -115,10 +115,15 @@ test('sweep: the other body fields and the query, header and cookie inputs of ev
     await evaluate('extra keys', { mode: 'mock', agent: 'cursor', scenario: 'destructive-shell', [p]: p, custom: { kind: 'prompt', text: 'x', [p]: p } });
     await evaluate('body array', [p]);
     await evaluate('body string', p);
+    await hit('claude messages', 'POST', '/api/claude-chat', { body: { messages: [{ role: 'user', content: p }], confirmExternal: true } });
+    await hit('claude consent', 'POST', '/api/claude-chat', { body: { messages: [{ role: 'user', content: 'synthetic' }], confirmExternal: p } });
+    await hit('claude role and keys', 'POST', '/api/claude-chat', { body: { messages: [{ role: p, content: p }], [p]: p } });
+    await hit('claude history', 'POST', '/api/claude-chat', { body: { messages: p, confirmExternal: true } });
+    await hit('claude status', 'GET', `/api/claude-chat?vertical=${q}&${q}=${q}`, { headers: { 'x-workspace': hdr(p) } });
     await hit('invalid json', 'POST', '/api/evaluate', { raw: `{"a": "${p.replace(/["\\\u0000-\u001f]/g, '')}` , headers: { 'content-type': 'application/json' } });
     await hit('text body', 'POST', '/api/evaluate', { raw: p, headers: { 'content-type': 'text/plain' } });
     await hit('form body', 'POST', '/api/evaluate', { raw: `a=${q}`, headers: { 'content-type': 'application/x-www-form-urlencoded' } });
-    for (const [pathPart, method] of [['story', 'GET'], ['diagram', 'GET'], ['sources', 'GET'], ['info', 'GET'], ['audit', 'GET'], ['gaps', 'GET'], ['health', 'GET']]) {
+    for (const [pathPart, method] of [['story', 'GET'], ['diagram', 'GET'], ['sources', 'GET'], ['info', 'GET'], ['audit', 'GET'], ['gaps', 'GET'], ['health', 'GET'], ['claude-chat', 'GET']]) {
       await hit('query', method, `/api/${pathPart}?vertical=${q}&name=${q}&x=${q}&${q}=${q}`);
       await hit('vertical header', method, `/api/${pathPart}`, { headers: { 'x-lab-vertical': hdr(p) } });
       await hit('workspace header', method, `/api/${pathPart}`, { headers: { 'x-workspace': hdr(p) } });

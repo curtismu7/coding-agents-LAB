@@ -180,6 +180,31 @@ describe("evaluate tab, Mock", () => {
     expect(screen.getByTestId("action")).toHaveTextContent("sk-MOCK-");
   }, 60000);
 
+  it("Claude Code's drawn terminal defaults offline; its API consent never reaches the hook engine", async () => {
+    await evaluate0();
+    await click("ev-agent-claude-code");
+    await screen.findByTestId("claude-terminal");
+    const terminal = within(screen.getByTestId("claude-terminal"));
+    expect(terminal.getByTestId("claude-source")).toHaveValue("scripted");
+    await userEvent.selectOptions(terminal.getByTestId("claude-source"), "api");
+    await waitFor(() => expect(screen.getByTestId("claude-config")).toHaveTextContent("Owner API key not configured"));
+    await userEvent.type(terminal.getByTestId("claude-draft"), "Explain retries.");
+    expect(terminal.getByTestId("claude-send")).toBeDisabled();
+    await userEvent.click(terminal.getByTestId("claude-consent"));
+    await userEvent.click(terminal.getByTestId("claude-send"));
+    await screen.findByTestId("claude-error");
+    expect(terminal.getByTestId("claude-error")).toHaveTextContent("owner-supplied server-side key");
+    expect(terminal.getByTestId("claude-draft")).toHaveValue("Explain retries.");
+    const audit = await (await realFetch(`${base}/api/audit`)).json();
+    expect(audit.audit.every((row) => row.action?.summary !== "Explain retries.")).toBe(true);
+    await userEvent.selectOptions(terminal.getByTestId("claude-source"), "scripted");
+    await userEvent.click(terminal.getByTestId("claude-fill"));
+    await waitFor(() => expect(screen.getAllByTestId("claude-script-turn")).toHaveLength(1), T);
+    await waitFor(() => expect(screen.getByTestId("verdict-word")).toHaveTextContent("DENY"), T);
+    await click("sc-benign");
+    await waitFor(() => expect(screen.getByTestId("hook-request")).toHaveTextContent("PreToolUse"), T);
+  }, 60000);
+
   it("each agent answers in its own shape", async () => {
     await evaluate0();
     await click("sc-destructive-shell");

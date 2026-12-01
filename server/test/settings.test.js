@@ -12,12 +12,12 @@ const withFile = (text, fn) => {
 };
 
 test('only this lab\'s own key is taken from the shared settings file; every other key stays out', () => {
-  assert.deepEqual(SETTINGS_KEYS, ['CODING_AGENTS_LAB_MODE']);
-  withFile('PINGONE_CLIENT_SECRET=hunter2hunter2\nMODE=live\nPORT=9999\nCODING_AGENTS_LAB_MODE=live\n# a comment\nOTHER_APP_TOKEN="x y"\n', (f) => {
-    assert.deepEqual(readSharedSettings(f), { CODING_AGENTS_LAB_MODE: 'live' });
+  assert.deepEqual(SETTINGS_KEYS, ['CODING_AGENTS_LAB_MODE', 'CODING_AGENTS_LAB_CLAUDE_API_KEY', 'CODING_AGENTS_LAB_CLAUDE_MODEL']);
+  withFile('PINGONE_CLIENT_SECRET=hunter2hunter2\nMODE=live\nPORT=9999\nCODING_AGENTS_LAB_MODE=live\nCODING_AGENTS_LAB_CLAUDE_API_KEY=synthetic-owner-key\nCODING_AGENTS_LAB_CLAUDE_MODEL=claude-test-model\n# a comment\nOTHER_APP_TOKEN="x y"\n', (f) => {
+    assert.deepEqual(readSharedSettings(f), { CODING_AGENTS_LAB_MODE: 'live', CODING_AGENTS_LAB_CLAUDE_API_KEY: 'synthetic-owner-key', CODING_AGENTS_LAB_CLAUDE_MODEL: 'claude-test-model' });
     const env = { HOME: '/x' };
     applySharedSettings(env, f);
-    assert.deepEqual(Object.keys(env).sort(), ['CODING_AGENTS_LAB_MODE', 'HOME']);
+    assert.deepEqual(Object.keys(env).sort(), ['CODING_AGENTS_LAB_CLAUDE_API_KEY', 'CODING_AGENTS_LAB_CLAUDE_MODEL', 'CODING_AGENTS_LAB_MODE', 'HOME']);
     assert.equal(env.CODING_AGENTS_LAB_MODE, 'live');
   });
 });

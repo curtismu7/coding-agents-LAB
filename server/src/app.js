@@ -1,6 +1,7 @@
-// One Express app. /api = health, info, story, evaluate, hook, config, audit, gaps, diagram and reset. Server state per workspace id
-// (X-Workspace) is the audit trail and the recorded gateway gaps, so one visitor's Reset never touches another's. Both modes are
-// loopback-only with zero outbound calls. Loopback Host check and same-origin writes on everything. Serves web/dist when it exists.
+// One Express app. /api = health, info, story, evaluate, hook, config, audit, gaps, diagram, API chat and reset. Server state per
+// workspace id (X-Workspace) is the audit trail and the recorded gateway gaps, so one visitor's Reset never touches another's. The
+// inbound listener is loopback-only. Outbound calls stay off for Mock/Live hooks; optional owner-set Real and API chat use
+// their fixed allowlisted upstreams. Loopback Host check and same-origin writes on everything. Serves web/dist when it exists.
 //
 // The edge follows shared-masker's docs/EXPRESS-RECIPE.md, in this order: Host check, same-origin writes, response mask (every res.json
 // goes through maskDeep, values AND keys), 415 for a charset other than utf-8, 405 with Allow from ONE route table, body parsing, the
@@ -30,6 +31,7 @@ import { SOURCES } from './sources.js';
 import { aiGuardConfig, realNotConfiguredReason } from './aiguard.js';
 import { RunObsError } from './runObservability.js';
 import { RUN_ID, createRunLog, runRecord } from './runObs.js';
+import { createClaudeChat } from './claudeChat.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST = process.env.WEB_DIST || path.resolve(HERE, '../../web/dist');
@@ -38,6 +40,7 @@ const WEB_DIST = process.env.WEB_DIST || path.resolve(HERE, '../../web/dist');
 const ROUTES = {
   '/': ['GET'],
   '/api/health': ['GET'], '/api/story': ['GET'], '/api/diagram': ['GET'], '/api/sources': ['GET'], '/api/info': ['GET'], '/api/mode': ['GET', 'POST'], '/api/audit': ['GET'], '/api/gaps': ['GET'], '/api/run-observability': ['GET'],
+  '/api/claude-chat': ['GET', 'POST'],
   '/api/config': ['POST'], '/api/evaluate': ['POST'], '/api/provenance': ['POST'], '/api/hook': ['POST'], '/api/reset': ['POST'],
 };
 const METHODS = buildMethodTable(ROUTES);
@@ -45,7 +48,7 @@ const METHODS = buildMethodTable(ROUTES);
 const fail = (res, status, code, headers = {}) => res.set(headers).status(status).json({ error: code });
 const CONFIG = process.env.CUSTOMER_CONFIG || path.resolve(HERE, '../../customer.config.json');
 
-export function createApp({ health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }) } = {}) {
+export function createApp({ health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), claudeChat = createClaudeChat({ env }) } = {}) {
   // The runtime server-side mode (rule 19): the source the toggle switches. It starts at the configured default.
   let currentSource = () => defaultMode();
   const app = express();
@@ -86,6 +89,17 @@ export function createApp({ health = createHealth(), configFile = CONFIG, worksp
   // The documentation each "documented" shape was read from: plain text for a presenter to copy. The lab never fetches them.
   api.get('/sources', (_req, res) => { labData(res); res.json(SOURCES); });
   api.get('/info', (_req, res) => { labData(res); const src = currentSource(); res.json({ mode: src, modes: ['mock', 'live', 'real'], simulated: true, release: '2026-11-02', unverified: true, source: src, realAvailable: aiGuardConfig().configured, realReason: realNotConfiguredReason() }); });
+
+  // Optional API-backed conversation, wholly separate from the hook engine and every audit/run record.
+  // Only configuration status is public; the owner key and upstream request/response diagnostics are not.
+  api.get('/claude-chat', (_req, res) => { noStore(res); res.json(claudeChat.status()); });
+  api.post('/claude-chat', async (req, res) => {
+    const id = ws(req, res); if (!id) return;
+    noStore(res);
+    if (!objectBody(req)) return res.status(400).json({ error: 'bad_request', message: 'A JSON object is required.' });
+    const result = await claudeChat.send(id, req.body);
+    return res.status(result.status).json(result.body);
+  });
 
   // Rule 19: the Mock/Real toggle's runtime server-side mode. source "real" is refused 409 while the AI Gateway
   // settings are incomplete; "mock" and "live" (the local engine, loopback-only) always switch.
@@ -188,7 +202,7 @@ export function createApp({ health = createHealth(), configFile = CONFIG, worksp
     }
   });
   // Reset clears this workspace's audit trail, recorded gaps and run records only (all three live in the workspace's state).
-  api.post('/reset', (req, res) => { const id = ws(req, res); if (!id) return; noStore(res); workspaces.reset(id); return res.json({ reset: 'ok', workspace: id }); });
+  api.post('/reset', (req, res) => { const id = ws(req, res); if (!id) return; noStore(res); workspaces.reset(id); claudeChat.reset(id); return res.json({ reset: 'ok', workspace: id }); });
   app.use('/api', api);
 
   if (fs.existsSync(path.join(webDist, 'index.html'))) {
