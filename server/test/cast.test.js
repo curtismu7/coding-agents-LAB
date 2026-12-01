@@ -68,3 +68,17 @@ test('customer.config.json overrides only brand, agentId and host, and refuses h
   assert.equal(loadCast(f).castBrand, DEFAULT_CAST.castBrand);
   assert.equal(loadCast(f).castHost, DEFAULT_CAST.castHost);
 });
+
+// The Agents tab (the first page) names the business only through the intro, so the brand has to be in it.
+test('the intro on the first page names the brand: AirGuard Airlines by default, the chosen pack or saved brand otherwise', () => {
+  assert.match(buildStory(DEFAULT_CAST).intro, /AirGuard Airlines/);
+  for (const [id, cast] of Object.entries(VERTICALS)) {
+    const { intro } = buildStory(cast, id);
+    assert.ok(intro.includes(cast.castBrand), `${id}: ${intro}`);
+    assert.deepEqual(unfilled(intro, {}), [], id);
+    for (const [other, o] of Object.entries(VERTICALS)) if (other !== id) assert.ok(!intro.includes(o.castBrand), `${id} also names ${other}`);
+  }
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ca-cast-')), 'customer.config.json');
+  fs.writeFileSync(f, JSON.stringify({ cast: { brand: 'Saved Brand' } }));
+  assert.ok(buildStory(loadCast(f), DEFAULT_VERTICAL).intro.includes('Saved Brand'), 'a saved brand reaches the intro');
+});

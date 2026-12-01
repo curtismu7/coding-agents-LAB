@@ -3,7 +3,7 @@
 export const TITLE = 'Coding Agents LAB';
 export const RELEASE = '2026-11-02';
 export const CLAIM_LABEL = 'Ping release claim, UNVERIFIED on our tenant';
-export const INTRO = 'A coding agent reads the repository, follows instructions in files, calls internal tools and holds the developer\'s credentials. The claim: Ping inspects it at the agent, through each agent\'s own hook interface, with the same gateway, policies and detection as LLM and MCP traffic. Source: the Ping ID4AI Workforce H2 2026 deck, slide 49. Nothing here has been run against a real gateway.';
+export const INTRO = 'A coding agent at {{castBrand}} reads the repository, follows instructions in files, calls internal tools and holds the developer\'s credentials. The claim: Ping inspects it at the agent, through each agent\'s own hook interface, with the same gateway, policies and detection as LLM and MCP traffic. Source: the Ping ID4AI Workforce H2 2026 deck, slide 49. Nothing here has been run against a real gateway.';
 
 export const BANNER = {
   mock: `SIMULATED, MOCK mode: in-process tables. Every product claim is a ${CLAIM_LABEL} (release ${RELEASE}). Nothing here calls a real gateway, identity provider or tenant, and no agent configuration is written anywhere.`,
