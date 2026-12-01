@@ -111,7 +111,7 @@
     {
       "id": "process-origin",
       "term": "Process origin",
-      "definition": "The rules can tell the person from the agent by where the process came from, so the developer's own push and an agent's push are not treated alike. The two origin names in this lab (agent-process, person-shell) are invented. Ping release claim, UNVERIFIED on our tenant.",
+      "definition": "The rules can tell the person from the agent by where the process came from, so the developer's own push and an agent's push can be told apart. The two origin names in this lab (agent-process, person-shell) are invented. Ping release claim, UNVERIFIED on our tenant.",
       "aliases": [
         "agent or person"
       ]

@@ -154,7 +154,7 @@ export default function App() {
               {tab === "agents" && <AgentsTab story={story} />}
               {tab === "evaluate" && <EvaluateTab key={vertical} story={story} mode={mode} config={config} resetSignal={resetSignal} onRun={setLastRun} />}
               {tab === "gateway" && <GatewayTab key={vertical} story={story} mode={mode} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
-              {tab === "provenance" && <ProvenanceTab key={vertical} story={story} mode={mode} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
+              {tab === "provenance" && <ProvenanceTab key={vertical} story={story} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
               {tab === "config" && <ConfigTab story={story} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
               {tab === "diagram" && <DiagramTab vertical={vertical} resetSignal={resetSignal} run={lastRun} />}
               {tab === "talk" && <TalkTrack talk={story.talkTrack} />}

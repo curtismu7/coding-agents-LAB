@@ -1,6 +1,6 @@
 # Provenance card spec (deck-number handoff, item A5)
 
-**Status:** draft   **Owner:** curtismu7   **Tier:** 1 (lab wording and one card; nothing deployed)
+**Status:** built   **Owner:** curtismu7   **Tier:** 1 (lab wording and one card; nothing deployed)
 
 ## Goal
 The 2026-11-23 release deck says an agent-authored push can carry a trailer line, added by the proxy, that names the agent that wrote it. The lab shows nothing of this. Add one card (a "Provenance" tab) that shows an agent-authored `git push` passing the lab's mock proxy and picking up the trailer, the same push typed by the person getting none, and the gateway-unreachable case under the existing FailClosed toggle. Every product claim is "Ping release claim, UNVERIFIED on our tenant". Everything beyond the deck's one-line claim is lab-invented and labelled so.
@@ -37,7 +37,7 @@ The 2026-11-23 release deck says an agent-authored push can carry a trailer line
 - Dependency down: this is the card's own third case (fail open by default, FailClosed refuses).
 
 ## Lab-invented (labelled on the card and in the README)
-The agent name, the trailer key and its "Key: value" line form, that the line is shown on the tip commit message, the process-origin names and the rule that reads them, the reason codes, that the agent reports its own name and the lab does not verify it, that the person's push meets the same failure policy.
+The agent name, the trailer key and its "Key: value" line form, that the line is shown on the tip commit message, the process-origin names and the rule that reads them, the reason codes, that the agent reports its own name and the lab does not verify it, that the person's push meets the same failure policy, that the card reads only `FailClosed` from the config.
 
 ## Not modelled (open questions, listed on the card and in the README)
 The real trailer format (which key, on each commit or on the push, rewritten commit or a note); how a proxy adds a line without changing commit ids or breaking signed commits; how the real product tells agent from person; whether the agent name is verified; whether provenance reaches the audit trail or a SIEM; Live and Real modes (the card is the lab's own mock proxy in every mode).

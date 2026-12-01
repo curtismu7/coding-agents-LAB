@@ -17,8 +17,8 @@ export const CLAIMS = [
   { id: 'native', claim: 'A decision returns as that agent\'s native allow, deny or ask response, so a refusal appears in the developer\'s normal permission dialog carrying the reason, not as an error.' },
   { id: 'secrets', claim: 'A prompt carrying a credential is stopped outright, so it never reaches the model provider. Risky tool arguments raise an alert and stay in the audit trail without interrupting local work.' },
   { id: 'identity', claim: 'Every evaluation carries the developer\'s identity and device, taken from the machine\'s certificate, so the audit trail says who ran what on which laptop.' },
-  { id: 'origin', claim: 'The rules can tell the person from the agent by where the process came from, so a push the developer types and a push an agent writes are not treated alike.' },
-  { id: 'provenance', claim: 'A push written by an agent can carry a trailer line, added by the proxy, that names the agent that wrote it. The line comes from the proxy, not from the agent.' },
+  { id: 'origin', claim: 'The rules can read where the process came from, so a push the developer types and a push an agent writes can be told apart.' },
+  { id: 'provenance', claim: 'A push written by an agent can carry a trailer line, added by the proxy, that names the agent that wrote it.' },
   { id: 'fail', claim: 'Developers keep working if the gateway is briefly unreachable, and the gap is recorded for review. Regulated environments can require a refusal instead, set per tenant (FailClosed).' },
   { id: 'why-hook', claim: 'Inspecting a coding agent otherwise means terminating TLS: a certificate on every developer machine and a decryption policy. A hook avoids all of it, but only covers agents it is installed into, which is why the endpoint sensor still finds the ones that are not on the list.' },
 ];
@@ -65,7 +65,7 @@ export const PROV_TRAILER_KEY = 'Agent-Provenance';
 export const PROV_PUSH = { remote: 'https://git.{{castHost}}.example/{{castRepo}}.git', branch: 'fix/retry-delay', message: 'Fix the retry delay in {{castRepo}}' };
 export const PROV_SCENARIOS = [
   { id: 'agent-push', title: 'A push written by an agent', origin: 'agent-process',
-    lesson: 'The coding agent runs git push from its own process. The proxy sees where the process came from, adds one trailer line that names the agent, and the push goes on. The line comes from the proxy, so the agent cannot leave it out or write its own.' },
+    lesson: 'The coding agent runs git push from its own process. The proxy sees where the process came from, adds one trailer line that names the agent, and the push goes on.' },
   { id: 'person-push', title: 'The same push typed by the developer', origin: 'person-shell',
     lesson: 'The developer types the same push in their own terminal. The proxy tells the two apart by the process origin, so no agent wrote it and no trailer is added. The identity and device are the same, because the developer is.' },
 ];
@@ -75,7 +75,7 @@ export const PROV_LAB_INVENTED = [
   'That the line is shown at the end of the tip commit message of the push.',
   'The two process origins, agent-process and person-shell, and the rule that reads them.',
   'The reason codes (PROV-...) and the wording of the five steps.',
-  'That a person\'s push meets the same failure policy as an agent\'s when the proxy is unreachable.',
+  'That a person\'s push meets the same failure policy as an agent\'s when the proxy is unreachable, and that the card reads only FailClosed from the config (Enabled and Agents are ignored here).',
 ];
 export const PROV_NOT_MODELLED = [
   'The real trailer format: which key, whether it sits on each commit or on the push as a whole, and whether the proxy rewrites commits or records a note beside them.',

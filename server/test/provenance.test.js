@@ -96,7 +96,7 @@ test('POST /api/provenance refuses bad input with a fixed code and records nothi
   });
 });
 
-test('the story carries the card: five claims in order, lab-invented and not-modelled lists, and the trailer is not an attribution credit', () => {
+test('the story carries the card: the two new claims, lab-invented and not-modelled lists, and the trailer is not an attribution credit', () => {
   const s = buildStory(DEFAULT_CAST, 'airlines');
   assert.deepEqual(s.provenance.scenarios.map((x) => x.id), ['agent-push', 'person-push']);
   assert.deepEqual([s.provenance.agent, s.provenance.trailerKey], ['aurora-coder', 'Agent-Provenance']);
@@ -105,6 +105,7 @@ test('the story carries the card: five claims in order, lab-invented and not-mod
   assert.match(s.provenance.notModelled[0], /real trailer format/);
   const text = JSON.stringify(s.provenance);
   assert.ok(!/co-authored|generated with|claude/i.test(text), 'the demo trailer is its own invented key, never an attribution credit');
+  assert.deepEqual(s.claims.map((c) => c.id).slice(4, 8), ['identity', 'origin', 'provenance', 'fail']);
   assert.ok(s.claims.every((c) => typeof c.claim === 'string' && c.claim.length > 20));
   assert.match(s.talkTrack.find((t) => t.id === 'provenance').say, /unverified on our tenant/);
 });

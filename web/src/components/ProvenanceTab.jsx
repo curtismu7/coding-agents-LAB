@@ -12,7 +12,7 @@ const OUTCOME = {
 };
 
 // One mock git push through the lab's own mock proxy. Mock only in every mode: the answer says source "mock" and the page says so.
-export default function ProvenanceTab({ story, mode, config, setConfig, resetSignal }) {
+export default function ProvenanceTab({ story, config, setConfig, resetSignal }) {
   const prov = story.provenance;
   const [scenario, setScenario] = useState(prov.scenarios[0].id);
   const [down, setDown] = useState(false);
@@ -22,7 +22,7 @@ export default function ProvenanceTab({ story, mode, config, setConfig, resetSig
   const seq = useRef(0);
   const sc = prov.scenarios.find((s) => s.id === scenario);
   const refresh = useCallback(() => getJson("/api/gaps").then((j) => setGaps(j.gaps), () => {}), []);
-  useEffect(() => { setRes(null); setError(null); setGaps([]); refresh(); }, [resetSignal, refresh]);
+  useEffect(() => { setRes(null); setError(null); setDown(false); setGaps([]); refresh(); }, [resetSignal, refresh]);
 
   const run = () => {
     const mine = ++seq.current;
@@ -31,7 +31,7 @@ export default function ProvenanceTab({ story, mode, config, setConfig, resetSig
       if (ok) { setRes(body); setError(null); refresh(); } else { setRes(null); setError(`${body.error}${body.detail ? `: ${body.detail}` : ""}`); }
     }, () => { if (mine === seq.current) setError("request failed"); });
   };
-  const pick = (id) => { setScenario(id); setRes(null); };
+  const pick = (id) => { setScenario(id); setRes(null); setError(null); };
   const o = res ? OUTCOME[res.outcome] : null;
 
   return (
@@ -40,7 +40,7 @@ export default function ProvenanceTab({ story, mode, config, setConfig, resetSig
         <h2 className="panel__title">Who wrote this push <ClaimTag label={story.claimLabel} /></h2>
         <p data-testid="prov-claim">{story.claims.find((c) => c.id === "provenance").claim}</p>
         <p data-testid="prov-origin-claim">{story.claims.find((c) => c.id === "origin").claim}</p>
-        <p className="muted" data-testid="prov-mode-note">This card is always the lab&apos;s own mock proxy, in {mode === "live" ? "Live and Real" : "Mock, Live and Real"} alike: it calls nothing, writes nothing and starts no run record. The agent name <code>{prov.agent}</code>, the trailer key <code>{prov.trailerKey}</code> and the line form are <b>lab-invented</b>; the real format is an open question (below).</p>
+        <p className="muted" data-testid="prov-mode-note">This card is always the lab&apos;s own mock proxy, in every mode (Mock, Live and Real): it calls nothing, writes nothing and starts no run record. The agent name <code>{prov.agent}</code>, the trailer key <code>{prov.trailerKey}</code> and the line form are <b>lab-invented</b>; the real format is an open question (below).</p>
         <h3 className="panel__sub">The push</h3>
         <div className="seg" role="group" aria-label="Push">
           {prov.scenarios.map((s) => <button key={s.id} type="button" aria-pressed={scenario === s.id} onClick={() => pick(s.id)} data-testid={`prov-sc-${s.id}`}>{s.title}</button>)}
