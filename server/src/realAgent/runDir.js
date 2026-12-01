@@ -27,7 +27,8 @@ export function createRunDir() {
     put(rel, text, mode = 0o600) { fs.mkdirSync(path.dirname(inside(rel)), { recursive: true, mode: 0o700 }); fs.writeFileSync(inside(rel), text, { mode }); },
     read(rel) { try { return fs.readFileSync(inside(rel), 'utf8'); } catch { return null; } },
     exists(rel) { return fs.existsSync(inside(rel)); },
-    remove() { fs.rmSync(dir, { recursive: true, force: true }); return !fs.existsSync(dir); },
+    // A process that was just killed can still be writing for a moment, so the removal retries; it never throws (the caller must always go on to free its slot).
+    remove() { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch { /* checked below */ } return !fs.existsSync(dir); },
   };
   api.mkdir('project'); api.mkdir('tmp');
   return api;

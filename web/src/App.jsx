@@ -7,6 +7,7 @@ import EvaluateTab from "./components/EvaluateTab";
 import GatewayTab from "./components/GatewayTab";
 import ConfigTab from "./components/ConfigTab";
 import DiagramTab from "./components/DiagramTab";
+import RealAgentTab from "./components/RealAgentTab";
 import TalkTrack from "./components/TalkTrack";
 import HelpDialog from "./help-dialog/HelpDialog";
 import { HELP_SECTIONS } from "./helpContent";
@@ -15,6 +16,7 @@ import { getJson, resetWorkspace, setMode } from "./api";
 export const TABS = [
   { id: "agents", label: "Agents" },
   { id: "evaluate", label: "Evaluate" },
+  { id: "real-agent", label: "Real agent" },
   { id: "gateway", label: "Gateway down" },
   { id: "config", label: "Config" },
   { id: "diagram", label: "Diagram" },
@@ -23,7 +25,7 @@ export const TABS = [
 // The banner is never blank and never claims one mode before it knows: until the story answers it says both, honestly.
 const TAIL = "Every product claim is a Ping release claim, UNVERIFIED on our tenant (release 2026-11-02). The agents, the device identity and the actions stay simulated, and no agent configuration is written anywhere.";
 export const BANNER_UNKNOWN = `SIMULATED, MOCK, LIVE or REAL mode. ${TAIL}`;
-const PRESENTER_TALK = { agents: ["say-first", "managed", "emulation"], evaluate: ["native", "secrets", "identity"], gateway: ["fail"], config: ["managed", "triton"], diagram: ["why-hook"] };
+const PRESENTER_TALK = { agents: ["say-first", "managed", "emulation"], evaluate: ["native", "secrets", "identity"], "real-agent": ["native", "fail"], gateway: ["fail"], config: ["managed", "triton"], diagram: ["why-hook"] };
 const MODE_KEY = "ca.mode";
 
 const tabFromHash = () => { const h = window.location.hash.replace("#", ""); return TABS.some((t) => t.id === h) ? h : "agents"; };
@@ -151,6 +153,7 @@ export default function App() {
               )}
               {tab === "agents" && <AgentsTab story={story} />}
               {tab === "evaluate" && <EvaluateTab key={vertical} story={story} mode={mode} config={config} resetSignal={resetSignal} onRun={setLastRun} />}
+              {tab === "real-agent" && <RealAgentTab key={vertical} story={story} mode={mode} config={config} realAvailable={realAvailable || mode === "real"} resetSignal={resetSignal} />}
               {tab === "gateway" && <GatewayTab key={vertical} story={story} mode={mode} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
               {tab === "config" && <ConfigTab story={story} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
               {tab === "diagram" && <DiagramTab vertical={vertical} resetSignal={resetSignal} run={lastRun} />}

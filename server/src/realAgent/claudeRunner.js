@@ -24,7 +24,7 @@ export const LIMIT_MS = 60_000;
 export const TESTED_RANGE = /^2\.1\.\d+$/; // the claude versions this stand-in model and hook wiring were proven on
 export const TRANSCRIPT_CAP = 200 * 1024;
 export const AGENT_ID = 'claude-code';
-export const INSTALL_HINT = 'Install Claude Code (https://code.claude.com/docs) and put `claude` on PATH, or set CODING_AGENTS_LAB_CLAUDE_BIN to its full path, then restart the lab.';
+export const INSTALL_HINT = 'Install Claude Code (https://code.claude.com/docs) and put claude on your PATH, or set CODING_AGENTS_LAB_CLAUDE_BIN to its full path, then restart the lab.';
 
 // The environment the child gets: exactly these names, built from the run directory and the run's own loopback ports. Nothing is inherited.
 export const CHILD_ENV_KEYS = Object.freeze([
@@ -36,10 +36,10 @@ export const CHILD_ENV_KEYS = Object.freeze([
   'CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_TERMINAL_TITLE',
   'LAB_WORKSPACE', 'LAB_VERTICAL', 'LAB_DEVICE_CERT_SUBJECT', 'LAB_TIMEOUT_MS',
 ]);
-export function buildChildEnv({ runDir, stubPort, tripPort, workspace, vertical, certSubject }) {
+export function buildChildEnv({ runDir, stubPort, tripPort, workspace, vertical, certSubject, term = 'dumb' }) {
   const proxy = `http://127.0.0.1:${tripPort}`;
   return {
-    PATH: '/usr/bin:/bin:/usr/sbin:/sbin', SHELL: '/bin/bash', TERM: 'dumb', LANG: 'en_US.UTF-8', USER: 'labrun', LOGNAME: 'labrun',
+    PATH: '/usr/bin:/bin:/usr/sbin:/sbin', SHELL: '/bin/bash', TERM: term, LANG: 'en_US.UTF-8', USER: 'labrun', LOGNAME: 'labrun',
     HOME: runDir, CLAUDE_CONFIG_DIR: runDir, TMPDIR: `${runDir}/tmp`,
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${stubPort}`, ANTHROPIC_API_KEY: 'sk-MOCK-lab-dummy-key-0000', // an obvious dummy: the stand-in model never checks it
     HTTPS_PROXY: proxy, HTTP_PROXY: proxy, ALL_PROXY: proxy, https_proxy: proxy, http_proxy: proxy, NO_PROXY: '127.0.0.1,localhost,::1', no_proxy: '127.0.0.1,localhost,::1',
@@ -97,7 +97,7 @@ export function createRunGate({ max = 2 } = {}) {
 }
 
 // ---- the stream of events the agent wrote -----------------------------------------------------------------------------------
-const trimText = (s, n = 400) => { const t = typeof s === 'string' ? s : JSON.stringify(s ?? ''); return t.length > n ? `${t.slice(0, n)}...` : t; };
+export const trimText = (s, n = 400) => { const t = typeof s === 'string' ? s : JSON.stringify(s ?? ''); return t.length > n ? `${t.slice(0, n)}...` : t; };
 function brief(e) {
   switch (e.type) {
     case 'system': return e.subtype === 'init' ? { type: 'system', subtype: 'init', model: e.model, permissionMode: e.permissionMode, tools: Array.isArray(e.tools) ? e.tools.length : undefined } : { type: 'system', subtype: e.subtype, hook_event: e.hook_event, hook_name: e.hook_name, outcome: e.outcome, tool_name: e.tool_name, decision_reason_type: e.decision_reason_type, message: e.message ? trimText(e.message, 300) : undefined, output: e.output ? trimText(e.output, 400) : undefined };
@@ -120,7 +120,8 @@ export function capTranscript(list, cap = TRANSCRIPT_CAP) {
 // ---- the runner ----------------------------------------------------------------------------------------------------------------
 export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGuard, fetchFn = fetch, gate = createRunGate(), limitMs = LIMIT_MS } = {}) {
   const active = new Set(); // child process groups, killed on shutdown
-  const killAll = () => { for (const pid of active) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } } active.clear(); };
+  const hooks = []; // other things that must stop with the server (the terminal sessions)
+  const killAll = () => { for (const pid of active) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } } active.clear(); for (const h of hooks) { try { h(); } catch { /* best effort */ } } };
 
   async function status() {
     const bin = resolveClaude(env);
@@ -231,5 +232,5 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
       gate.leave(ws);
     }
   }
-  return { status, run, shutdown: killAll, gate };
+  return { status, run, shutdown: killAll, gate, onShutdown: (fn) => hooks.push(fn), env, workspaces, runLog, aiGuard, fetchFn };
 }

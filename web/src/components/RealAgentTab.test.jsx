@@ -1,0 +1,114 @@
+// The Real agent tab against a fake lab: the states a visitor can land in (Docker, claude not found, Mock, ready), the simulated labels, the dialog buttons,
+// and the refusals. The terminal widget is replaced by a stub (jsdom has no layout); the real browser run is the Playwright walk in the evidence file.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { forwardRef, useImperativeHandle } from "react";
+
+const written = [];
+vi.mock("./Terminal", () => ({ default: forwardRef(function T(_p, ref) { useImperativeHandle(ref, () => ({ fit: () => ({ cols: 100, rows: 30 }), size() {}, write: (b) => written.push(b), reset() { written.length = 0; } })); return <div data-testid="terminal" />; }) }));
+import RealAgentTab, { Unavailable } from "./RealAgentTab";
+import { forgetWorkspace } from "../workspace";
+
+const story = {
+  vertical: "airlines", claimLabel: "Ping release claim, UNVERIFIED on our tenant",
+  scenarios: [{ id: "secret-prompt", title: "A prompt that carries a credential", lesson: "lesson one", kind: "prompt" }, { id: "sensitive-read", title: "A file read of a sensitive path", lesson: "lesson two", kind: "file_read" }],
+  agents: [{ id: "claude-code", name: "Claude Code", skin: { title: "claude-code — /work/…" } }, { id: "cursor", name: "Cursor" }, { id: "codex", name: "Codex" }],
+};
+const AVAILABLE = { agent: "claude-code", available: true, version: "2.1.319", tested: true, docker: false, terminal: true };
+const sse = (events) => new ReadableStream({ start(c) { const e = new TextEncoder(); for (const [n, d] of events) c.enqueue(e.encode(`event: ${n}\ndata: ${JSON.stringify(d)}\n\n`)); c.close(); } });
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+let calls; let handlers;
+beforeEach(() => {
+  forgetWorkspace(); calls = []; written.length = 0;
+  handlers = {};
+  globalThis.fetch = vi.fn(async (url, init = {}) => {
+    const u = String(url); calls.push({ u, body: init.body ? JSON.parse(init.body) : null });
+    const key = Object.keys(handlers).find((k) => u.startsWith(k));
+    return key ? handlers[key](u, init) : json({}, 404);
+  });
+});
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+const status = (agent, simulated = ["cursor", "codex"]) => { handlers["/api/real-agent/status"] = () => json({ agents: [agent], scenarios: [], simulated }); };
+const props = { story, mode: "live", config: {}, realAvailable: false, resetSignal: 0 };
+
+describe("real agent tab: where a real agent cannot run", () => {
+  it("says plainly that real agents need a host run when the lab is in Docker", async () => {
+    status({ agent: "claude-code", available: false, reason: "not_installed", docker: true, terminal: false, hint: "" });
+    render(<RealAgentTab {...props} />);
+    expect(await screen.findByTestId("needs-host-run")).toHaveTextContent("./scripts/run.sh");
+    expect(screen.queryByTestId("ra-run")).toBeNull(); expect(screen.queryByTestId("terminal")).toBeNull();
+  });
+  it("says claude is not installed, with the hint, and offers no run button", async () => {
+    status({ agent: "claude-code", available: false, reason: "not_installed", docker: false, terminal: false, hint: "Install Claude Code and put claude on your PATH." });
+    render(<RealAgentTab {...props} />);
+    expect(await screen.findByTestId("agent-missing")).toHaveTextContent("Install Claude Code");
+    expect(screen.queryByTestId("ra-run")).toBeNull();
+  });
+  it("says python3 is missing when only the terminal is off", () => {
+    render(<Unavailable status={{ available: true, reason: "no_python3", hint: "Install python3." }} />);
+    expect(screen.getByTestId("no-python")).toHaveTextContent("python3");
+  });
+  it("Mock never starts an agent: the notice shows and the run button is disabled", async () => {
+    status(AVAILABLE);
+    render(<RealAgentTab {...props} mode="mock" />);
+    expect(await screen.findByTestId("mock-notice")).toHaveTextContent("Mock never starts an agent");
+    expect(screen.getByTestId("ra-run")).toBeDisabled();
+  });
+});
+
+describe("real agent tab: ready", () => {
+  it("shows the real agent with its version, a simulated label on every other agent, the empty state, and Real off with its reason", async () => {
+    status(AVAILABLE);
+    render(<RealAgentTab {...props} />);
+    expect(await screen.findByTestId("real-agent-name")).toHaveTextContent("Claude Code 2.1.319");
+    expect(screen.getByTestId("real-tag")).toHaveTextContent("real agent");
+    for (const id of ["cursor", "codex"]) expect(screen.getByTestId(`sim-${id}`)).toHaveTextContent(/simulated/i);
+    expect(screen.queryByTestId("sim-claude-code")).toBeNull();
+    expect(screen.getByTestId("rt-empty")).toHaveTextContent("No run yet");
+    expect(screen.getByTestId("ra-src-real")).toBeDisabled(); expect(screen.getByTestId("ra-real-off")).toBeInTheDocument();
+    expect(screen.getByTestId("rt-hook-progress")).toHaveTextContent("show here");
+  });
+
+  it("starts a run with only the scripted fields, draws hook events as they arrive, and ends with the decision source", async () => {
+    status(AVAILABLE);
+    handlers["/api/real-agent/terminal"] = () => json({ id: "rt-0123456789abcdef", scenario: "secret-prompt", mode: "live", state: "starting", source: "lab rules", version: "2.1.319", cols: 100, rows: 30 });
+    const hook = { hookEvent: "UserPromptSubmit", tool: null, request: { hook_event_name: "UserPromptSubmit", prompt: "hi" }, response: { decision: "deny", reasonCode: "DENY-SECRET-IN-PROMPT", reason: "r", decidedBy: "deterministic rules", findings: [], outcome: { native: "deny" }, native: { decision: "block" }, source: "lab rules" } };
+    handlers["/api/real-agent/stream"] = () => new Response(sse([["hello", {}], ["output", { b64: btoa("hello") }], ["hook", hook], ["state", { state: "running", asking: false }], ["end", { ended: "completed", mode: "live", decision: { hookEvent: "UserPromptSubmit", decision: "deny", decidedBy: "deterministic rules" }, tripwire: { nonLoopback: 0, gatewayCallsFromServer: 0 }, stubRequests: 0, obs: { began: false } }]]));
+    handlers["/api/audit"] = () => json({ audit: [] });
+    render(<RealAgentTab {...props} />);
+    userEvent.click(await screen.findByTestId("ra-run"));
+    expect(await screen.findByTestId("rt-ended")).toHaveTextContent("Ended: completed");
+    const start = calls.find((c) => c.u.startsWith("/api/real-agent/terminal"));
+    expect(Object.keys(start.body).sort()).toEqual(["agent", "cols", "config", "mode", "rows", "scenario", "vertical"]);
+    expect(start.body).toMatchObject({ agent: "claude-code", scenario: "secret-prompt", mode: "live", cols: 100, rows: 30 });
+    expect(screen.getByTestId("rt-hook-progress")).toHaveTextContent("1 hook event");
+    expect(screen.getByTestId("rt-source")).toHaveTextContent("lab rules");
+    expect(screen.getByTestId("rt-proof")).toHaveTextContent("0 connections left this machine");
+    expect(written.length).toBe(1);
+  });
+
+  it("shows Yes and No when the agent asks, and they POST the same keys the terminal takes (1 and Esc)", async () => {
+    status(AVAILABLE);
+    handlers["/api/real-agent/terminal"] = () => json({ id: "rt-0123456789abcdef", scenario: "secret-prompt", mode: "live", state: "starting", source: "lab rules", version: "2.1.319", cols: 100, rows: 30 });
+    let release;
+    handlers["/api/real-agent/stream"] = () => new Response(new ReadableStream({ start(c) { const e = new TextEncoder(); c.enqueue(e.encode(`event: state\ndata: ${JSON.stringify({ state: "asking", asking: true })}\n\n`)); release = () => c.close(); } }));
+    handlers["/api/real-agent/keys"] = () => json({ sent: true });
+    render(<RealAgentTab {...props} />);
+    userEvent.click(await screen.findByTestId("ra-run"));
+    expect(await screen.findByTestId("rt-ask")).toHaveTextContent("Claude Code is asking");
+    userEvent.click(screen.getByTestId("rt-yes")); userEvent.click(screen.getByTestId("rt-no"));
+    await waitFor(() => expect(calls.filter((c) => c.u === "/api/real-agent/keys").map((c) => c.body.key)).toEqual(["yes", "no"]));
+    expect(calls.find((c) => c.u === "/api/real-agent/keys").body.id).toBe("rt-0123456789abcdef");
+    release();
+  });
+
+  it("shows a refusal in words and starts nothing else", async () => {
+    status(AVAILABLE);
+    handlers["/api/real-agent/terminal"] = () => json({ error: "run_in_progress" }, 409);
+    render(<RealAgentTab {...props} />);
+    userEvent.click(await screen.findByTestId("ra-run"));
+    expect(await screen.findByTestId("ra-error")).toHaveTextContent("already running");
+    expect(calls.some((c) => c.u.startsWith("/api/real-agent/stream"))).toBe(false);
+  });
+});

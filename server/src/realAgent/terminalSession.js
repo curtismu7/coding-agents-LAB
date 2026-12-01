@@ -1,0 +1,226 @@
+// The REAL interactive `claude` under a pty, for the page's terminal view. Same stand-in model, decision gateway, tripwire, environment allowlist and
+// run directory as the headless runner (claudeRunner.js), plus: a Python 3 standard-library pty bridge (pty-bridge.py, no native module), a virtual screen
+// to read the agent's TUI (screen.js), and a per-run config that skips the startup prompts (onboarding, folder trust, the custom-key approval).
+// The page gets the terminal's bytes over Server-Sent Events and answers the agent's own permission dialog with POSTed keys: only the keys in KEYS exist,
+// so there is still no free-typed text, command or prompt (the scripted prompt is typed by the lab itself).
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isCovered } from '../codingConfig.js';
+import { maskDeep } from '../mask.js';
+import { safely } from '../runObs.js';
+import { mockCertSubject } from '../evaluation.js';
+import { TESTED_RANGE, buildChildEnv, claudeVersion, resolveClaude, INSTALL_HINT, AGENT_ID } from './claudeRunner.js';
+import { createDecisionGateway } from './decide.js';
+import { createRunDir } from './runDir.js';
+import { DECIDING_EVENT, buildScenario } from './scenarios.js';
+import { Screen } from './screen.js';
+import { FINAL_SENTENCE, createStubModel } from './stubModel.js';
+import { createTripwire } from './tripwire.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const HOOK = path.resolve(HERE, '../../../hooks/lab-hook.mjs');
+const MCP_SCRIPT = path.join(HERE, 'mcp-scripted.mjs');
+export const BRIDGE = path.join(HERE, 'pty-bridge.py');
+export const ROWS = 30; export const COLS = 100; // defaults; the page asks for the size of its own terminal box, within the limits below
+export const SIZE_LIMITS = Object.freeze({ cols: [60, 160], rows: [20, 50] });
+export const SESSION_LIMIT_MS = 120_000; // a person answers the dialog, so longer than the headless 60 s
+export const KEEP_ENDED_MS = 10 * 60 * 1000;
+export const BUFFER_CAP = 600_000; // bytes of terminal output kept for a page that joins late
+const QUIET_MS = 2200;
+const DUMMY_KEY = 'sk-MOCK-lab-dummy-key-0000';
+// The ONLY keys a page can send. Nothing else reaches the agent's terminal.
+export const KEYS = Object.freeze({ '1': '1', '2': '2', '3': '3', yes: '1', no: '\x1b', esc: '\x1b', enter: '\r', up: '\x1b[A', down: '\x1b[B', 'ctrl-c': '\x03' });
+const DIALOG_KEYS = new Set(['1', '2', '3', 'yes', 'no', 'esc', 'enter', 'up', 'down']);
+export const SESSION_ID = /^rt-[0-9a-f]{16}$/;
+const DIALOG = /Do you want to (?:proceed|run|make|allow)|❯ ?1\. Yes/i;
+const READY = /\? for shortcuts|shift\+tab to cycle|mode on\b/; // the footer of the input line; its wording follows the permission mode (and the dialog or a refusal can change it)
+
+// The python bridge needs python3 on the host (the Docker image has none, on purpose: real agents are host-run only).
+export function resolvePython(env = process.env) {
+  for (const d of String(env.PATH || '').split(path.delimiter).concat(['/usr/bin'])) { const c = path.join(d, 'python3'); try { fs.accessSync(c, fs.constants.X_OK); return c; } catch { /* next */ } }
+  return null;
+}
+export const inDocker = (env = process.env) => env.SHELF_IN_DOCKER === '1' || env.SHELF_IN_DOCKER === 'true' || fs.existsSync('/.dockerenv');
+
+export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keepMs = KEEP_ENDED_MS }) {
+  const { env, workspaces, runLog, aiGuard, fetchFn, gate } = runner;
+  const sessions = new Map();
+
+  async function availability() {
+    const base = await runner.status();
+    const host = { docker: inDocker(env) };
+    if (!base.available) return { ...base, ...host, terminal: false };
+    const py = resolvePython(env);
+    return { ...base, ...host, terminal: Boolean(py), ...(py ? {} : { reason: 'no_python3', hint: 'The real terminal needs python3 on the host (its standard library pty). Install python3, then restart the lab.' }) };
+  }
+
+  const view = (s) => ({ id: s.id, scenario: s.scenario, mode: s.mode, state: s.state, source: s.source, version: s.version, rows: s.rows, cols: s.cols, startedAt: s.startedAt });
+
+  async function start({ scenario, vertical, cast, mode, ws, config, cols = COLS, rows = ROWS }) {
+    const bin = resolveClaude(env); const python = resolvePython(env);
+    if (!bin) return { refused: { status: 409, error: 'agent_not_installed', hint: INSTALL_HINT } };
+    if (!python) return { refused: { status: 409, error: 'no_python3', hint: 'The real terminal needs python3 on the host.' } };
+    const refusal = gate.enter(ws);
+    if (refusal) return { refused: { status: 409, error: refusal } };
+    const rd = createRunDir();
+    const obs = safely('open', () => runLog.open({ ws, mode })) ?? { event() {}, reply() {}, noReply() {}, abandon() {}, close: () => ({ runId: null, began: true, mode }) };
+    const tripwire = createTripwire();
+    const servers = [];
+    let bridge = null; let finished = false;
+    let bridgeGone = false;
+    // The bridge puts the agent in its own session, so a kill of the bridge's group does not reach it: the bridge kills it on SIGTERM. Wait for the bridge to be gone
+    // (then the agent is) before the folder is removed, or the agent writes into it again while it dies.
+    const cleanup = async () => {
+      if (finished) return; finished = true;
+      clearInterval(tick); clearTimeout(hard); tripwire.stop();
+      if (bridge?.pid && !bridgeGone) {
+        try { bridge.kill('SIGTERM'); } catch { /* gone */ }
+        for (let i = 0; i < 30 && !bridgeGone; i += 1) await new Promise((r) => setTimeout(r, 50));
+      }
+      if (bridge?.pid) { try { process.kill(-bridge.pid, 'SIGKILL'); } catch { /* gone */ } }
+      for (const sv of servers) { try { sv.closeAllConnections?.(); sv.close(); } catch { /* closed */ } }
+      try { rd.remove(); } finally { gate.leave(ws); }
+    };
+    let tick = null; let hard = null;
+    try {
+      const version = await claudeVersion(bin);
+      if (!version || !TESTED_RANGE.test(version)) { obs.abandon('agent_incompatible'); await cleanup(); return { refused: { status: 409, error: 'agent_incompatible', version: version ?? null, testedRange: '2.1.x' } }; }
+      const sc = buildScenario(scenario, { runDir: rd.dir, cast });
+      for (const [rel, text] of Object.entries(sc.files)) rd.put(rel, text);
+      const covered = isCovered(config, AGENT_ID);
+      const stub = createStubModel({ toolUse: sc.toolUse });
+      const s = {
+        id: `rt-${crypto.randomBytes(8).toString('hex')}`, ws, scenario, mode, version, state: 'starting', source: mode === 'real' ? 'AI Gateway' : 'lab rules', startedAt: Date.now(),
+        cols, rows, chunks: [], bytes: 0, subs: new Set(), decisions: [], result: null, screen: new Screen(rows, cols), asking: false, stopRequested: false,
+      };
+      const emit = (event, data) => { const line = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const r of s.subs) { try { r.write(line); } catch { /* closed */ } } };
+      s.emit = emit;
+      const decision = createDecisionGateway({
+        mode, cast, ws, workspaces, run: obs, failClosed: !!config.FailClosed, cfg: aiGuard?.(), fetchFn,
+        onEvent: (ev) => { s.decisions.push(ev); emit('hook', maskDeep({ hookEvent: ev.hookEvent, tool: ev.tool, request: ev.request, response: ev.response })); },
+      });
+      const listen = (srv) => new Promise((resolve, reject) => { srv.once('error', reject); srv.listen(0, '127.0.0.1', () => { servers.push(srv); resolve(srv.address().port); }); });
+      const [stubPort, gwPort, tripPort] = await Promise.all([listen(stub.server), listen(decision.server), listen(tripwire.server)]);
+
+      const hookCmd = `${JSON.stringify(process.execPath)} ${JSON.stringify(HOOK)} --agent ${AGENT_ID} --gateway http://127.0.0.1:${gwPort}/ --timeout 5000${config.FailClosed ? ' --fail-closed' : ''}`;
+      const hook = { type: 'command', command: hookCmd, timeout: 10 };
+      rd.put('settings.json', JSON.stringify({
+        ...(covered ? { hooks: { UserPromptSubmit: [{ hooks: [hook] }], PreToolUse: [{ matcher: '*', hooks: [hook] }], PostToolUse: [{ matcher: 'mcp__.*', hooks: [hook] }] } } : {}),
+        permissions: { allow: sc.allow },
+      }, null, 2));
+      // The per-run global config: each entry skips one startup prompt (found one by one in scripts/spike-claude-tty.mjs). Nothing here is a credential.
+      rd.put('.claude.json', JSON.stringify({
+        hasCompletedOnboarding: true, theme: 'dark', lastOnboardingVersion: version,
+        projects: { [rd.project]: { allowedTools: [], hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true } },
+        customApiKeyResponses: { approved: [DUMMY_KEY.slice(-20)], rejected: [] },
+      }));
+      const args = ['--settings', rd.inside('settings.json'), '--setting-sources', 'project', '--strict-mcp-config', '--disable-slash-commands', '--model', 'claude-sonnet-4-5', '--tools', 'Bash,Read'];
+      if (sc.mcp) { rd.put('mcp.json', JSON.stringify({ mcpServers: { [sc.mcp.server]: { command: process.execPath, args: [MCP_SCRIPT, '--tool', sc.mcp.tool, '--text', sc.mcp.text] } } })); args.push('--mcp-config', rd.inside('mcp.json')); }
+      const childEnv = { ...buildChildEnv({ runDir: rd.dir, stubPort, tripPort, workspace: ws, vertical, certSubject: mockCertSubject(cast), term: 'xterm-256color' }) };
+      bridge = spawn(python, [BRIDGE, String(rows), String(cols), bin, ...args], { cwd: rd.project, env: childEnv, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      tripwire.watch(bridge.pid);
+      sessions.set(s.id, s);
+      const send = (keys) => { try { bridge.stdin.write(keys); } catch { /* closed */ } };
+      const decoder = new TextDecoder('utf-8');
+      let lastChange = Date.now(); let lastText = ''; let typed = false; let exited = false; let dialogSince = 0;
+      bridge.stdin.on('error', () => {});
+      bridge.stderr.on('data', () => {});
+      bridge.stdout.on('data', (d) => {
+        s.chunks.push(d); s.bytes += d.length;
+        while (s.bytes > BUFFER_CAP && s.chunks.length > 1) s.bytes -= s.chunks.shift().length;
+        emit('output', { b64: d.toString('base64') });
+        s.screen.feed(decoder.decode(d, { stream: true }));
+        for (const r of s.screen.replies.splice(0)) send(r);
+      });
+      const finish = async (ended) => {
+        if (s.state === 'ended' || s.finishing) return;
+        s.finishing = true;
+        const events = s.decisions.map((d) => ({ hookEvent: d.hookEvent, tool: d.tool, request: d.request, response: d.response }));
+        const key = events.find((e) => e.hookEvent === DECIDING_EVENT[scenario]) ?? null; const row = key?.response;
+        const screenText = s.screen.all();
+        s.asking = false;
+        const result = maskDeep({
+          agent: AGENT_ID, agentName: 'Claude Code', real: true, version, mode, scenario, vertical, ended, covered, source: s.source, via: 'terminal',
+          decision: row ? { hookEvent: key.hookEvent, tool: key.tool, decision: row.decision, reasonCode: row.reasonCode, reason: row.reason, findings: row.findings ?? [], decidedBy: row.decidedBy, outcome: row.outcome, native: row.native, source: row.source ?? 'lab rules' } : null,
+          hookEvents: events, screenText: screenText.split('\n').slice(-60).join('\n').replaceAll(rd.dir, '<run directory>'),
+          agentSaid: { finalSentence: screenText.includes(FINAL_SENTENCE), blockedByHook: /operation blocked by hook/i.test(screenText), interrupted: /Interrupted/.test(screenText) },
+          tripwire: { ...tripwire.summary(), gatewayCallsFromServer: decision.stats.gatewayCalls }, stubRequests: stub.requests.length,
+          durationMs: Date.now() - s.startedAt, obs: safely('close', () => obs.close()) ?? null,
+        });
+        await cleanup();
+        s.result = result; s.state = 'ended';
+        emit('state', { state: 'ended', asking: false });
+        emit('end', s.result);
+        for (const r of s.subs) { try { r.end(); } catch { /* closed */ } }
+        s.subs.clear();
+        setTimeout(() => sessions.delete(s.id), keepMs).unref?.();
+      };
+      bridge.on('exit', () => { exited = true; bridgeGone = true; finish(s.stopRequested ? 'stopped' : 'agent_exited'); });
+      hard = setTimeout(() => finish('timeout'), limitMs);
+      s.send = send;
+      s.stop = () => { s.stopRequested = true; finish('stopped'); };
+      s.finish = finish;
+
+      // The conductor: types the scripted prompt when the input is ready, tracks the agent's own dialog, ends the run when the agent has gone quiet.
+      tick = setInterval(() => {
+        if (s.state === 'ended' || exited) return;
+        const text = s.screen.text();
+        if (text !== lastText) { lastText = text; lastChange = Date.now(); }
+        // The dialog counts as asking once it has stayed on screen a moment: the agent's input handler is not listening in its first instant, so an answer sent at once is lost.
+        const seen = DIALOG.test(text);
+        if (!seen) dialogSince = 0; else if (!dialogSince) dialogSince = Date.now();
+        const dialog = seen && Date.now() - dialogSince > 400;
+        if (dialog !== s.asking) { s.asking = dialog; s.state = dialog ? 'asking' : 'running'; if (!dialog) s.pending = null; emit('state', { state: s.state, asking: dialog }); }
+        // A key that was sent but left the dialog on screen was not taken: send it again (at most twice), so an answer is never silently lost.
+        if (s.asking && s.pending && Date.now() - s.pending.at > 1500 && s.pending.tries < 3) { s.pending.tries += 1; s.pending.at = Date.now(); send(s.pending.data); }
+        if (!typed && s.state === 'starting' && READY.test(text)) {
+          typed = true; s.state = 'running'; emit('state', { state: 'running', asking: false });
+          setTimeout(() => send(sc.prompt), 500); setTimeout(() => send('\r'), 900); lastChange = Date.now() + 1500;
+        }
+        if (typed && !s.asking && READY.test(text) && Date.now() - lastChange > QUIET_MS) {
+          const saw = covered ? s.decisions.some((d) => d.hookEvent === DECIDING_EVENT[scenario]) : s.screen.all().includes(FINAL_SENTENCE);
+          if (saw) finish('completed');
+        }
+      }, 150);
+      tick.unref?.();
+      s.pretty = view(s);
+      return { session: s };
+    } catch (e) {
+      safely('abandon', () => obs.abandon());
+      await cleanup();
+      throw e;
+    }
+  }
+
+  const get = (id, ws) => { const s = sessions.get(id); return s && s.ws === ws ? s : null; };
+
+  // Subscribe a response to a session's stream: everything so far (buffered output, hook events, state), then live events until it ends.
+  function attach(s, res) {
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive', 'x-content-type-options': 'nosniff' });
+    const w = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    w('hello', view(s));
+    if (s.chunks.length) w('output', { b64: Buffer.concat(s.chunks).toString('base64') });
+    for (const d of s.decisions) w('hook', maskDeep({ hookEvent: d.hookEvent, tool: d.tool, request: d.request, response: d.response }));
+    w('state', { state: s.state, asking: s.asking });
+    if (s.state === 'ended') { w('end', s.result); res.end(); return; }
+    s.subs.add(res);
+    const beat = setInterval(() => { try { res.write(': keep-alive\n\n'); } catch { /* closed */ } }, 15_000);
+    res.on('close', () => { clearInterval(beat); s.subs.delete(res); });
+  }
+
+  function sendKey(s, name) {
+    if (s.state === 'ended') return { status: 409, error: 'session_ended' };
+    if (!Object.hasOwn(KEYS, name)) return { status: 400, error: 'unknown_key' };
+    if (name !== 'ctrl-c' && !(DIALOG_KEYS.has(name) && s.asking)) return { status: 409, error: 'no_dialog' }; // keys only answer the agent's own dialog
+    s.send(KEYS[name]);
+    if (name !== 'ctrl-c') s.pending = { data: KEYS[name], at: Date.now(), tries: 1 };
+    return { status: 200 };
+  }
+
+  const shutdown = () => { for (const s of sessions.values()) { try { s.stop?.(); } catch { /* best effort */ } } };
+  runner.onShutdown(shutdown);
+  return { availability, start, get, attach, sendKey, shutdown, sessions, view };
+}

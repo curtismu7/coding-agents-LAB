@@ -1,0 +1,30 @@
+// The real-agent terminal's wire: start a session (POST), read its Server-Sent Events with fetch (so X-Workspace rides on it; EventSource cannot set a
+// header), send an answer key (POST) or stop. Nothing typed ever goes out: the server only accepts the keys it lists.
+import { postJson } from "./api";
+import { workspaceFetch } from "./workspace";
+
+export const startTerminal = (body) => postJson("/api/real-agent/terminal", body);
+export const sendKey = (id, key) => postJson("/api/real-agent/keys", { id, key });
+export const stopTerminal = (id) => postJson("/api/real-agent/stop", { id });
+
+// Reads one text/event-stream to its end. onEvent(name, data) is called per event; returns when the stream ends or `signal` aborts.
+export async function readStream(id, onEvent, signal) {
+  const r = await workspaceFetch(`/api/real-agent/stream?id=${encodeURIComponent(id)}`, { method: "GET", headers: { accept: "text/event-stream" }, signal });
+  if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
+  const reader = r.body.getReader(); const decoder = new TextDecoder(); let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const block = buf.slice(0, i); buf = buf.slice(i + 2);
+      const name = /^event: (\w+)/m.exec(block)?.[1]; const raw = /^data: (.*)$/m.exec(block)?.[1];
+      if (!name || raw === undefined) continue; // a keep-alive comment
+      let data = null; try { data = JSON.parse(raw); } catch { continue; }
+      onEvent(name, data);
+    }
+  }
+}
+
+export const bytesOf = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));

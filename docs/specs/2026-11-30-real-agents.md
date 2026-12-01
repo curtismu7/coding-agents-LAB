@@ -1,6 +1,6 @@
 # Real coding agents in the Coding Agents LAB: spec
 
-**Status:** agreed 2026-11-30 (owner took every recommendation; D1 to D4 below are decided)   **Owner:** Curtis (gives the go before any deploy). Build handoff: `2026-11-30-real-agents-HANDOFF.md`.
+**Status:** built 2026-12-01 on `feat/real-agents-spike`, evidence in `2026-11-30-real-agents-EVIDENCE.md` (criterion 3 against the LIVE gateway NOT RUN; independent code review NOT RUN; not verified); agreed 2026-11-30 (owner took every recommendation; D1 to D4 below are decided)   **Owner:** Curtis (gives the go before any deploy). Build handoff: `2026-11-30-real-agents-HANDOFF.md`.
 
 ## Goal
 In Live and Real mode the page runs the **actual** `claude` (and then `codex`) program, so the hook, the tool call and the permission outcome are the agent's own, not the lab's drawing of them. The agent's model is a **scripted stand-in on loopback**, so no prompt reaches Anthropic or OpenAI (owner choice: keep it local). In Real mode only the **hook decision** comes from the real Privilege AI Gateway, through the lab server's existing `aiguard.js` call, so that one call is the only traffic that leaves the machine. Mock never starts an agent and stays byte-for-byte as it is.

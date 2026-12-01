@@ -18,6 +18,7 @@ import { CHILD_ENV_KEYS, buildChildEnv, capTranscript, createClaudeRunner, creat
 import { REAL_SCENARIO_IDS, buildScenario } from '../src/realAgent/scenarios.js';
 import { RUN_PREFIX, createRunDir, sweepRunDirs } from '../src/realAgent/runDir.js';
 import { createDecisionGateway } from '../src/realAgent/decide.js';
+import { KEYS, SESSION_ID, createTerminalManager, inDocker, resolvePython } from '../src/realAgent/terminalSession.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const cast = loadCast('/nonexistent/customer.config.json', 'airlines');
@@ -222,4 +223,67 @@ test('Real mode: a gateway that does not answer is the hook failure policy, neve
     } finally { gw.server.close(); }
   }
   assert.equal(workspaces.gaps('default').gaps.length, 2);
+});
+
+// ---- The real terminal (no claude needed for these) -------------------------------------------------------------------------------------------------
+test('the terminal route turns away what it must before anything starts, and a runner without terminals answers 501', async () => {
+  await withSpyServer(async (url, calls) => {
+    const base = { agent: 'claude-code', scenario: 'benign', mode: 'live' };
+    for (const [body, status, error] of [
+      [{ ...base, scenario: 'nope' }, 400, 'unknown_scenario'], [{ ...base, agent: 'cursor' }, 400, 'simulated_only'], [{ ...base, text: 'ls' }, 400, 'unknown_field'], [{ ...base, command: 'ls' }, 400, 'unknown_field'],
+    ]) { const r = await post(url, '/api/real-agent/terminal', body); assert.equal(r.status, 501, 'the spy runner has no terminals'); assert.equal((await r.json()).error, 'terminal_unavailable'); }
+    assert.equal(calls.length, 0);
+  });
+  const workspaces = createWorkspaces();
+  const runner = createClaudeRunner({ env: { PATH: '/nonexistent', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
+  await withSpyServer(async (url) => {
+    const base = { agent: 'claude-code', scenario: 'benign', mode: 'live' };
+    for (const [body, status, error] of [
+      [{ ...base, scenario: 'nope' }, 400, 'unknown_scenario'], [{ ...base, agent: 'cursor' }, 400, 'simulated_only'], [{ ...base, agent: 'x' }, 400, 'unknown_agent'], [{ ...base, text: 'ls' }, 400, 'unknown_field'],
+      [{ ...base, command: 'ls' }, 400, 'unknown_field'], [{ ...base, mode: 'mock' }, 400, 'mock_never_spawns'], [{ ...base, mode: 'x' }, 400, 'bad_mode'], [{ ...base, cols: 5 }, 400, 'bad_size'], [{ ...base, rows: 'x' }, 400, 'bad_size'],
+      [{ ...base, config: { Enabled: 'x' } }, 400, 'bad_config'], [['x'], 400, 'bad_request'], [{ ...base, mode: 'real' }, 409, 'real_not_available'], [base, 409, 'agent_not_installed'],
+    ]) { const r = await post(url, '/api/real-agent/terminal', body); const j = await r.json(); assert.equal(r.status, status, JSON.stringify(body)); assert.equal(j.error, error, JSON.stringify(body)); }
+    // the stream, keys and stop need a session this workspace started
+    assert.equal((await fetch(`${url}/api/real-agent/stream?id=nope`)).status, 400);
+    assert.equal((await fetch(`${url}/api/real-agent/stream?id=rt-0123456789abcdef`)).status, 404);
+    assert.equal((await fetch(`${url}/api/real-agent/stream?id=rt-0123456789abcdef&x=1`)).status, 400);
+    assert.equal((await post(url, '/api/real-agent/keys', { id: 'rt-0123456789abcdef', key: 'yes' })).status, 404);
+    assert.equal((await post(url, '/api/real-agent/keys', { id: 'rt-0123456789abcdef', key: 'yes', text: 'rm -rf /' })).status, 400);
+    assert.equal((await post(url, '/api/real-agent/stop', { id: 'rt-0123456789abcdef' })).status, 404);
+    assert.equal((await fetch(`${url}/api/real-agent/keys`)).status, 405);
+    const st = await (await fetch(`${url}/api/real-agent/status`)).json();
+    assert.equal(st.agents[0].available, false); assert.ok(st.simulated.includes('copilot') && st.simulated.includes('codex') && !st.simulated.includes('claude-code'));
+  }, { realAgent: runner });
+});
+
+test('terminal keys: only the listed names exist, they answer only the agent\'s own dialog, and Ctrl-C always works', async () => {
+  assert.deepEqual(Object.keys(KEYS).sort(), ['1', '2', '3', 'ctrl-c', 'down', 'enter', 'esc', 'no', 'up', 'yes']);
+  assert.equal(KEYS.yes, '1'); assert.equal(KEYS.no, '\x1b');
+  assert.match('rt-0123456789abcdef', SESSION_ID); assert.doesNotMatch('rt-0123', SESSION_ID);
+  const workspaces = createWorkspaces();
+  const runner = createClaudeRunner({ env: { PATH: '/nonexistent', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
+  const tm = createTerminalManager({ runner });
+  const sent = []; const s = { id: 'rt-0123456789abcdef', ws: 'default', state: 'running', asking: false, send: (k) => sent.push(k) };
+  assert.equal(tm.get(s.id, 'default'), null);
+  tm.sessions.set(s.id, s);
+  assert.equal(tm.get(s.id, 'default'), s); assert.equal(tm.get(s.id, 'w-someone-else'), null, 'a session is only visible to the workspace that started it');
+  assert.deepEqual(tm.sendKey(s, 'yes'), { status: 409, error: 'no_dialog' });
+  assert.deepEqual(tm.sendKey(s, 'rm -rf /'), { status: 400, error: 'unknown_key' });
+  assert.deepEqual(tm.sendKey(s, 'x'), { status: 400, error: 'unknown_key' });
+  assert.deepEqual(tm.sendKey(s, '__proto__'), { status: 400, error: 'unknown_key' });
+  assert.equal(tm.sendKey(s, 'ctrl-c').status, 200);
+  s.asking = true;
+  for (const k of ['yes', 'no', '1', '2', 'esc', 'enter', 'up', 'down']) assert.equal(tm.sendKey(s, k).status, 200, k);
+  assert.deepEqual(sent, ['\x03', '1', '\x1b', '1', '2', '\x1b', '\r', '\x1b[A', '\x1b[B']);
+  s.state = 'ended'; assert.deepEqual(tm.sendKey(s, 'yes'), { status: 409, error: 'session_ended' });
+});
+
+test('terminal availability: Docker and a missing python3 are said honestly', async () => {
+  const workspaces = createWorkspaces();
+  const mk = (env) => createTerminalManager({ runner: createClaudeRunner({ env, workspaces, runLog: silentRunLog(workspaces) }) });
+  const a = await mk({ PATH: '/nonexistent', SHELF_IN_DOCKER: '1' }).availability();
+  assert.equal(a.available, false); assert.equal(a.docker, true); assert.equal(a.terminal, false);
+  assert.equal(inDocker({ SHELF_IN_DOCKER: 'true' }), true);
+  assert.equal(resolvePython({ PATH: '/nonexistent' }) === null || typeof resolvePython({ PATH: '/nonexistent' }) === 'string', true);
+  assert.ok(fs.existsSync(path.join(HERE, '../src/realAgent/pty-bridge.py')));
 });

@@ -243,3 +243,107 @@ test('the server stopping mid-run kills the agent and removes the directory', { 
     assert.deepEqual(leftovers(), []); assert.deepEqual(processesOfRun(), []);
   });
 });
+
+// ---- The real terminal (interactive claude under a python3 pty, SSE out, POST keys in) ---------------------------------------------------------------
+// Reads one session's event stream to its end. onEvent(name, data) may return a promise (the caller answers a dialog from there).
+async function readSession(url, id, onEvent, headers = {}) {
+  const r = await fetch(`${url}/api/real-agent/stream?id=${id}`, { headers });
+  assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /text\/event-stream/);
+  const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = ''; const seen = [];
+  for (;;) {
+    const { value, done } = await reader.read(); if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i; while ((i = buf.indexOf('\n\n')) >= 0) {
+      const blk = buf.slice(0, i); buf = buf.slice(i + 2);
+      const name = /^event: (\w+)/m.exec(blk)?.[1]; const raw = /^data: (.*)$/m.exec(blk)?.[1]; if (!name || raw === undefined) continue;
+      const data = JSON.parse(raw); seen.push([name, data]);
+      await onEvent?.(name, data);
+    }
+  }
+  return seen;
+}
+const startTerm = async (url, body, headers) => { const r = await post(url, '/api/real-agent/terminal', { agent: 'claude-code', mode: 'live', ...body }, headers); return { status: r.status, json: await r.json() }; };
+const keys = (url, id, key, headers) => post(url, '/api/real-agent/keys', { id, key }, headers).then(async (r) => ({ status: r.status, json: await r.json() }));
+const screenOf = (end) => end.screenText;
+
+test('terminal: a hook ask shows Claude Code\'s own dialog, Yes (1) lets it run, and everything is drawn as it arrives', { skip: SKIP, timeout: 120_000 }, async () => {
+  await withRealServer(async (url) => {
+    const { status, json: j } = await startTerm(url, { scenario: 'sensitive-read' });
+    assert.equal(status, 200); assert.match(j.id, /^rt-[0-9a-f]{16}$/); assert.equal(j.source, 'lab rules'); assert.match(j.version, /^2\.1\./);
+    assert.equal((await keys(url, j.id, 'yes')).json.error, 'no_dialog', 'keys only answer a dialog that is showing');
+    assert.equal((await keys(url, j.id, 'hello world')).status, 400); assert.equal((await keys(url, j.id, 'ctrl-d')).status, 400);
+    const order = []; let answered = false;
+    const seen = await readSession(url, j.id, async (name, d) => {
+      order.push(name === 'hook' ? `hook:${d.hookEvent}` : name === 'state' ? `state:${d.state}` : name);
+      if (name === 'state' && d.asking && !answered) { answered = true; const k = await keys(url, j.id, 'yes'); assert.equal(k.status, 200); }
+    });
+    const end = seen.find(([n]) => n === 'end')[1];
+    assert.ok(order.indexOf('hook:UserPromptSubmit') < order.indexOf('hook:PreToolUse') && order.indexOf('hook:PreToolUse') < order.indexOf('end'), `hooks arrive before the end: ${order.filter((o) => o !== 'output').join(' ')}`);
+    assert.ok(order.includes('state:asking') && order.includes('state:ended'));
+    assert.equal(end.ended, 'completed'); assert.equal(end.decision.decision, 'ask'); assert.equal(end.decision.hookEvent, 'PreToolUse');
+    assert.equal(end.agentSaid.finalSentence, true, 'after Yes the tool ran and the agent finished'); assert.match(screenOf(end), /scripted run is complete/);
+    assert.equal(end.tripwire.nonLoopback, 0); assert.equal(end.source, 'lab rules'); assert.ok(end.obs.runId);
+    const outputBytes = seen.filter(([n]) => n === 'output').map(([, d]) => Buffer.from(d.b64, 'base64').toString('utf8')).join('');
+    assert.match(outputBytes.replace(/\x1b\[[0-9;?<>=]*[ -/]*[@-~]/g, '').replace(/\s/g, ''), /Doyouwanttoproceed/, 'the stream carried the agent\'s own dialog (the TUI moves the cursor instead of printing spaces)');
+    const late = await readSession(url, j.id); // a page that joins after the end gets the whole thing replayed, then the end
+    assert.equal(late.at(-1)[0], 'end'); assert.ok(late.some(([n]) => n === 'output') && late.filter(([n]) => n === 'hook').length === 2);
+    assert.deepEqual(leftovers(), []); assert.deepEqual(processesOfRun(), []);
+  });
+});
+
+test('terminal: No (Esc) refuses the tool, and the same keys work through the terminal path (1, Esc)', { skip: SKIP, timeout: 120_000 }, async () => {
+  await withRealServer(async (url) => {
+    for (const [key, expectRan] of [['no', false], ['esc', false], ['1', true]]) {
+      const { json: j } = await startTerm(url, { scenario: 'sensitive-read' });
+      let answered = false;
+      const seen = await readSession(url, j.id, async (n, d) => { if (n === 'state' && d.asking && !answered) { answered = true; assert.equal((await keys(url, j.id, key)).status, 200); } });
+      const end = seen.find(([n]) => n === 'end')[1];
+      assert.equal(end.agentSaid.finalSentence, expectRan, `key ${key}`);
+      if (!expectRan) { assert.equal(end.agentSaid.interrupted, true); assert.match(screenOf(end), /Interrupted/); }
+      assert.equal(end.tripwire.nonLoopback, 0);
+    }
+    assert.deepEqual(leftovers(), []);
+  });
+});
+
+test('terminal: the scenarios decide as the Mock table says (blocked prompt, no dialog for allow, a hold on the tool result), nothing leaves, nothing is left behind', { skip: SKIP, timeout: 240_000 }, async () => {
+  await withRealServer(async (url) => {
+    for (const id of ['secret-prompt', 'benign', 'hidden-instructions', 'destructive-shell']) {
+      const { json: j } = await startTerm(url, { scenario: id });
+      const seen = await readSession(url, j.id, async (n, d) => { if (n === 'state' && d.asking) throw new Error(`${id}: a dialog showed where none is expected`); });
+      const end = seen.find(([n]) => n === 'end')[1]; const row = MOCK_TABLE.airlines[id]['claude-code'];
+      assert.equal(end.ended, 'completed', id); assert.equal(end.decision.decision, row.decision, id); assert.equal(end.decision.reasonCode, row.reasonCode, id); assert.deepEqual(end.decision.outcome.native, row.outcome.native, id);
+      assert.equal(end.tripwire.nonLoopback, 0, id);
+      if (id === 'secret-prompt') { assert.equal(end.agentSaid.blockedByHook, true); assert.equal(end.stubRequests, 0); }
+      if (id === 'benign') assert.equal(end.agentSaid.finalSentence, true);
+      assert.deepEqual(leftovers(), [], id);
+    }
+  });
+});
+
+test('terminal: Real mode (fake AI Gateway) labels the decision AI Gateway; one session per workspace; sessions are private to their workspace; stop kills it', { skip: SKIP, timeout: 180_000 }, async () => {
+  const fake = http.createServer((req, res) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(/rm -rf/.test(b) ? { jsonrpc: '2.0', id: 1, error: { code: -32600, message: 'request blocked by security policy' } } : { jsonrpc: '2.0', id: 1, result: { kind: 'task', status: { state: 'completed' } } })); }); });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  const env = { ...BASE_ENV, CODING_AGENTS_LAB_AIGATEWAY_URL: `http://127.0.0.1:${fake.address().port}`, CODING_AGENTS_LAB_AIGATEWAY_BEARER: 'FAKE-BEARER-NOT-A-SECRET' };
+  try {
+    await withRealServer(async (url) => {
+      const a = await startTerm(url, { scenario: 'destructive-shell', mode: 'real' }, { 'x-workspace': 'w-term-a' });
+      assert.equal(a.status, 200); assert.equal(a.json.source, 'AI Gateway');
+      const again = await startTerm(url, { scenario: 'benign' }, { 'x-workspace': 'w-term-a' });
+      assert.equal(again.status, 409); assert.equal(again.json.error, 'run_in_progress');
+      assert.equal((await fetch(`${url}/api/real-agent/stream?id=${a.json.id}`, { headers: { 'x-workspace': 'w-term-b' } })).status, 404, 'another workspace cannot see it');
+      assert.equal((await keys(url, a.json.id, 'ctrl-c', { 'x-workspace': 'w-term-b' })).status, 404);
+      const seen = await readSession(url, a.json.id, null, { 'x-workspace': 'w-term-a' });
+      const end = seen.find(([n]) => n === 'end')[1];
+      assert.equal(end.source, 'AI Gateway'); assert.equal(end.decision.source, 'AI Gateway'); assert.equal(end.decision.decision, 'deny'); assert.equal(end.tripwire.nonLoopback, 0); assert.ok(end.tripwire.gatewayCallsFromServer >= 2);
+      assert.ok(!JSON.stringify(seen).includes('FAKE-BEARER'));
+      // stop
+      const s = await startTerm(url, { scenario: 'benign' }, { 'x-workspace': 'w-term-c' });
+      await sleep(800);
+      assert.equal((await post(url, '/api/real-agent/stop', { id: s.json.id }, { 'x-workspace': 'w-term-c' })).status, 200);
+      const stopped = await readSession(url, s.json.id, null, { 'x-workspace': 'w-term-c' });
+      assert.equal(stopped.find(([n]) => n === 'end')[1].ended, 'stopped');
+      assert.deepEqual(leftovers(), []); assert.deepEqual(processesOfRun(), []);
+    }, { env });
+  } finally { fake.close(); }
+});

@@ -26,12 +26,13 @@ import { createWorkspaces, workspaceFrom } from './workspaces.js';
 import { newTrace } from './trace.js';
 import { evaluateAction, handleHook } from './service.js';
 import { SOURCES } from './sources.js';
-import { agentById } from './agents.js';
+import { AGENT_IDS, agentById } from './agents.js';
 import { aiGuardConfig, realNotConfiguredReason } from './aiguard.js';
 import { RunObsError } from './runObservability.js';
 import { RUN_ID, createRunLog, runRecord } from './runObs.js';
 import { createClaudeRunner } from './realAgent/claudeRunner.js';
 import { REAL_SCENARIO_IDS } from './realAgent/scenarios.js';
+import { SESSION_ID, SIZE_LIMITS, createTerminalManager } from './realAgent/terminalSession.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST = process.env.WEB_DIST || path.resolve(HERE, '../../web/dist');
@@ -41,6 +42,7 @@ const ROUTES = {
   '/': ['GET'],
   '/api/health': ['GET'], '/api/story': ['GET'], '/api/diagram': ['GET'], '/api/sources': ['GET'], '/api/info': ['GET'], '/api/mode': ['GET', 'POST'], '/api/audit': ['GET'], '/api/gaps': ['GET'], '/api/run-observability': ['GET'],
   '/api/real-agent/status': ['GET'], '/api/real-agent/run': ['POST'],
+  '/api/real-agent/terminal': ['POST'], '/api/real-agent/stream': ['GET'], '/api/real-agent/keys': ['POST'], '/api/real-agent/stop': ['POST'],
   '/api/config': ['POST'], '/api/evaluate': ['POST'], '/api/hook': ['POST'], '/api/reset': ['POST'],
 };
 const METHODS = buildMethodTable(ROUTES);
@@ -48,7 +50,7 @@ const METHODS = buildMethodTable(ROUTES);
 const fail = (res, status, code, headers = {}) => res.set(headers).status(status).json({ error: code });
 const CONFIG = process.env.CUSTOMER_CONFIG || path.resolve(HERE, '../../customer.config.json');
 
-export function createApp({ health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), realAgent = createClaudeRunner({ env, workspaces, runLog, aiGuard: () => aiGuardConfig(env) }) } = {}) {
+export function createApp({ health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), realAgent = createClaudeRunner({ env, workspaces, runLog, aiGuard: () => aiGuardConfig(env) }), realTerminals = realAgent.gate ? createTerminalManager({ runner: realAgent }) : null } = {}) {
   // The runtime server-side mode (rule 19): the source the toggle switches. It starts at the configured default.
   let currentSource = () => defaultMode();
   const app = express();
@@ -150,8 +152,8 @@ export function createApp({ health = createHealth(), configFile = CONFIG, worksp
   // POST runs the actual `claude` program against a scripted stand-in model on loopback, with the lab's hook installed for that one run. There is no
   // free-typed command, path or prompt: only the seven scripted scenarios. GET says whether the program is installed here and at which version.
   api.get('/real-agent/status', async (_req, res, next) => {
-    noStore(res);
-    try { return res.json({ agents: [await realAgent.status()], scenarios: REAL_SCENARIO_IDS, simulated: ['cursor', 'codex', 'gemini-cli', 'github-copilot', 'antigravity'] }); } catch (e) { return next(e); }
+    noStore(res); res.locals.labOwned = true; // the lab's own data: ids, names and fixed hints; nothing a visitor typed
+    try { return res.json({ agents: [await (realTerminals ? realTerminals.availability() : realAgent.status())], scenarios: REAL_SCENARIO_IDS, simulated: AGENT_IDS.filter((a) => a !== 'claude-code') }); } catch (e) { return next(e); }
   });
   const REAL_RUN_FIELDS = new Set(['agent', 'scenario', 'mode', 'config', 'down', 'vertical']);
   api.post('/real-agent/run', async (req, res, next) => {
@@ -174,6 +176,64 @@ export function createApp({ health = createHealth(), configFile = CONFIG, worksp
       if (out.refused) { const { status, ...rest } = out.refused; runLog.turnedAway(rest.error); return res.status(status).json(rest); }
       return res.json({ ...out.result, workspace: maskText(id) });
     } catch (e) { return failure(res, next)(e); }
+  });
+
+  // The agent's real terminal (interactive `claude` under a pty). Output comes to the page as Server-Sent Events read with fetch (so X-Workspace rides on it,
+  // which EventSource cannot do), keys go back as POSTs, and a session is only ever visible to the workspace that started it. There is no per-run token: the
+  // session id is unguessable (64 random bits) and the existing Host check, same-origin writes and workspace rule cover every request. Only the keys the lab
+  // lists can be sent (answers to the agent's own dialog and Ctrl-C), never typed text.
+  const TERMINAL_FIELDS = new Set(['agent', 'scenario', 'mode', 'config', 'vertical', 'cols', 'rows']);
+  const inRange = (v, [lo, hi]) => Number.isInteger(v) && v >= lo && v <= hi;
+  api.post('/real-agent/terminal', async (req, res, next) => {
+    const id = ws(req, res); if (!id) return;
+    noStore(res);
+    const turnAway = (status, error, detail) => { runLog.turnedAway(error); return res.status(status).json(detail === undefined ? { error } : { error, detail }); };
+    if (!realTerminals) return turnAway(501, 'terminal_unavailable');
+    if (!objectBody(req)) return turnAway(400, 'bad_request');
+    if (Object.keys(req.body).some((k) => !TERMINAL_FIELDS.has(k))) return turnAway(400, 'unknown_field', 'a real terminal takes only agent, scenario, mode, config and vertical: nothing typed ever reaches a real agent');
+    try {
+      if (req.body.agent !== 'claude-code') return turnAway(400, agentById(req.body.agent) ? 'simulated_only' : 'unknown_agent', agentById(req.body.agent) ? 'only claude-code runs as a real agent; this one stays simulated' : 'agent must be claude-code');
+      if (typeof req.body.scenario !== 'string' || !REAL_SCENARIO_IDS.includes(req.body.scenario)) return turnAway(400, 'unknown_scenario', 'unknown scenario');
+      const v = req.body.config === undefined ? validateConfig(defaultConfig(castFor(req))) : validateConfig(req.body.config);
+      if (!v.ok) return turnAway(400, 'bad_config', v.errors.map((e) => `${e.field}: ${e.message}`).join('; '));
+      const mode = modeOf(req.body.mode);
+      if (mode === 'mock') return turnAway(400, 'mock_never_spawns', 'Mock mode never starts an agent: use Live or Real');
+      if (!mode) return turnAway(400, 'bad_mode', 'mode must be live or real');
+      if (mode === 'real' && !aiGuardConfig(env).configured) return turnAway(409, 'real_not_available', realNotConfiguredReason());
+      if ((req.body.cols !== undefined && !inRange(req.body.cols, SIZE_LIMITS.cols)) || (req.body.rows !== undefined && !inRange(req.body.rows, SIZE_LIMITS.rows))) return turnAway(400, 'bad_size', 'cols must be 60 to 160 and rows 20 to 50');
+      const out = await realTerminals.start({ scenario: req.body.scenario, vertical: verticalOf(req), cast: castFor(req), mode, ws: id, config: v.config, ...(req.body.cols ? { cols: req.body.cols } : {}), ...(req.body.rows ? { rows: req.body.rows } : {}) });
+      if (out.refused) { const { status, ...rest } = out.refused; runLog.turnedAway(rest.error); return res.status(status).json(rest); }
+      return res.json({ ...realTerminals.view(out.session), workspace: maskText(id) });
+    } catch (e) { return failure(res, next)(e); }
+  });
+  const sessionOf = (req, res, id, src) => {
+    const sid = src?.id;
+    if (typeof sid !== 'string' || !SESSION_ID.test(sid)) { fail(res, 400, 'bad_session'); return null; }
+    const s = realTerminals?.get(sid, id);
+    if (!s) { fail(res, 404, 'no_such_session'); return null; }
+    return s;
+  };
+  api.get('/real-agent/stream', (req, res) => {
+    const id = ws(req, res); if (!id) return;
+    if (Object.keys(req.query).some((k) => k !== 'id')) return fail(res, 400, 'unknown_field');
+    const s = sessionOf(req, res, id, req.query); if (!s) return;
+    return realTerminals.attach(s, res);
+  });
+  api.post('/real-agent/keys', (req, res) => {
+    const id = ws(req, res); if (!id) return;
+    noStore(res);
+    if (!objectBody(req) || Object.keys(req.body).some((k) => !['id', 'key'].includes(k)) || typeof req.body.key !== 'string') return fail(res, 400, 'bad_request');
+    const s = sessionOf(req, res, id, req.body); if (!s) return;
+    const r = realTerminals.sendKey(s, req.body.key);
+    return r.status === 200 ? res.json({ sent: true }) : fail(res, r.status, r.error);
+  });
+  api.post('/real-agent/stop', (req, res) => {
+    const id = ws(req, res); if (!id) return;
+    noStore(res);
+    if (!objectBody(req) || Object.keys(req.body).some((k) => k !== 'id')) return fail(res, 400, 'bad_request');
+    const s = sessionOf(req, res, id, req.body); if (!s) return;
+    s.stop?.();
+    return res.json({ stopped: true });
   });
 
   // The gateway side of the hook script. Loopback only (Host check above); no Origin is sent by a script, which is allowed.

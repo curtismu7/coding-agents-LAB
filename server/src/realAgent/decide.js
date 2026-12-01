@@ -38,7 +38,7 @@ async function decideReal({ body, cast, ws, workspaces, run, failClosed, cfg, fe
 }
 
 // Returns { server, events, stats }. events collects every decision with the agent's own request, for the answer.
-export function createDecisionGateway({ mode, cast, ws, workspaces, run, failClosed, cfg, fetchFn }) {
+export function createDecisionGateway({ mode, cast, ws, workspaces, run, failClosed, cfg, fetchFn, onEvent = null }) {
   const events = []; const stats = { gatewayCalls: 0 };
   const server = http.createServer(async (req, res) => {
     const body = req.method === 'POST' && req.url === '/api/hook' ? await readJson(req) : undefined;
@@ -56,7 +56,9 @@ export function createDecisionGateway({ mode, cast, ws, workspaces, run, failClo
           safely('answer', () => run.event(hookAnswerEvent({ agent: body.agent, kind: out.kind, event: chn.event, outcome: out.outcome, engine: out.decision, live: true })));
         }
       }
-      events.push({ hookEvent: body.payload?.hook_event_name ?? null, tool: body.payload?.tool_name ?? null, request: maskDeep(body.payload ?? null), response: out });
+      const ev = { hookEvent: body.payload?.hook_event_name ?? null, tool: body.payload?.tool_name ?? null, request: maskDeep(body.payload ?? null), response: out };
+      events.push(ev);
+      safely('on-event', () => onEvent?.(ev));
       res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(out));
     } catch { res.writeHead(400, { 'content-type': 'application/json' }); res.end('{"error":"bad_request"}'); }
   });
