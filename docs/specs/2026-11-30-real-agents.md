@@ -48,5 +48,13 @@ The lab's rules in `CLAUDE.md`: Mock is the default and unchanged; the hook stay
 - **Builder for step 1 is the Claude agent** (a one-off; the owner's other builder is not used for this step).
 - **D2 changed: the real terminal comes forward.** Because headless mode cannot show an **ask** dialog, the page shows the agent's actual terminal (interactive `claude` under a pty, streamed to the browser with xterm.js), so a hook ask shows Claude Code's own dialog. Needs a new spike (interactive claude under a pty with the stub: startup prompts such as folder trust, onboarding and the custom-key approval; sending keys; capturing the screen) and a vetting note for the pty and terminal libraries **before** any dependency is added. The headless path stays as the test path for the scenario matrix.
 
+## Decisions, round 3 (owner, 2026-12-01, after steps 0, 1a and 1b passed)
+- **Terminal route:** python3 stdlib pty bridge (proven in `scripts/spike-claude-tty.mjs`) streamed to the browser over **SSE plus POST for keys**, no WebSocket and no native module, so the existing Host and Origin checks cover it.
+- **Packages approved:** `@xterm/xterm` 6.0.0 and `@xterm/addon-fit` 0.11.0 in the web package, pinned exactly. No other dependency.
+- **D1 changed: host-run only for now.** The Docker image does **not** get the Claude Code CLI (its licence is "All rights reserved", no redistribution grant found; about 0.4 GB). The shelf (Docker) tile shows plainly that real agents need a host run from the clone (`./scripts/run.sh`); revisit after Anthropic's terms are checked. The image needs no python3 either.
+- **Scenario host:** the chained-command scenario may post to a refused loopback address (`http://127.0.0.1:1/...`) as well as `.invalid` hosts, so the tripwire's "0 outbound" proof stays strict.
+- **Criterion 4 as implemented** ("no trace of the run" in the busy real config folders, not byte-identical) is accepted, with the limitation written in the test.
+- **Real mode against the live AI Gateway still needs the owner's explicit go.** The machine's `~/Development/.env` holds a real gateway config; tests never read it.
+
 ## Verification plan
 Tests run locally (they need the real CLIs; say so if the Air is used and has them). In order: spike script, `npm run test:real-agents`, `npm test`, `npm run doctor`, `check-css.sh`, a Playwright run of the page in Live and Real with a screenshot. Real mode needs the gateway settings in `~/Development/.env`; if they are absent the Real checks are reported as not run. An independent `/code-review` of the diff (the reviewer gets the diff, not my summary) before merge. **Nothing is deployed or republished to the shelf until the owner says go in this conversation.** Tier 2: it touches the live gateway path.
