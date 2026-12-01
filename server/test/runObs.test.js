@@ -256,7 +256,6 @@ test('Real: a reply is one `response` row at the time the lab had it, in the lan
     ['a JSON-RPC error with the measured policy-block message', { body: BLOCKED }, 'deny', ['privilege', 'refused', 'policy-stop', 'stopped']],
     ['the same message with an HTTP 400 status', { status: 400, body: BLOCKED }, 'deny', ['privilege', 'refused', 'policy-stop', 'stopped']],
     ['a completed task with no marker, after a slow reply', { body: COMPLETED(), delayMs: 150 }, 'allow', ['privilege', 'allowed', 'completed', 'passed']],
-    ['a task that is not completed yet', { body: COMPLETED('working') }, 'allow', ['privilege', 'info', 'not-completed', 'unclear']],
     ['a completed task with a redaction marker (the lab\'s reading)', { body: REDACTED }, 'deny', ['privilege', 'info', 'redaction-marker', 'unclear']],
     ['a JSON-RPC error that is not the block message', { body: OTHER_ERROR }, 'allow', ['gateway', 'info', 'error-reply', 'unclear'], 400],
   ];
@@ -755,4 +754,34 @@ test('an action nobody checked carries noVerdict (proceeded or refused) and its 
   assert.match(clean.hops.find((h) => h.to === 'rules').response, /^decision: allow/);
   assert.equal((await realRun({ body: BLOCKED })).answer.evaluation.noVerdict, undefined);
   assert.deepEqual(realEnv(), saved, 'the settings the test set are put back');
+});
+
+test('Real: a task that is not completed yet (working or submitted) is no verdict: never ALLOW, the failure policy answers, the row stays information, and a marker in it is still a stop', async () => {
+  for (const state of ['working', 'submitted']) {
+    for (const failClosed of [false, true]) {
+      const tag = `${state}, FailClosed ${failClosed}`;
+      const r = await realRun({ body: COMPLETED(state) }, { body: { config: { Enabled: true, FailClosed: failClosed } } });
+      const a = r.answer;
+      assert.equal(r.status, 200, tag);
+      assert.equal(a.evaluation.noVerdict, failClosed ? 'refused' : 'proceeded', tag);
+      assert.equal(a.evaluation.reasonCode, failClosed ? 'INFO-AIGUARD-FAILCLOSED-NOT-COMPLETED' : 'GAP-AIGUARD-NOT-COMPLETED', tag);
+      assert.match(a.evaluation.reason, /a task that is not completed yet and gave no verdict/, tag);
+      assert.ok(!/HTTP 200|raised no block|ALLOW-AIGUARD|unreachable|could not be reached/.test(JSON.stringify([a.evaluation, a.gap, a.native, a.dialog])), tag);
+      assert.equal(a.gap.outcome, failClosed ? 'refused' : 'proceeded', tag);
+      assert.equal(a.outcome.refused, failClosed, tag);
+      assert.deepEqual(a.real, { attempted: true, reached: true }, tag);
+      assert.match(a.hops.find((h) => h.to === 'rules').response, /^no decision: the gateway gave no verdict/, tag);
+      const rows = rowsOf(r.record);
+      assert.deepEqual(rows.map((x) => [x.layer, x.outcome, x.detail.state]), [['privilege', 'info', state]], tag);
+      assert.deepEqual([r.record.summary.allowed, r.record.summary.refused], [0, 0], `${tag}: no verdict is counted`);
+      assert.deepEqual(r.lines.map(lineStep), ['ai-guard-reply', 'failure-policy'], tag);
+      assert.match(r.lines[0], / result=unclear cause=not-completed /, tag);
+      for (const l of r.lines) { assert.match(l, LINE, tag); noMatcherReads(l); }
+      assert.deepEqual(assertRunObservability(r.record), [], tag);
+    }
+    const marked = { ...REDACTED, result: { ...REDACTED.result, status: { ...REDACTED.result.status, state } } };
+    const m = (await realRun({ body: marked })).answer;
+    assert.deepEqual([m.evaluation.decision, m.evaluation.reasonCode, m.evaluation.noVerdict], ['deny', 'DENY-AIGUARD-REDACTED', undefined], `${state} with a marker`);
+  }
+  assert.equal((await realRun({ body: COMPLETED() })).answer.evaluation.reasonCode, 'ALLOW-AIGUARD-CLEAN');
 });

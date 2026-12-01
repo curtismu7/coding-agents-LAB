@@ -134,10 +134,10 @@ async function evaluateInner({ mode, cast, vertical, agent, scenario, custom, co
     if (!m) throw new InputError('real_unmapped', 'the AI Guard service answered in a shape this lab does not map (see the raw answer in the hops)'); // turned away: no reply row, no run id
     run.reply(replyEvent({ sent, agent })); // stamped the moment the reply was in hand
     if (m.decision === 'info') {
-      // HTTP 401, 403 or 5xx: the gateway answered and gave no verdict (a credential check or a fault). The row is information. The action gets the lab's own
+      // HTTP 401, 403 or 5xx, or a task that is not completed yet: the gateway answered and gave no verdict (a credential check or a fault). The row is information. The action gets the lab's own
       // failure policy: FailClosed refuses where the hook can refuse (the lab's stop), otherwise it proceeds and the lab records a gap. The gateway was
       // reached, so nothing here says unreachable, and no AI Guard decision is made or audited.
-      const u = answeredOutcome(agent, call.kind, sent.status, !!config.FailClosed);
+      const u = answeredOutcome(agent, call.kind, sent.status, !!config.FailClosed, m.reasonCode === 'INFO-AIGUARD-NOT-COMPLETED');
       outcome = { native: u.native, covered: true, refused: u.refused };
       native = respond(agent, call.kind, u.native, u.reason);
       gap = { agent, kind: call.kind, identity: identity.identity, device: identity.device, failClosed: !!config.FailClosed, outcome: u.refused ? 'refused' : 'proceeded', reasonCode: u.reasonCode, reason: u.reason, summary: summarize(call).slice(0, 100) };

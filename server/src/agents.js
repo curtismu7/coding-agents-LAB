@@ -370,15 +370,16 @@ export function respond(agentId, kind, nativeDecision, reason) {
   return a.respond(kind, nativeDecision, String(reason ?? '').slice(0, 300));
 }
 
-// The gateway ANSWERED with HTTP 401, 403 or 5xx and gave no verdict (aiguard.js reads it as information). It is never worded as unreachable. Under
+// The gateway ANSWERED with HTTP 401, 403 or 5xx, or with a task that is not completed yet, and gave no verdict (aiguard.js reads it as information). It is never worded as unreachable. Under
 // FailClosed a blockable event is refused as the lab's own stop, not as an AI Guard decision; otherwise (or where the hook cannot refuse) the action proceeds.
-export function answeredOutcome(agentId, kind, status, failClosed) {
+export function answeredOutcome(agentId, kind, status, failClosed, notCompleted = false) {
   const a = agentById(agentId); const ch = a?.channels[kind];
   if (ch?.event && !ch.canInspect) return { native: 'none', refused: false, reasonCode: 'GAP-NO-RESULT-PAYLOAD', reason: `${a.name}'s post-tool event carries no tool-result text, so the lab cannot make a gateway decision about it.` };
-  const said = `The gateway answered with HTTP ${status} and gave no verdict.`;
-  if (failClosed && ch?.event && ch.canBlock) return { native: 'deny', refused: true, reasonCode: `INFO-AIGUARD-FAILCLOSED-${status}`, reason: `${said} The lab's FailClosed policy refused the action. That is the lab's own stop, not an AI Guard decision.` };
+  const said = notCompleted ? 'The gateway answered with a task that is not completed yet and gave no verdict.' : `The gateway answered with HTTP ${status} and gave no verdict.`;
+  const code = notCompleted ? 'NOT-COMPLETED' : status;
+  if (failClosed && ch?.event && ch.canBlock) return { native: 'deny', refused: true, reasonCode: `INFO-AIGUARD-FAILCLOSED-${code}`, reason: `${said} The lab's FailClosed policy refused the action. That is the lab's own stop, not an AI Guard decision.` };
   return {
-    native: 'allow', refused: false, reasonCode: `GAP-AIGUARD-HTTP-${status}`,
+    native: 'allow', refused: false, reasonCode: notCompleted ? `GAP-AIGUARD-${code}` : `GAP-AIGUARD-HTTP-${code}`,
     reason: failClosed ? `${said} FailClosed is set, but ${a?.name || agentId}'s hook for this event cannot refuse (documented), so the action proceeds.` : `${said} FailClosed is off, so the action proceeds and the gap is recorded for review.`,
   };
 }

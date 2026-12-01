@@ -94,6 +94,8 @@ export function mapGatewayAnswer({ body, status, sentText }) {
     const echoed = JSON.stringify(result ?? {});
     const red = /\[REDACTED:[a-z_]+\]/i.exec(echoed);
     if (red) return { decision: 'deny', reasonCode: 'DENY-AIGUARD-REDACTED', decidedBy: 'the live AI Guard (real gateway, data-loss policy)', measured: true };
+    // A task that is still working or only submitted has not been decided: information, never an allow.
+    if (state !== 'completed') return { decision: 'info', reasonCode: 'INFO-AIGUARD-NOT-COMPLETED', decidedBy: 'the live gateway (task not completed, no verdict)', measured: false };
     return { decision: 'allow', reasonCode: 'ALLOW-AIGUARD-CLEAN', decidedBy: 'the live AI Guard (real gateway)', measured: true };
   }
   return null; // not an answer shape this lab maps
