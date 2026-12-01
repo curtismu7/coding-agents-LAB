@@ -41,7 +41,7 @@ async function withRealServer(fn, { env = BASE_ENV, limitMs, gate } = {}) {
   const realAgent = createClaudeRunner({ env, workspaces, runLog, aiGuard: () => aiGuardConfig(env), ...(limitMs ? { limitMs } : {}), ...(gate ? { gate } : {}) });
   const health = createHealth({ intervalMs: 3_600_000 }); await health.ready;
   const { server, url } = await startHttpServer({ port: 0, host: '127.0.0.1', app: createApp({ health, configFile: '/nonexistent/customer.config.json', env, workspaces, runLog, realAgent }) });
-  try { await fn(url.replace(/\/$/, ''), { realAgent, workspaces }); } finally { realAgent.shutdown(); health.stop(); await new Promise((r) => server.close(r)); }
+  try { await fn(url.replace(/\/$/, ''), { realAgent, workspaces }); } finally { await realAgent.shutdown(); health.stop(); await new Promise((r) => server.close(r)); }
 }
 const run = async (url, body, headers) => { const r = await post(url, '/api/real-agent/run', { agent: 'claude-code', mode: 'live', ...body }, headers); return { status: r.status, text: null, json: await r.json() }; };
 
@@ -237,7 +237,7 @@ test('the server stopping mid-run kills the agent and removes the directory', { 
     const p = run(url, { scenario: 'benign' });
     await sleep(1200);
     assert.ok(leftovers().length === 1, 'a run directory exists while it runs');
-    realAgent.shutdown();
+    await realAgent.shutdown();
     const { json: j } = await p;
     assert.notEqual(j.ended, undefined);
     assert.deepEqual(leftovers(), []); assert.deepEqual(processesOfRun(), []);
@@ -346,4 +346,19 @@ test('terminal: Real mode (fake AI Gateway) labels the decision AI Gateway; one 
       assert.deepEqual(leftovers(), []); assert.deepEqual(processesOfRun(), []);
     }, { env });
   } finally { fake.close(); }
+});
+
+test('review 6: shutdown resolves only when every agent is gone and every run folder removed (a signal handler awaits it before it exits)', { skip: SKIP, timeout: 120_000 }, async () => {
+  await withRealServer(async (url, { realAgent }) => {
+    const t = await startTerm(url, { scenario: 'sensitive-read' }, { 'x-workspace': 'w-shutdown-t' });
+    const h = run(url, { scenario: 'benign' }, { 'x-workspace': 'w-shutdown-h' });
+    await sleep(2500);
+    assert.ok(leftovers().length >= 1, 'a run is in flight');
+    await realAgent.shutdown();
+    assert.deepEqual(leftovers(), [], 'every run folder was removed by the time shutdown resolved');
+    assert.deepEqual(processesOfRun(), [], 'every agent was gone by the time shutdown resolved');
+    assert.equal(realAgent.gate.active(), 0);
+    await h; // the headless request ends too
+    assert.equal(t.status, 200);
+  });
 });

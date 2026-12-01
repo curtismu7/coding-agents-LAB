@@ -36,10 +36,19 @@ export const CHILD_ENV_KEYS = Object.freeze([
   'CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_TERMINAL_TITLE',
   'LAB_WORKSPACE', 'LAB_VERTICAL', 'LAB_DEVICE_CERT_SUBJECT', 'LAB_TIMEOUT_MS',
 ]);
-export function buildChildEnv({ runDir, stubPort, tripPort, workspace, vertical, certSubject, term = 'dumb' }) {
+// The PATH the agent gets: the system directories, plus the directory of node (an npm or nvm installed claude starts with `#!/usr/bin/env node`) and the directory
+// of the claude program itself. Nothing else of the server's PATH is passed on.
+export function childPath(bin) {
+  const dirs = ['/usr/bin', '/bin', '/usr/sbin', '/sbin'];
+  const add = (d) => { if (d && !dirs.includes(d)) dirs.push(d); };
+  add(path.dirname(process.execPath));
+  if (bin) { add(path.dirname(bin)); try { add(path.dirname(fs.realpathSync(bin))); } catch { /* unresolvable: the unresolved directory is already added */ } }
+  return dirs.join(path.delimiter);
+}
+export function buildChildEnv({ runDir, stubPort, tripPort, workspace, vertical, certSubject, term = 'dumb', bin = null }) {
   const proxy = `http://127.0.0.1:${tripPort}`;
   return {
-    PATH: '/usr/bin:/bin:/usr/sbin:/sbin', SHELL: '/bin/bash', TERM: term, LANG: 'en_US.UTF-8', USER: 'labrun', LOGNAME: 'labrun',
+    PATH: childPath(bin), SHELL: '/bin/bash', TERM: term, LANG: 'en_US.UTF-8', USER: 'labrun', LOGNAME: 'labrun',
     HOME: runDir, CLAUDE_CONFIG_DIR: runDir, TMPDIR: `${runDir}/tmp`,
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${stubPort}`, ANTHROPIC_API_KEY: 'sk-MOCK-lab-dummy-key-0000', // an obvious dummy: the stand-in model never checks it
     HTTPS_PROXY: proxy, HTTP_PROXY: proxy, ALL_PROXY: proxy, https_proxy: proxy, http_proxy: proxy, NO_PROXY: '127.0.0.1,localhost,::1', no_proxy: '127.0.0.1,localhost,::1',
@@ -74,7 +83,7 @@ export async function claudeVersion(bin) {
   if (versionCache.has(bin)) return versionCache.get(bin);
   const rd = createRunDir(); // the version check runs with a throwaway HOME too, so it can touch nothing of the person's
   try {
-    const r = await runToEnd(bin, ['--version'], { env: { PATH: '/usr/bin:/bin', HOME: rd.dir, CLAUDE_CONFIG_DIR: rd.dir, TMPDIR: rd.tmp, DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1' }, cwd: rd.project, ms: 15_000 });
+    const r = await runToEnd(bin, ['--version'], { env: { PATH: childPath(bin), HOME: rd.dir, CLAUDE_CONFIG_DIR: rd.dir, TMPDIR: rd.tmp, DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1' }, cwd: rd.project, ms: 15_000 });
     const m = /(\d+\.\d+\.\d+)/.exec(r.out);
     const v = m ? m[1] : null;
     if (v) versionCache.set(bin, v);
@@ -120,8 +129,12 @@ export function capTranscript(list, cap = TRANSCRIPT_CAP) {
 // ---- the runner ----------------------------------------------------------------------------------------------------------------
 export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGuard, fetchFn = fetch, gate = createRunGate(), limitMs = LIMIT_MS } = {}) {
   const active = new Set(); // child process groups, killed on shutdown
-  const hooks = []; // other things that must stop with the server (the terminal sessions)
-  const killAll = () => { for (const pid of active) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } } active.clear(); for (const h of hooks) { try { h(); } catch { /* best effort */ } } };
+  const hooks = []; // other things that must stop with the server (the terminal sessions); each may return a promise that resolves when it is gone
+  const syncHooks = []; // the same, for the moment the process is exiting and nothing can be awaited
+  const killGroups = () => { for (const pid of active) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } } active.clear(); };
+  // Resolves when every agent is gone and every run folder removed, so a signal handler can wait for it before it exits.
+  const killAll = () => { killGroups(); return Promise.all(hooks.map((h) => Promise.resolve().then(h).catch(() => {}))); };
+  const killAllSync = () => { killGroups(); for (const h of syncHooks) { try { h(); } catch { /* best effort */ } } };
 
   async function status() {
     const bin = resolveClaude(env);
@@ -138,12 +151,13 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
     const refusal = gate.enter(ws);
     if (refusal) return { refused: { status: 409, error: refusal } };
     const startedAt = Date.now();
-    const rd = createRunDir();
-    const obs = safely('open', () => runLog.open({ ws, mode })) ?? { event() {}, reply() {}, noReply() {}, abandon() {}, close: () => ({ runId: null, began: true, mode }) };
-    const tripwire = createTripwire();
+    let rd = null; let obs = null; let tripwire = null; // made inside the try: if one throws, the slot taken by gate.enter is still given back
     const servers = [];
     let child = null; let timedOut = false; let ended = 'completed';
     try {
+      rd = createRunDir();
+      obs = safely('open', () => runLog.open({ ws, mode })) ?? { event() {}, reply() {}, noReply() {}, abandon() {}, close: () => ({ runId: null, began: true, mode }) };
+      tripwire = createTripwire();
       const version = await claudeVersion(bin);
       if (!version || !TESTED_RANGE.test(version)) { obs.abandon('agent_incompatible'); return { result: { ended: 'agent_incompatible', version, testedRange: '2.1.x', agent: AGENT_ID, scenario, mode, durationMs: Date.now() - startedAt } }; }
       const sc = buildScenario(scenario, { runDir: rd.dir, cast });
@@ -168,7 +182,7 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
         rd.put('mcp.json', JSON.stringify({ mcpServers: { [sc.mcp.server]: { command: process.execPath, args: [MCP_SCRIPT, '--tool', sc.mcp.tool, '--text', sc.mcp.text] } } }));
         args.push('--mcp-config', rd.inside('mcp.json'));
       }
-      const childEnv = buildChildEnv({ runDir: rd.dir, stubPort, tripPort, workspace: ws, vertical, certSubject: mockCertSubject(cast) });
+      const childEnv = buildChildEnv({ runDir: rd.dir, stubPort, tripPort, workspace: ws, vertical, certSubject: mockCertSubject(cast), bin });
       child = spawn(bin, args, { cwd: rd.project, env: childEnv, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
       active.add(child.pid);
       tripwire.watch(child.pid);
@@ -222,15 +236,14 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
         },
       };
     } catch (e) {
-      safely('abandon', () => obs.abandon());
+      safely('abandon', () => obs?.abandon());
       throw e;
     } finally {
-      tripwire.stop();
+      tripwire?.stop();
       if (child?.pid) { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } active.delete(child.pid); }
       for (const s of servers) { try { s.closeAllConnections?.(); s.close(); } catch { /* closed */ } }
-      rd.remove();
-      gate.leave(ws);
+      try { rd?.remove(); } finally { gate.leave(ws); }
     }
   }
-  return { status, run, shutdown: killAll, gate, onShutdown: (fn) => hooks.push(fn), env, workspaces, runLog, aiGuard, fetchFn };
+  return { status, run, shutdown: killAll, shutdownSync: killAllSync, gate, onShutdown: (fn) => hooks.push(fn), onShutdownSync: (fn) => syncHooks.push(fn), env, workspaces, runLog, aiGuard, fetchFn };
 }

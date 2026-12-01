@@ -8,6 +8,14 @@ import "@xterm/xterm/css/xterm.css";
 
 const KEY_NAMES = { "1": "1", "2": "2", "3": "3", Enter: "enter", Escape: "esc", ArrowUp: "up", ArrowDown: "down" };
 const FONT = 14;
+// What a key press does here. Ctrl+C copies when text is selected (and sends nothing); with no selection it is the agent's own Ctrl-C (the Stop button still works either way).
+// The only other keys that go out are the ones that answer the agent's dialog. Everything else is dropped.
+export function keyAction(ev, hasSelection) {
+  if (ev.type !== "keydown") return { send: null };
+  if (ev.ctrlKey && (ev.key === "c" || ev.key === "C")) return hasSelection ? { send: null, copy: true } : { send: "ctrl-c" };
+  const name = !ev.ctrlKey && !ev.metaKey && !ev.altKey ? KEY_NAMES[ev.key] : null;
+  return { send: name || null };
+}
 const token = (name) => (typeof window === "undefined" ? undefined : getComputedStyle(document.documentElement).getPropertyValue(name).trim() || undefined); // xterm falls back to its own default when a token is empty
 
 // onKey(name) is called for an allowed key. The ref offers fit() (the size the box can hold, for the start request), write(bytes) and reset().
@@ -23,10 +31,10 @@ const Terminal = forwardRef(function Terminal({ onKey, label }, ref) {
     t.loadAddon(f); t.open(host.current);
     try { f.fit(); } catch { /* not laid out yet */ }
     t.attachCustomKeyEventHandler((ev) => {
-      if (ev.type !== "keydown") return false;
-      if (ev.ctrlKey && (ev.key === "c" || ev.key === "C")) { keyRef.current?.("ctrl-c"); return false; }
-      const name = !ev.ctrlKey && !ev.metaKey && !ev.altKey ? KEY_NAMES[ev.key] : null;
-      if (name) keyRef.current?.(name);
+      const sel = t.hasSelection();
+      const act = keyAction(ev, sel);
+      if (act.copy) { try { navigator.clipboard?.writeText(t.getSelection()); } catch { /* no clipboard: the selection stays selected */ } }
+      if (act.send) keyRef.current?.(act.send);
       return false; // xterm never turns a key into typed input
     });
     term.current = t; fitAddon.current = f;

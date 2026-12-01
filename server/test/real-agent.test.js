@@ -18,7 +18,10 @@ import { CHILD_ENV_KEYS, buildChildEnv, capTranscript, createClaudeRunner, creat
 import { REAL_SCENARIO_IDS, buildScenario } from '../src/realAgent/scenarios.js';
 import { RUN_PREFIX, createRunDir, sweepRunDirs } from '../src/realAgent/runDir.js';
 import { createDecisionGateway } from '../src/realAgent/decide.js';
-import { KEYS, SESSION_ID, createTerminalManager, inDocker, resolvePython } from '../src/realAgent/terminalSession.js';
+import { BRIDGE, KEYS, RETRYABLE, SESSION_ID, createTerminalManager, inDocker, resolvePython } from '../src/realAgent/terminalSession.js';
+import { createTripwire, parsePs, watchedPids } from '../src/realAgent/tripwire.js';
+import { childPath, claudeVersion } from '../src/realAgent/claudeRunner.js';
+import { spawn, execFile } from 'node:child_process';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const cast = loadCast('/nonexistent/customer.config.json', 'airlines');
@@ -286,4 +289,127 @@ test('terminal availability: Docker and a missing python3 are said honestly', as
   assert.equal(inDocker({ SHELF_IN_DOCKER: 'true' }), true);
   assert.equal(resolvePython({ PATH: '/nonexistent' }) === null || typeof resolvePython({ PATH: '/nonexistent' }) === 'string', true);
   assert.ok(fs.existsSync(path.join(HERE, '../src/realAgent/pty-bridge.py')));
+});
+
+// ---- Review fixes (2026-12-01) ------------------------------------------------------------------------------------------------------------------
+const tmpRoot = fs.realpathSync(os.tmpdir());
+// A fake claude with an `env node` shebang, like an npm or nvm install: it starts only if node is on the PATH the lab gives it.
+function fakeClaude(version = '2.1.777') {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-claude-'));
+  const bin = path.join(dir, 'claude');
+  fs.writeFileSync(bin, `#!/usr/bin/env node\nconsole.log('${version} (Claude Code)');\n`, { mode: 0o755 });
+  return { dir, bin };
+}
+const runDirsOfThisProcess = () => fs.readdirSync(tmpRoot).filter((n) => n.startsWith(`${RUN_PREFIX}${process.pid}-`));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('review 5: the agent gets the directory of node and of claude on its PATH, so an env-node claude starts (and the allowlist stays exact)', async () => {
+  const { dir, bin } = fakeClaude();
+  try {
+    const p = childPath(bin).split(path.delimiter);
+    assert.deepEqual(p.slice(0, 4), ['/usr/bin', '/bin', '/usr/sbin', '/sbin']);
+    assert.ok(p.includes(path.dirname(process.execPath)) && p.includes(fs.realpathSync(dir)) === (fs.realpathSync(dir) !== dir ? true : p.includes(dir)));
+    assert.equal(p.length, new Set(p).size, 'no directory twice');
+    // the probe really runs it: with only /usr/bin:/bin, `env node` would not find node on this machine
+    assert.equal(await claudeVersion(bin), '2.1.777');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('review 2: only an answer that dismisses the dialog is remembered for a resend; up and down never are', () => {
+  assert.deepEqual([...RETRYABLE].sort(), ['1', '2', '3', 'enter', 'esc', 'no', 'yes']);
+  const workspaces = createWorkspaces();
+  const tm = createTerminalManager({ runner: createClaudeRunner({ env: { PATH: '/nonexistent', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) }) });
+  const sent = []; const s = { id: 'rt-0123456789abcdef', ws: 'default', state: 'asking', asking: true, send: (k) => sent.push(k) };
+  for (const k of ['up', 'down']) { assert.equal(tm.sendKey(s, k).status, 200); assert.equal(s.pending, null, `${k} must not be replayed`); }
+  for (const k of ['1', '2', '3', 'yes', 'no', 'esc', 'enter']) { assert.equal(tm.sendKey(s, k).status, 200); assert.equal(s.pending.data, KEYS[k], k); }
+  tm.sendKey(s, 'down'); assert.equal(s.pending, null, 'a movement key clears a pending answer too');
+  tm.sendKey(s, 'ctrl-c'); assert.equal(s.pending, null);
+});
+
+test('review 8: a run directory that cannot be made gives the run slot back, for the headless runner and the terminal', async () => {
+  const { dir, bin } = fakeClaude();
+  const workspaces = createWorkspaces();
+  const runner = createClaudeRunner({ env: { CODING_AGENTS_LAB_CLAUDE_BIN: bin, PATH: '/usr/bin:/bin' }, workspaces, runLog: silentRunLog(workspaces) });
+  const tm = createTerminalManager({ runner });
+  const saved = process.env.TMPDIR;
+  try {
+    process.env.TMPDIR = '/nonexistent-lab-tmp'; // os.tmpdir() reads it at call time: mkdtemp cannot work
+    await assert.rejects(runner.run({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: { Enabled: true, Agents: { 'claude-code': true } } }));
+    assert.equal(runner.gate.active(), 0, 'the headless run gave its slot back');
+    await assert.rejects(tm.start({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: { Enabled: true, Agents: { 'claude-code': true } } }));
+    assert.equal(runner.gate.active(), 0, 'the terminal gave its slot back');
+  } finally { if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved; fs.rmSync(dir, { recursive: true, force: true }); }
+  assert.equal(runner.gate.enter('default'), null, 'the workspace can run again');
+});
+
+test('review 7: a bridge that cannot start ends the start with a fixed error, gives the slot back and leaves nothing behind', async () => {
+  const { dir, bin } = fakeClaude();
+  const py = path.join(dir, 'python3'); // executable, but its interpreter does not exist: spawn fails with no pid
+  fs.writeFileSync(py, '#!/nonexistent/interpreter\n', { mode: 0o755 });
+  const workspaces = createWorkspaces();
+  const runner = createClaudeRunner({ env: { CODING_AGENTS_LAB_CLAUDE_BIN: bin, PATH: `${dir}:/usr/bin:/bin`, STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
+  const tm = createTerminalManager({ runner });
+  try {
+    const before = runDirsOfThisProcess().length;
+    const out = await tm.start({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: { Enabled: true, Agents: { 'claude-code': true } } });
+    assert.deepEqual(out.refused, { status: 500, error: 'terminal_start_failed' });
+    assert.equal(runner.gate.active(), 0); assert.equal(runDirsOfThisProcess().length, before); assert.equal(tm.sessions.size, 0);
+    await sleep(100); // the late 'error' event of the dead spawn must not throw
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('review 10: the sweep reads an owner only from coding-agents-lab-run-<pid>-...; a random suffix that starts with digits is ownerless and goes by age', () => {
+  const mk = (name, ageMs = 0) => { const d = path.join(tmpRoot, name); fs.mkdirSync(d, { mode: 0o700 }); fs.chmodSync(d, 0o700); if (ageMs) { const t = new Date(Date.now() - ageMs); fs.utimesSync(d, t, t); } return d; };
+  const freshDigits = mk(`${RUN_PREFIX}65giV9`); // what the spike scripts make: the old reading took "65" for a dead pid and removed it under a running spike
+  const freshDigits2 = mk(`${RUN_PREFIX}999999abc`);
+  const oldDigits = mk(`${RUN_PREFIX}77xyzQ`, 3_600_000);
+  const deadPid = mk(`${RUN_PREFIX}999997-sweepx`);
+  try {
+    const removed = sweepRunDirs();
+    for (const d of [freshDigits, freshDigits2]) assert.ok(fs.existsSync(d), `${path.basename(d)} is fresh and ownerless: kept`);
+    assert.ok(!fs.existsSync(oldDigits), 'old and ownerless: removed'); assert.ok(!fs.existsSync(deadPid), 'a dead pid in the exact shape: removed');
+    assert.ok(removed.includes(path.basename(oldDigits)) && removed.includes(path.basename(deadPid)));
+  } finally { for (const d of [freshDigits, freshDigits2, oldDigits, deadPid]) fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+// ---- Review 1: the socket sampler covers the agent in the terminal path ---------------------------------------------------------------------------
+const lsofLines = (args) => new Promise((resolve) => execFile('lsof', args, (_e, out) => resolve(String(out || ''))));
+const DIAL = "const net=require('net');setInterval(()=>{const s=net.connect({host:'192.0.2.1',port:9});s.on('error',()=>{});setTimeout(()=>s.destroy(),3000);},150);setTimeout(()=>process.exit(0),9000)";
+
+test('review 1: process-tree helpers: descendants and their groups, never pid 0 or 1', () => {
+  const rows = parsePs(' 10 1 10\n 11 10 11\n 12 11 11\n 13 12 13\n 20 1 20\n 21 20 20\n 30 1 1\n bad line\n');
+  assert.deepEqual([...watchedPids(rows, 10)].sort((a, b) => a - b), [10, 11, 12, 13], 'the bridge, its session-leader child, its group and a descendant; not the unrelated tree');
+  assert.deepEqual([...watchedPids(rows, 20)].sort((a, b) => a - b), [20, 21]);
+  assert.ok(!watchedPids(rows, 20).has(30), 'a process of group 1 is never pulled in');
+});
+
+test('review 1: a direct connection to a reserved TEST-NET address, made by a child inside the pty bridge, is seen by the sampler (the agent is in its own session, so a group sample would miss it)', { skip: resolvePython() ? false : 'no python3' }, async () => {
+  const tw = createTripwire();
+  const bridge = spawn(resolvePython(), [BRIDGE, '24', '80', process.execPath, '-e', DIAL], { detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  bridge.stdout.resume(); bridge.stderr.resume(); bridge.stdin.on('error', () => {});
+  const gone = new Promise((r) => bridge.on('exit', r));
+  try {
+    tw.watch(bridge.pid);
+    for (let i = 0; i < 40 && tw.sockets.size === 0; i += 1) await sleep(250);
+    const hit = [...tw.sockets];
+    assert.ok(hit.some((x) => x.includes('192.0.2.1')), `the sampler saw the attempt: ${JSON.stringify(hit)}`);
+    assert.ok(tw.summary().nonLoopback >= 1);
+    // control: this is why the tree is walked. Sampling by the bridge's own process group sees nothing of the agent.
+    const byGroup = await lsofLines(['-nP', '-i', '-a', '-g', String(bridge.pid), '-F', 'n']);
+    assert.ok(!byGroup.includes('192.0.2.1'), 'a sample of the bridge group alone misses the agent');
+  } finally {
+    tw.stop();
+    try { bridge.kill('SIGTERM'); } catch { /* gone */ }
+    await Promise.race([gone, sleep(3000)]);
+    try { process.kill(-bridge.pid, 'SIGKILL'); } catch { /* gone */ }
+  }
+  await sleep(200);
+  assert.ok(!(await lsofLines(['-nP', '-i', '-a', '-F', 'n'])).split('\n').some((l) => l.includes('->192.0.2.1')), 'the stand-in is cleaned up');
+});
+
+test('review 1: a quiet child is not flagged, and a loopback connection is not a hit', async () => {
+  const tw = createTripwire();
+  const srv = http.createServer((_q, r) => r.end('x')); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const child = spawn(process.execPath, ['-e', `setInterval(()=>fetch('http://127.0.0.1:${srv.address().port}/').catch(()=>{}),100);setTimeout(()=>process.exit(0),2500)`], { detached: true, stdio: 'ignore' });
+  try { tw.watch(child.pid); await sleep(2000); assert.equal(tw.summary().nonLoopback, 0); } finally { tw.stop(); try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } srv.close(); }
 });

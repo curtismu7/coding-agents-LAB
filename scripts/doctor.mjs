@@ -16,13 +16,14 @@ const report = (level, name, detail) => { if (level === 'fail') failed++; consol
 for (const c of await runChecks()) report(c.level, c.id, c.detail);
 
 // Real agents (Live and Real): run the headless spike, the whole chain once (stand-in model, the real claude, the lab hook, the tripwire, the leave-no-trace check).
-// Skipped, with the reason, when claude is not installed here; a version outside the tested range or any broken link fails it loudly.
+// Skipped, with the reason, when claude is not installed here. claude is the person's own program, not the lab's: an out-of-range version or a failed spike is a loud WARNING
+// (INFO level, exit code unchanged), and only the lab-owned checks above can FAIL the doctor.
 const { resolveClaude, claudeVersion, TESTED_RANGE } = await import(pathToFileURL(path.join(root, 'server/src/realAgent/claudeRunner.js')));
 const claude = resolveClaude(process.env);
 if (!claude) report('info', 'real-agent-spike', 'skipped: claude is not installed (not on PATH, CODING_AGENTS_LAB_CLAUDE_BIN not set). Real agents are host-run only; the simulated agents and Mock need none.');
 else {
   const version = await claudeVersion(claude);
-  if (!version || !TESTED_RANGE.test(version)) report('fail', 'real-agent-spike', `claude ${version ?? '(no version)'} is outside the tested range 2.1.x: the stand-in model and hook wiring were proven on 2.1.x only`);
+  if (!version || !TESTED_RANGE.test(version)) report('info', 'real-agent-spike', `WARNING: claude ${version ?? '(no version)'} is outside the tested range 2.1.x: the stand-in model and hook wiring were proven on 2.1.x only, so the Real agent tab will refuse it (everything else is unaffected)`);
   else {
     const out = await new Promise((resolve) => {
       const child = spawn(process.execPath, [path.join(root, 'scripts/spike-claude.mjs')], { env: { PATH: process.env.PATH, SPIKE_CLAUDE_BIN: claude }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -33,7 +34,7 @@ else {
     const failedLines = out.text.split('\n').filter((l) => l.startsWith('FAIL')).map((l) => l.slice(0, 120));
     if (out.code === 0) report('pass', 'real-agent-spike', `claude ${version}: the stand-in model, the real agent, the lab hook (fired once, PreToolUse), the tripwire (0 outbound) and the leave-no-trace check all passed`);
     else if (out.code === 3) report('info', 'real-agent-spike', 'skipped: the spike found no claude');
-    else report('fail', 'real-agent-spike', `claude ${version}: the spike failed (exit ${out.code}). ${failedLines.join(' | ') || out.text.slice(-200)}`);
+    else report('info', 'real-agent-spike', `WARNING: claude ${version}: the spike failed (exit ${out.code}), so real agents will not run here. ${failedLines.join(' | ') || out.text.slice(-200)}`);
   }
 }
 

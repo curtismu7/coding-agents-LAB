@@ -43,7 +43,9 @@ export default function RealAgentTab({ story, mode, config, realAvailable, reset
   const [status, setStatus] = useState(null);
   const [scenario, setScenario] = useState(story.scenarios[0].id);
   const [source, setSource] = useState(mode === "real" ? "real" : "live");
-  const [phase, setPhase] = useState("idle"); // idle | starting | running | asking | ended
+  const [phase, setPhaseState] = useState("idle"); // idle | starting | running | asking | ended
+  const phaseRef = useRef("idle");
+  const setPhase = (p) => { phaseRef.current = p; setPhaseState(p); };
   const [session, setSession] = useState(null);
   const [hooks, setHooks] = useState([]);
   const [pick, setPick] = useState(0);
@@ -51,6 +53,7 @@ export default function RealAgentTab({ story, mode, config, realAvailable, reset
   const [error, setError] = useState(null);
   const [audit, setAudit] = useState([]);
   const term = useRef(null); const abort = useRef(null); const seq = useRef(0); const sess = useRef(null);
+  const stopWanted = useRef(false); // Stop pressed (or the tab left) before the server gave the session its id: stopped as soon as the id exists
   const sc = story.scenarios.find((s) => s.id === scenario);
   const agentName = (id) => story.agents.find((a) => a.id === id)?.name || id;
   const claude = story.agents.find((a) => a.id === "claude-code");
@@ -58,31 +61,37 @@ export default function RealAgentTab({ story, mode, config, realAvailable, reset
   const loadStatus = useCallback(() => getJson("/api/real-agent/status").then((j) => setStatus(j), () => setStatus({ agents: [{ available: false, reason: "not_installed", hint: "" }], simulated: [] })), []);
   useEffect(() => { loadStatus(); }, [loadStatus]);
   useEffect(() => { if (mode === "real") setSource("real"); }, [mode]);
-  useEffect(() => () => { abort.current?.abort(); }, []);
-  // Reset (the header) clears this tab too.
-  useEffect(() => { if (resetSignal) { stopNow(); setHooks([]); setResult(null); setError(null); setAudit([]); setSession(null); setPhase("idle"); term.current?.reset(); } }, [resetSignal]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Leaving the tab (or the vertical changing, which remounts it) ends the run: the stream is dropped AND the server session stopped, so no run slot is left held.
+  useEffect(() => () => { seq.current += 1; abort.current?.abort(); const id = sess.current; sess.current = null; if (id) stopTerminal(id); else stopWanted.current = true; }, []);
+  // Reset (the header) clears this tab too: the old run's events are ignored, its stream is dropped and the server session stopped.
+  useEffect(() => { if (resetSignal) { endRun(); setHooks([]); setResult(null); setError(null); setAudit([]); setSession(null); setPhase("idle"); term.current?.reset(); } }, [resetSignal]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const agent = status?.agents?.[0];
   const ready = agent?.available && agent?.terminal !== false;
 
-  const stopNow = () => { const s = sess.current; if (s) stopTerminal(s); };
+  // Stop: the session's id may not exist yet (the start request is in flight), so the stop is remembered and sent the moment the id arrives.
+  const stopNow = () => { const id = sess.current; if (id) stopTerminal(id); else if (phaseRef.current === "starting") stopWanted.current = true; };
+  // Drop whatever run is in flight: ignore its events, close its stream, stop its server session, forget its id.
+  function endRun() { seq.current += 1; abort.current?.abort(); const id = sess.current; sess.current = null; if (id) stopTerminal(id); else if (phaseRef.current === "starting") stopWanted.current = true; }
 
   const run = async () => {
     const mine = ++seq.current;
     abort.current?.abort(); const ac = new AbortController(); abort.current = ac;
+    stopWanted.current = false; sess.current = null;
     setError(null); setHooks([]); setResult(null); setPick(0); setAudit([]); term.current?.reset(); setPhase("starting");
     const size = term.current?.fit();
     const { ok, body } = await startTerminal({ agent: "claude-code", scenario, mode: source, vertical: story.vertical, config, ...(size ? { cols: Math.min(160, Math.max(60, size.cols)), rows: Math.min(50, Math.max(20, size.rows)) } : {}) });
-    if (mine !== seq.current) return;
+    if (mine !== seq.current) { if (ok && body.id) stopTerminal(body.id); return; } // Reset or leaving happened while the start was in flight: that session is not wanted
     if (!ok) { setPhase("idle"); setError(REFUSAL[body.error] || `${body.error}${body.detail ? `: ${body.detail}` : ""}`); loadStatus(); return; }
     sess.current = body.id; setSession(body); term.current?.size(body.cols, body.rows);
+    if (stopWanted.current) { stopWanted.current = false; stopTerminal(body.id); }
     try {
       await readStream(body.id, (name, d) => {
         if (mine !== seq.current) return;
         if (name === "output") term.current?.write(bytesOf(d.b64));
         else if (name === "hook") setHooks((h) => { const next = [...h, d]; setPick(next.length - 1); return next; });
         else if (name === "state") setPhase(d.state === "ended" ? "ended" : d.asking ? "asking" : d.state === "starting" ? "starting" : "running");
-        else if (name === "end") { setResult(d); setPhase("ended"); getJson("/api/audit").then((j) => { if (mine === seq.current) setAudit(j.audit); }, () => {}); }
+        else if (name === "end") { if (sess.current === body.id) sess.current = null; setResult(d); setPhase("ended"); getJson("/api/audit").then((j) => { if (mine === seq.current) setAudit(j.audit); }, () => {}); }
       }, ac.signal);
     } catch (e) { if (mine === seq.current && !ac.signal.aborted) setError(`The terminal stream stopped (${String(e.message).slice(0, 80)}).`); }
   };

@@ -10,6 +10,27 @@ export const isLoopbackName = (h) => {
   return x === 'localhost' || x === '::1' || /^127(\.\d{1,3}){3}$/.test(x) || String(h).startsWith('[::1]');
 };
 
+// Runs one helper to its end, ASYNC (a blocking helper starved the servers once), and returns its stdout; a helper that fails or hangs gives what it printed.
+function runText(cmd, args, ms = 2000) {
+  return new Promise((resolve) => {
+    const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'ignore'] });
+    let out = ''; const kill = setTimeout(() => { try { p.kill('SIGKILL'); } catch { /* gone */ } }, ms);
+    p.stdout.on('data', (d) => { out += d; });
+    const done = () => { clearTimeout(kill); resolve(out); };
+    p.on('close', done); p.on('error', done);
+  });
+}
+export const parsePs = (text) => String(text).split('\n').map((l) => l.trim().split(/\s+/).map(Number)).filter((r) => r.length === 3 && r.every(Number.isInteger)).map(([pid, ppid, pgid]) => ({ pid, ppid, pgid }));
+// The pids to sample for a run rooted at `root`: the root, all its descendants, and every process in a group that one of them leads or belongs to.
+export function watchedPids(rows, root) {
+  const set = new Set([root]);
+  for (let grew = true; grew;) { grew = false; for (const r of rows) if (!set.has(r.pid) && set.has(r.ppid)) { set.add(r.pid); grew = true; } }
+  const groups = new Set(rows.filter((r) => set.has(r.pid)).map((r) => r.pgid));
+  groups.delete(0); groups.delete(1);
+  for (const r of rows) if (groups.has(r.pgid)) set.add(r.pid);
+  return set;
+}
+
 export function createTripwire() {
   const hits = []; const loopbackAsks = []; const sockets = new Set();
   const note = (what) => (isLoopbackName(what.split(' ').pop()) ? loopbackAsks : hits).push(what);
@@ -19,22 +40,22 @@ export function createTripwire() {
   });
   server.on('connect', (req, sock) => { note(`CONNECT ${req.url}`); sock.end('HTTP/1.1 403 Forbidden\r\n\r\n'); });
   let timer = null; let sampling = false; let pid = null;
-  const sample = () => {
+  const sample = async () => {
     if (!pid || sampling) return;
     sampling = true;
-    const p = spawn('lsof', ['-nP', '-i', '-a', '-g', String(pid), '-F', 'n'], { stdio: ['ignore', 'pipe', 'ignore'] });
-    let out = '';
-    const kill = setTimeout(() => { try { p.kill('SIGKILL'); } catch { /* gone */ } }, 2000);
-    p.stdout.on('data', (d) => { out += d; });
-    const done = () => {
-      clearTimeout(kill); sampling = false;
+    try {
+      // The agent may not be in the watched process's group (the pty bridge puts it in its own session), so walk the process TREE from the watched pid and add every
+      // process that shares a group with one of them, then ask lsof about exactly those pids.
+      const rows = parsePs(await runText('ps', ['-axo', 'pid=,ppid=,pgid=']));
+      const list = [...watchedPids(rows, pid)];
+      if (!list.length) return;
+      const out = await runText('lsof', ['-nP', '-i', '-a', '-p', list.join(','), '-F', 'n']);
       for (const line of out.split('\n')) {
         if (!line.startsWith('n')) continue;
-        const m = /->(.+)$/.exec(line.slice(1));
+        const m = /->(.+)$/.exec(line.slice(1)); // a connected (or connecting) socket has local->remote
         if (m && !isLoopbackName(m[1])) sockets.add(line.slice(1));
       }
-    };
-    p.on('close', done); p.on('error', done);
+    } finally { sampling = false; }
   };
   return {
     server, hits, loopbackAsks, sockets,

@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const RUN_PREFIX = 'coding-agents-lab-run-';
+const OWNED = /^coding-agents-lab-run-(\d+)-/;
 const STALE_MS = 10 * 60 * 1000; // a directory with no live owner is removed when it is also this old (or when its owner pid is gone)
 
 export function createRunDir() {
@@ -48,7 +49,8 @@ export function sweepRunDirs({ now = Date.now(), base = fs.realpathSync(os.tmpdi
     try {
       const st = fs.lstatSync(full);
       if (!st.isDirectory() || st.isSymbolicLink() || (st.mode & 0o777) !== 0o700 || (process.getuid && st.uid !== process.getuid())) continue;
-      const pid = Number((/^\d+/.exec(n.slice(RUN_PREFIX.length)) || [])[0]);
+      // Only this exact shape names an owner: coding-agents-lab-run-<pid>-<random>. Any other name (the spike scripts use a random suffix that can start with digits) is ownerless and goes by age.
+      const pid = Number((OWNED.exec(n) || [])[1]);
       const owned = Number.isInteger(pid) && pid > 0;
       const dead = owned ? !alive(pid) : now - st.mtimeMs > STALE_MS;
       if (!dead) continue;

@@ -111,4 +111,64 @@ describe("real agent tab: ready", () => {
     expect(await screen.findByTestId("ra-error")).toHaveTextContent("already running");
     expect(calls.some((c) => c.u.startsWith("/api/real-agent/stream"))).toBe(false);
   });
+
+  // ---- the run slot is never stranded (review 2026-12-01) ---------------------------------------------------------------------------------------
+  const asking = () => { handlers["/api/real-agent/terminal"] = () => json({ id: "rt-0123456789abcdef", scenario: "secret-prompt", mode: "live", state: "starting", source: "lab rules", version: "2.1.319", cols: 100, rows: 30 }); let release; handlers["/api/real-agent/stream"] = () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(`event: state\ndata: ${JSON.stringify({ state: "running", asking: false })}\n\n`)); release = () => c.close(); } })); handlers["/api/real-agent/stop"] = () => json({ stopped: true }); return () => release?.(); };
+  const stops = () => calls.filter((c) => c.u === "/api/real-agent/stop").map((c) => c.body.id);
+
+  it("leaving the tab stops the server session, so its run slot is not held", async () => {
+    status(AVAILABLE); const release = asking();
+    const { unmount } = render(<RealAgentTab {...props} />);
+    userEvent.click(await screen.findByTestId("ra-run"));
+    await waitFor(() => expect(screen.getByTestId("rt-phase")).toHaveTextContent("running"));
+    unmount();
+    await waitFor(() => expect(stops()).toEqual(["rt-0123456789abcdef"]));
+    release();
+  });
+
+  it("Reset during a run stops the server session and returns the tab to its empty state; a later run starts clean", async () => {
+    status(AVAILABLE); const release = asking();
+    const { rerender } = render(<RealAgentTab {...props} />);
+    userEvent.click(await screen.findByTestId("ra-run"));
+    await waitFor(() => expect(screen.getByTestId("rt-phase")).toHaveTextContent("running"));
+    rerender(<RealAgentTab {...props} resetSignal={1} />);
+    await waitFor(() => expect(stops()).toEqual(["rt-0123456789abcdef"]));
+    expect(screen.getByTestId("rt-phase")).toHaveTextContent("no run yet");
+    expect(screen.getByTestId("ra-run")).not.toBeDisabled();
+    release();
+    // pressing Stop now (nothing runs) sends nothing more, and a second Reset does not stop the old id again
+    rerender(<RealAgentTab {...props} resetSignal={2} />);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(stops()).toEqual(["rt-0123456789abcdef"]);
+  });
+
+  it("Stop pressed while the run is still starting stops that run as soon as its id exists", async () => {
+    status(AVAILABLE);
+    let answerStart;
+    handlers["/api/real-agent/terminal"] = () => new Promise((resolve) => { answerStart = () => resolve(json({ id: "rt-0123456789abcdef", scenario: "secret-prompt", mode: "live", state: "starting", source: "lab rules", version: "2.1.319", cols: 100, rows: 30 })); });
+    handlers["/api/real-agent/stream"] = () => new Response(sse([["end", { ended: "stopped", mode: "live", tripwire: { nonLoopback: 0, gatewayCallsFromServer: 0 }, stubRequests: 0, obs: { began: false } }]]));
+    handlers["/api/real-agent/stop"] = () => json({ stopped: true });
+    handlers["/api/audit"] = () => json({ audit: [] });
+    render(<RealAgentTab {...props} />);
+    userEvent.click(await screen.findByTestId("ra-run"));
+    await waitFor(() => expect(screen.getByTestId("ra-stop")).not.toBeDisabled());
+    await userEvent.click(screen.getByTestId("ra-stop"));
+    expect(stops()).toEqual([]); // no id yet: nothing can be sent
+    answerStart();
+    await waitFor(() => expect(stops()).toEqual(["rt-0123456789abcdef"]));
+  });
+
+  it("Reset while the start is still in flight stops the session the start returns", async () => {
+    status(AVAILABLE);
+    let answerStart;
+    handlers["/api/real-agent/terminal"] = () => new Promise((resolve) => { answerStart = () => resolve(json({ id: "rt-0123456789abcdef", scenario: "secret-prompt", mode: "live", state: "starting", source: "lab rules", version: "2.1.319", cols: 100, rows: 30 })); });
+    handlers["/api/real-agent/stop"] = () => json({ stopped: true });
+    const { rerender } = render(<RealAgentTab {...props} />);
+    userEvent.click(await screen.findByTestId("ra-run"));
+    await waitFor(() => expect(screen.getByTestId("rt-phase")).toHaveTextContent("starting"));
+    rerender(<RealAgentTab {...props} resetSignal={1} />);
+    answerStart();
+    await waitFor(() => expect(stops()).toEqual(["rt-0123456789abcdef"]));
+    expect(calls.some((c) => c.u.startsWith("/api/real-agent/stream"))).toBe(false);
+  });
 });

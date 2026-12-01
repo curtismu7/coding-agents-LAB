@@ -20,8 +20,9 @@ const mode = modeFrom(process.env); // refuses anything but mock, live or real
 const host = assertBindAllowed(bindHost(), process.env);
 sweepRunDirs(); // run directories a crashed server left behind
 const app = createApp();
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { app.locals.realAgent.shutdown(); process.exit(0); });
-process.on('exit', () => app.locals.realAgent.shutdown()); // a real agent never outlives the server
+// A real agent never outlives the server: on a signal wait (at most 4 s) until every agent is gone and its folder removed, then exit; at exit itself, do it synchronously.
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { Promise.race([app.locals.realAgent.shutdown(), new Promise((r) => setTimeout(r, 4000))]).finally(() => process.exit(0)); });
+process.on('exit', () => app.locals.realAgent.shutdownSync());
 const { url } = await startHttpServer({ port: resolvePort(), host, app });
 console.log(`[coding-agents-lab] simulated lab at ${url} (opens in ${mode} mode; loopback${mode === 'real' ? `, real AI Guard at ${aiGuardConfig().url.replace(/\/jsonrpc$/i, '')}` : ', no outbound network'})`);
 console.log(`[coding-agents-lab] health: ${url}api/health`);
