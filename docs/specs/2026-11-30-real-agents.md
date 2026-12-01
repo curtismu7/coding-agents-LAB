@@ -1,6 +1,6 @@
 # Real coding agents in the Coding Agents LAB: spec
 
-**Status:** draft, waiting for the owner's answers to D1 to D4   **Owner:** Curtis (decides D1 to D4; gives the go before any deploy)
+**Status:** agreed 2026-11-30 (owner took every recommendation; D1 to D4 below are decided)   **Owner:** Curtis (gives the go before any deploy). Build handoff: `2026-11-30-real-agents-HANDOFF.md`.
 
 ## Goal
 In Live and Real mode the page runs the **actual** `claude` (and then `codex`) program, so the hook, the tool call and the permission outcome are the agent's own, not the lab's drawing of them. The agent's model is a **scripted stand-in on loopback**, so no prompt reaches Anthropic or OpenAI (owner choice: keep it local). In Real mode only the **hook decision** comes from the real Privilege AI Gateway, through the lab server's existing `aiguard.js` call, so that one call is the only traffic that leaves the machine. Mock never starts an agent and stays byte-for-byte as it is.
@@ -35,7 +35,7 @@ Cursor, GitHub Copilot, Gemini CLI and Antigravity as real agents (not installed
 ## Protected / must not break
 The lab's rules in `CLAUDE.md`: Mock is the default and unchanged; the hook stays loopback-only with its own netguard and writes nothing; only `.example`/`.invalid` hosts; ports 7150 to 7199; vendored shared files and `run-observability` untouched (a real-agent run adds events through `runObs.js`, computed once); the masker is the shared one; the AI Gateway bearer stays write-only and never reaches a child process, a log or an answer; the UNVERIFIED banner on every tab.
 
-## Decisions needed from the owner (a recommendation each)
+## Decisions (owner, 2026-11-30: all recommendations taken)
 - **D1 Where the real CLIs run.** The shelf tile runs the lab in Docker, and the image has no `claude` or `codex`. *Recommend:* install them in the image from npm at **pinned versions** (vet licence, size and advisories first, global rule 10), so the shelf tile works; host-run (`./scripts/run.sh`) uses the host's own CLIs. Otherwise real agents work only on a host run and the Docker tile says so.
 - **D2 Real terminal.** Phase 1 draws the real agent's `stream-json` events in the agent skin. A phase 2 would show the agent's actual terminal (a pty with xterm.js; `node-pty` is a native module to vet), which is the most "looks like Claude Code" but a larger build. *Recommend:* phase 1 first, decide phase 2 after you see it.
 - **D3 Codex in the first PR?** *Recommend:* `claude` only first (the spike decides feasibility), `codex` as a second PR on the same stub.
