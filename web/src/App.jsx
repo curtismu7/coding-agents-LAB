@@ -56,6 +56,7 @@ export default function App() {
   const [resetSignal, setResetSignal] = useState(0);
   const [resetMsg, setResetMsg] = useState("");
   const [realAvailable, setRealAvailable] = useState(false);
+  const [modeNote, setModeNote] = useState("");
   const [theme, setTheme] = useState(initialTheme);
   const [fontStep, setFontStep] = useState(initialFont);
   const pickTheme = (next) => {
@@ -66,7 +67,19 @@ export default function App() {
   useEffect(() => { if (theme === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme; }, [theme]);
   useEffect(() => { applyFontSize(fontStep); try { localStorage.setItem(FONT_KEY, fontStep); } catch { /* not remembered */ } }, [fontStep]);
 
-  useEffect(() => { getJson("/api/info").then((i) => { setModeState((m) => m || savedMode() || i.mode); setRealAvailable(i.realAvailable === true); }, () => setModeState((m) => m || savedMode() || "mock")); }, []);
+  // A saved mode is a wish, not a fact. "live" opens Mock: until 2026-12-01 the header's Real button saved that word, so it does not say what the
+  // visitor chose. "real" opens Real only while the AI Gateway settings are there.
+  useEffect(() => {
+    const open = (i) => {
+      const saved = savedMode();
+      const want = saved === "live" || (saved === "real" && !i?.realAvailable) ? "mock" : saved || i?.mode || "mock";
+      setModeState((m) => m || want);
+      if (saved === "live") setModeNote("This browser had the old Live mode saved. The page opened in Mock.");
+      else if (saved === "real" && want === "mock") setModeNote("Real is not configured on this server (or the server did not answer), so the page opened in Mock.");
+      setRealAvailable(i?.realAvailable === true);
+    };
+    getJson("/api/info").then(open, () => open(null));
+  }, []);
   // Rule 19: Real is disabled with the server's reason while the AI Gateway settings are incomplete.
   const realWhy = "Real mode is not configured: set CODING_AGENTS_LAB_AIGATEWAY_URL (or CENTRAL_AGENT_A2A_URL) and its bearer in the shared settings file and restart the lab. The bearer is never shown.";
   useEffect(() => {
@@ -77,16 +90,14 @@ export default function App() {
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
   }, []);
-  const applyMode = (m) => { setModeState(m); try { window.localStorage.setItem(MODE_KEY, m); } catch { /* storage blocked */ } };
+  const applyMode = (m) => { setModeState(m); setModeNote(""); try { window.localStorage.setItem(MODE_KEY, m); } catch { /* storage blocked */ } };
   // Rule 19: the Mock/Real toggle POSTs the source to the server's runtime mode, then reloads the story data.
   // A refusal (Real without the AI Gateway settings, the 409 body) is data, not an exception; it is shown as an error.
   const switchSource = useCallback(async (source) => {
     if (source === mode) return;
     const r = await setMode(source);
     if (!r.ok) { setError(r.body?.message || r.body?.detail || `Could not switch to ${source}.`); return; }
-    // "real" maps to the engine's "live" mode word (the real hook script on loopback): the tabs read
-    // mode === "live" to run the hook script path; the server's own source word stays "real".
-    applyMode(source === "real" ? "live" : "mock");
+    applyMode(source); // the header's word is the engine's word: Real is the AI Gateway, never the local engine ("live")
     setRealAvailable(r.body?.realAvailable === true);
   }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
   const select = (id) => { setTab(id); try { window.history.replaceState(null, "", `#${id}`); } catch { /* ignore */ } };
@@ -116,7 +127,7 @@ export default function App() {
         <span className="shell-brand">
           <span className="shell-logo" aria-hidden="true">CA</span>
           <h1>Coding Agents LAB</h1>
-          <span className={`shell-badge${mode === "live" || mode === "real" ? " shell-badge--real" : ""}`} data-testid="mode">Mode: {mode || "..."}{mode === "real" ? " (live AI Guard)" : mode === "live" ? " (local engine, loopback)" : mode === "mock" ? " (tables)" : ""}</span>
+          <span className={`shell-badge${mode === "real" ? " shell-badge--real" : ""}`} data-testid="mode">Mode: {mode || "..."}{mode === "real" ? " (live AI Guard)" : mode === "live" ? " (local engine, loopback)" : mode === "mock" ? " (tables)" : ""}</span>
         </span>
         <nav className="shell-nav" aria-label="Lab sections">
           {TABS.map((t) => (
@@ -125,7 +136,7 @@ export default function App() {
           ))}
         </nav>
         <TopMenu
-          mode={{ value: mode === "real" || mode === "live" ? "real" : "mock", onChange: switchSource, realAvailable, realHint: realWhy }}
+          mode={{ value: mode === "real" ? "real" : "mock", onChange: switchSource, realAvailable, realHint: realWhy }}
           vertical={{ value: vertical, onChange: setVertical, options: story ? story.verticals : ["airlines"] }}
           theme={{ value: theme, onChange: pickTheme }}
           fontSize={{ value: fontStep, onChange: setFontStep }}
@@ -140,6 +151,7 @@ export default function App() {
       </header>
       <main className="page">
         <p className="banner" role="status" data-state={mode === "live" || mode === "real" ? "live" : "mock"} data-testid="banner">{banner}</p>
+        {modeNote && <p className="muted" role="status" data-testid="mode-note">{modeNote}</p>}
         {error && <p className="app-error" role="alert">Could not load the lab ({error}). Is the server running?</p>}
         <p className="sr-only" role="status" aria-live="polite">{resetMsg}</p>
         {!presenter && story && <p className="head__intro page-intro">{story.intro}</p>}
