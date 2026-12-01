@@ -23,6 +23,13 @@ Written for: the building agent (any model) that implements this, one PR at a ti
 3. **Docker image.** Before adding `@anthropic-ai/claude-code` to the Dockerfile: write a vetting note for the owner (why, who maintains it, licence terms for redistributing it inside an image you will not publish, version to pin, known advisories, image size) and **wait for the owner's yes**. Then pin, build, and prove a run inside the container.
 4. `npm run doctor` runs the spike; extend the corpus sweep to the new endpoint (criterion 8); update the two "no filesystem write" pins to exactly the run directory.
 
+## Update 2026-11-30 (round 2): step 0 passed; new order
+Step 0 passed (commit 2fa856a on `feat/real-agents-spike`). Merge `spec/real-agents` into your branch to get the round-2 decisions in the spec. Order from here:
+- **1a Headless runner:** stub model, run directory, runner, `POST /api/real-agent/run`, tripwire, env allowlist, sweep, one-at-a-time, 60 s kill; tests for criteria 2, 4 (read-only stat of the real config folders allowed in this test only) and 5. Headless asks show as refusals in the test matrix.
+- **1b Terminal spike (no dependencies):** prove interactive `claude` under a pty with the stub (use a stdlib pty such as python3 `pty` or `script` for the spike only): per-run config that skips folder-trust, onboarding and the custom-key approval; send keys; a hook **ask** shows Claude Code's own dialog; capture the screen text as evidence.
+- **1c Vetting note, then STOP for the owner's yes:** which pty library (for example `node-pty`, a python3 bridge, or other), which terminal widget (`xterm.js`), versions to pin, licence, maintainer, advisories, Node 26 compatibility, image size, and what the Docker image needs. Add no dependency before the owner says yes.
+- Then the page, Docker image and doctor steps as listed above (2 to 4), with the terminal as the main view.
+
 ## Hard rules for you
 - Work only in your own git worktree on its own branch (`git worktree add ../coding-agents-LAB-wt/<name> -b <branch> origin/main`); never edit the shared checkout; stage files by name, never `git add -A`; one logical unit per PR.
 - GitHub account is `curtismu7` (`gh auth status | grep Active`). **No AI attribution** anywhere: no "Generated with" line, no Co-Authored-By trailer.
