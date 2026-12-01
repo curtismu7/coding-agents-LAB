@@ -67,7 +67,8 @@ test('no lab file outside the vendored files carries the RUN_OBS_ prefix (the we
   assert.ok(files.some((f) => f.endsWith('runObs.js')) && files.some((f) => f.endsWith('RunObs.jsx')), 'the walk reaches the lab\'s own files');
   for (const f of files) assert.ok(!/RUN_OBS_/.test(fs.readFileSync(f, 'utf8')), `${path.relative(root, f)} carries a RUN_OBS_ name`);
   const readme = read('README.md');
-  assert.match(readme, /\*\*Not verified\.\*\* Nothing here was run against a real gateway/);
+  assert.match(readme, /No installed coding agent or original tool action was tested/);
+  assert.match(readme, /six recognizable policy blocks, one locally uncovered channel and 35 inconclusive replies/);
   assert.match(readme, /An evaluation that ends in an error answer keeps its stdout lines and has no record/);
   assert.match(readme, /Reset clears this workspace's run records/);
 });

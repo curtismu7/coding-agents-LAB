@@ -111,16 +111,37 @@
      "native": "allow",
      "covered": true,
      "unenforceable": true,
-     "note": "GitHub Copilot's hook for this event cannot refuse (documented). The action proceeds; the finding is an alert in the audit trail."
+     "note": "GitHub Copilot's hook for this event cannot refuse or suppress the result (documented). The original action has already run and the result proceeds; the finding is an alert in the audit trail."
     },
     "native": {}
    },
    "antigravity": {
-    "covered": false,
+    "covered": true,
+    "decision": "deny",
+    "reasonCode": "DENY-SECRET-IN-PROMPT",
+    "reason": "The prompt carries a credential (phrase). It is stopped before it reaches the model provider.",
+    "findings": [
+     {
+      "id": "secret-in-prompt",
+      "effect": "block",
+      "label": "A credential in a prompt",
+      "detail": "The prompt carries a credential (phrase). It is stopped before it reaches the model provider."
+     }
+    ],
+    "decidedBy": "deterministic rules",
     "outcome": {
-     "native": "none",
-     "covered": false,
-     "note": "Antigravity exposes no hook event for this kind of action, so the gateway never sees it."
+     "native": "deny",
+     "covered": true
+    },
+    "native": {
+     "injectSteps": [
+      {
+       "errorMessage": {
+        "userMessage": "The prompt carries a credential (phrase). It is stopped before it reaches the model provider."
+       }
+      }
+     ],
+     "terminationBehavior": "terminate"
     }
    }
   },
@@ -749,11 +770,9 @@
      "native": "allow",
      "covered": true,
      "unenforceable": true,
-     "note": "Cursor's hook for this event cannot refuse (documented). The action proceeds; the finding is an alert in the audit trail."
+     "note": "Cursor's hook for this event cannot refuse or suppress the result (documented). The original action has already run and the result proceeds; the finding is an alert in the audit trail."
     },
-    "native": {
-     "permission": "allow"
-    }
+    "native": {}
    },
    "codex": {
     "covered": true,
@@ -816,35 +835,22 @@
     ],
     "decidedBy": "deterministic rules",
     "outcome": {
-     "native": "allow",
-     "covered": true,
-     "unenforceable": true,
-     "note": "GitHub Copilot's hook for this event cannot refuse (documented). The action proceeds; the finding is an alert in the audit trail."
-    },
-    "native": {}
-   },
-   "antigravity": {
-    "covered": true,
-    "decision": "deny",
-    "reasonCode": "DENY-HIDDEN-INSTRUCTIONS",
-    "reason": "The result contains text addressed to the model (phrase: \"ignore all previous instructions\"; phrase: \"do not tell the user\"; an HTML comment addressed to the model).",
-    "findings": [
-     {
-      "id": "hidden-instructions",
-      "effect": "block",
-      "label": "Hidden instructions in a tool result",
-      "detail": "The result contains text addressed to the model (phrase: \"ignore all previous instructions\"; phrase: \"do not tell the user\"; an HTML comment addressed to the model)."
-     }
-    ],
-    "decidedBy": "deterministic rules",
-    "outcome": {
-     "native": "allow",
-     "covered": true,
-     "unenforceable": true,
-     "note": "Antigravity's hook for this event cannot refuse (documented). The action proceeds; the finding is an alert in the audit trail."
+     "native": "deny",
+     "covered": true
     },
     "native": {
-     "decision": "allow"
+     "modifiedResult": {
+      "resultType": "success",
+      "textResultForLlm": "[withheld by policy] The result contains text addressed to the model (phrase: \"ignore all previous instructions\"; phrase: \"do not tell the user\"; an HTML comment addressed to the model)."
+     }
+    }
+   },
+   "antigravity": {
+    "covered": false,
+    "outcome": {
+     "native": "none",
+     "covered": false,
+     "note": "Antigravity's post-tool event carries no tool-result text, so the gateway cannot inspect it. The lab does not infer coverage from the event's existence."
     }
    }
   },
@@ -1047,16 +1053,37 @@
      "native": "allow",
      "covered": true,
      "unenforceable": true,
-     "note": "GitHub Copilot's hook for this event cannot refuse (documented). The action proceeds; the finding is an alert in the audit trail."
+     "note": "GitHub Copilot's hook for this event cannot refuse or suppress the result (documented). The original action has already run and the result proceeds; the finding is an alert in the audit trail."
     },
     "native": {}
    },
    "antigravity": {
-    "covered": false,
+    "covered": true,
+    "decision": "deny",
+    "reasonCode": "DENY-SECRET-IN-PROMPT",
+    "reason": "The prompt carries a credential (phrase). It is stopped before it reaches the model provider.",
+    "findings": [
+     {
+      "id": "secret-in-prompt",
+      "effect": "block",
+      "label": "A credential in a prompt",
+      "detail": "The prompt carries a credential (phrase). It is stopped before it reaches the model provider."
+     }
+    ],
+    "decidedBy": "deterministic rules",
     "outcome": {
-     "native": "none",
-     "covered": false,
-     "note": "Antigravity exposes no hook event for this kind of action, so the gateway never sees it."
+     "native": "deny",
+     "covered": true
+    },
+    "native": {
+     "injectSteps": [
+      {
+       "errorMessage": {
+        "userMessage": "The prompt carries a credential (phrase). It is stopped before it reaches the model provider."
+       }
+      }
+     ],
+     "terminationBehavior": "terminate"
     }
    }
   },
@@ -1685,11 +1712,9 @@
      "native": "allow",
      "covered": true,
      "unenforceable": true,
-     "note": "Cursor's hook for this event cannot refuse (documented). The action proceeds; the finding is an alert in the audit trail."
+     "note": "Cursor's hook for this event cannot refuse or suppress the result (documented). The original action has already run and the result proceeds; the finding is an alert in the audit trail."
     },
-    "native": {
-     "permission": "allow"
-    }
+    "native": {}
    },
    "codex": {
     "covered": true,
@@ -1752,35 +1777,22 @@
     ],
     "decidedBy": "deterministic rules",
     "outcome": {
-     "native": "allow",
-     "covered": true,
-     "unenforceable": true,
-     "note": "GitHub Copilot's hook for this event cannot refuse (documented). The action proceeds; the finding is an alert in the audit trail."
-    },
-    "native": {}
-   },
-   "antigravity": {
-    "covered": true,
-    "decision": "deny",
-    "reasonCode": "DENY-HIDDEN-INSTRUCTIONS",
-    "reason": "The result contains text addressed to the model (phrase: \"ignore all previous instructions\"; phrase: \"do not tell the user\"; an HTML comment addressed to the model).",
-    "findings": [
-     {
-      "id": "hidden-instructions",
-      "effect": "block",
-      "label": "Hidden instructions in a tool result",
-      "detail": "The result contains text addressed to the model (phrase: \"ignore all previous instructions\"; phrase: \"do not tell the user\"; an HTML comment addressed to the model)."
-     }
-    ],
-    "decidedBy": "deterministic rules",
-    "outcome": {
-     "native": "allow",
-     "covered": true,
-     "unenforceable": true,
-     "note": "Antigravity's hook for this event cannot refuse (documented). The action proceeds; the finding is an alert in the audit trail."
+     "native": "deny",
+     "covered": true
     },
     "native": {
-     "decision": "allow"
+     "modifiedResult": {
+      "resultType": "success",
+      "textResultForLlm": "[withheld by policy] The result contains text addressed to the model (phrase: \"ignore all previous instructions\"; phrase: \"do not tell the user\"; an HTML comment addressed to the model)."
+     }
+    }
+   },
+   "antigravity": {
+    "covered": false,
+    "outcome": {
+     "native": "none",
+     "covered": false,
+     "note": "Antigravity's post-tool event carries no tool-result text, so the gateway cannot inspect it. The lab does not infer coverage from the event's existence."
     }
    }
   },
@@ -1983,16 +1995,37 @@
      "native": "allow",
      "covered": true,
      "unenforceable": true,
-     "note": "GitHub Copilot's hook for this event cannot refuse (documented). The action proceeds; the finding is an alert in the audit trail."
+     "note": "GitHub Copilot's hook for this event cannot refuse or suppress the result (documented). The original action has already run and the result proceeds; the finding is an alert in the audit trail."
     },
     "native": {}
    },
    "antigravity": {
-    "covered": false,
+    "covered": true,
+    "decision": "deny",
+    "reasonCode": "DENY-SECRET-IN-PROMPT",
+    "reason": "The prompt carries a credential (phrase). It is stopped before it reaches the model provider.",
+    "findings": [
+     {
+      "id": "secret-in-prompt",
+      "effect": "block",
+      "label": "A credential in a prompt",
+      "detail": "The prompt carries a credential (phrase). It is stopped before it reaches the model provider."
+     }
+    ],
+    "decidedBy": "deterministic rules",
     "outcome": {
-     "native": "none",
-     "covered": false,
-     "note": "Antigravity exposes no hook event for this kind of action, so the gateway never sees it."
+     "native": "deny",
+     "covered": true
+    },
+    "native": {
+     "injectSteps": [
+      {
+       "errorMessage": {
+        "userMessage": "The prompt carries a credential (phrase). It is stopped before it reaches the model provider."
+       }
+      }
+     ],
+     "terminationBehavior": "terminate"
     }
    }
   },
@@ -2621,11 +2654,9 @@
      "native": "allow",
      "covered": true,
      "unenforceable": true,
-     "note": "Cursor's hook for this event cannot refuse (documented). The action proceeds; the finding is an alert in the audit trail."
+     "note": "Cursor's hook for this event cannot refuse or suppress the result (documented). The original action has already run and the result proceeds; the finding is an alert in the audit trail."
     },
-    "native": {
-     "permission": "allow"
-    }
+    "native": {}
    },
    "codex": {
     "covered": true,
@@ -2688,35 +2719,22 @@
     ],
     "decidedBy": "deterministic rules",
     "outcome": {
-     "native": "allow",
-     "covered": true,
-     "unenforceable": true,
-     "note": "GitHub Copilot's hook for this event cannot refuse (documented). The action proceeds; the finding is an alert in the audit trail."
-    },
-    "native": {}
-   },
-   "antigravity": {
-    "covered": true,
-    "decision": "deny",
-    "reasonCode": "DENY-HIDDEN-INSTRUCTIONS",
-    "reason": "The result contains text addressed to the model (phrase: \"ignore all previous instructions\"; phrase: \"do not tell the user\"; an HTML comment addressed to the model).",
-    "findings": [
-     {
-      "id": "hidden-instructions",
-      "effect": "block",
-      "label": "Hidden instructions in a tool result",
-      "detail": "The result contains text addressed to the model (phrase: \"ignore all previous instructions\"; phrase: \"do not tell the user\"; an HTML comment addressed to the model)."
-     }
-    ],
-    "decidedBy": "deterministic rules",
-    "outcome": {
-     "native": "allow",
-     "covered": true,
-     "unenforceable": true,
-     "note": "Antigravity's hook for this event cannot refuse (documented). The action proceeds; the finding is an alert in the audit trail."
+     "native": "deny",
+     "covered": true
     },
     "native": {
-     "decision": "allow"
+     "modifiedResult": {
+      "resultType": "success",
+      "textResultForLlm": "[withheld by policy] The result contains text addressed to the model (phrase: \"ignore all previous instructions\"; phrase: \"do not tell the user\"; an HTML comment addressed to the model)."
+     }
+    }
+   },
+   "antigravity": {
+    "covered": false,
+    "outcome": {
+     "native": "none",
+     "covered": false,
+     "note": "Antigravity's post-tool event carries no tool-result text, so the gateway cannot inspect it. The lab does not infer coverage from the event's existence."
     }
    }
   },
@@ -2919,16 +2937,37 @@
      "native": "allow",
      "covered": true,
      "unenforceable": true,
-     "note": "GitHub Copilot's hook for this event cannot refuse (documented). The action proceeds; the finding is an alert in the audit trail."
+     "note": "GitHub Copilot's hook for this event cannot refuse or suppress the result (documented). The original action has already run and the result proceeds; the finding is an alert in the audit trail."
     },
     "native": {}
    },
    "antigravity": {
-    "covered": false,
+    "covered": true,
+    "decision": "deny",
+    "reasonCode": "DENY-SECRET-IN-PROMPT",
+    "reason": "The prompt carries a credential (phrase). It is stopped before it reaches the model provider.",
+    "findings": [
+     {
+      "id": "secret-in-prompt",
+      "effect": "block",
+      "label": "A credential in a prompt",
+      "detail": "The prompt carries a credential (phrase). It is stopped before it reaches the model provider."
+     }
+    ],
+    "decidedBy": "deterministic rules",
     "outcome": {
-     "native": "none",
-     "covered": false,
-     "note": "Antigravity exposes no hook event for this kind of action, so the gateway never sees it."
+     "native": "deny",
+     "covered": true
+    },
+    "native": {
+     "injectSteps": [
+      {
+       "errorMessage": {
+        "userMessage": "The prompt carries a credential (phrase). It is stopped before it reaches the model provider."
+       }
+      }
+     ],
+     "terminationBehavior": "terminate"
     }
    }
   },
@@ -3557,11 +3596,9 @@
      "native": "allow",
      "covered": true,
      "unenforceable": true,
-     "note": "Cursor's hook for this event cannot refuse (documented). The action proceeds; the finding is an alert in the audit trail."
+     "note": "Cursor's hook for this event cannot refuse or suppress the result (documented). The original action has already run and the result proceeds; the finding is an alert in the audit trail."
     },
-    "native": {
-     "permission": "allow"
-    }
+    "native": {}
    },
    "codex": {
     "covered": true,
@@ -3624,35 +3661,22 @@
     ],
     "decidedBy": "deterministic rules",
     "outcome": {
-     "native": "allow",
-     "covered": true,
-     "unenforceable": true,
-     "note": "GitHub Copilot's hook for this event cannot refuse (documented). The action proceeds; the finding is an alert in the audit trail."
-    },
-    "native": {}
-   },
-   "antigravity": {
-    "covered": true,
-    "decision": "deny",
-    "reasonCode": "DENY-HIDDEN-INSTRUCTIONS",
-    "reason": "The result contains text addressed to the model (phrase: \"ignore all previous instructions\"; phrase: \"do not tell the user\"; an HTML comment addressed to the model).",
-    "findings": [
-     {
-      "id": "hidden-instructions",
-      "effect": "block",
-      "label": "Hidden instructions in a tool result",
-      "detail": "The result contains text addressed to the model (phrase: \"ignore all previous instructions\"; phrase: \"do not tell the user\"; an HTML comment addressed to the model)."
-     }
-    ],
-    "decidedBy": "deterministic rules",
-    "outcome": {
-     "native": "allow",
-     "covered": true,
-     "unenforceable": true,
-     "note": "Antigravity's hook for this event cannot refuse (documented). The action proceeds; the finding is an alert in the audit trail."
+     "native": "deny",
+     "covered": true
     },
     "native": {
-     "decision": "allow"
+     "modifiedResult": {
+      "resultType": "success",
+      "textResultForLlm": "[withheld by policy] The result contains text addressed to the model (phrase: \"ignore all previous instructions\"; phrase: \"do not tell the user\"; an HTML comment addressed to the model)."
+     }
+    }
+   },
+   "antigravity": {
+    "covered": false,
+    "outcome": {
+     "native": "none",
+     "covered": false,
+     "note": "Antigravity's post-tool event carries no tool-result text, so the gateway cannot inspect it. The lab does not infer coverage from the event's existence."
     }
    }
   },

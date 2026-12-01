@@ -23,7 +23,7 @@ export const TABS = [
   { id: "talk", label: "Talk track" },
 ];
 // The banner is never blank and never claims one mode before it knows: until the story answers it says both, honestly.
-const TAIL = "Every product claim is a Ping release claim, UNVERIFIED on our tenant (release 2026-11-02). The agents, the device identity and the actions stay simulated, and no agent configuration is written anywhere.";
+const TAIL = "Broader product claims remain Ping release claims, UNVERIFIED on our tenant (release 2026-11-02). Vendor docs, lab simulation and six scoped gateway block observations are separate evidence. Agents, identity and original tool actions stay simulated; no agent configuration is written.";
 export const BANNER_UNKNOWN = `SIMULATED, MOCK, LIVE or REAL mode. ${TAIL}`;
 const PRESENTER_TALK = { agents: ["say-first", "managed", "emulation"], evaluate: ["native", "secrets", "identity"], gateway: ["fail"], provenance: ["provenance"], config: ["managed", "triton"], diagram: ["why-hook"] };
 const MODE_KEY = "ca.mode";

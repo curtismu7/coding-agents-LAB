@@ -108,10 +108,15 @@ describe("agents tab", () => {
     await click("agent-antigravity");
     expect(within(screen.getByTestId("managed-paths")).getAllByTestId("shape-status")[0]).toHaveTextContent("illustrative, UNVERIFIED");
     await click("kind-prompt");
-    expect(screen.getByTestId("no-event")).toHaveTextContent(/no hook event for this kind of action/);
+    expect(screen.getByTestId("event")).toHaveTextContent("PreInvocation");
+    expect(screen.getByTestId("agent-request")).toHaveTextContent("lastUserInput");
+    expect(screen.getByTestId("agent-evidence")).toHaveTextContent(/2026-11-30/);
+    await click("kind-tool_result");
+    expect(screen.getByTestId("no-event")).toHaveTextContent(/no tool-result text/);
+    expect(screen.getByTestId("agent-evidence")).toHaveTextContent(/Neither is native-client interoperability evidence/);
     await click("agent-codex");
     await click("kind-shell");
-    expect(screen.getByTestId("channel-caveat")).toHaveTextContent(/not supported yet/);
+    expect(screen.getByTestId("channel-caveat")).toHaveTextContent(/unsupported: Codex reports an error and continues/);
     expect(screen.queryByTestId("resp-ask")).toBeNull();
     expect(screen.getByTestId("resp-deny")).toHaveTextContent("permissionDecision");
     await click("agent-claude-code");
@@ -133,7 +138,13 @@ describe("agents tab", () => {
   it("marks what is illustrative in the matrix, says precisely what is documented per channel, and shows the sources as plain text", async () => {
     await mount();
     const matrix = within(screen.getByTestId("matrix"));
-    expect(matrix.getAllByText(/partly illustrative/).length).toBeGreaterThan(5);
+    expect(matrix.getAllByText(/model output only/).length).toBeGreaterThan(3);
+    expect(matrix.getByText("no result payload")).toBeInTheDocument();
+    expect(screen.getByTestId("emulation-claim")).toHaveTextContent(/No installed editor has been tested/);
+    expect(screen.getByTestId("emulation-why")).toHaveTextContent(/35 channels.*unrecognized JSON-RPC errors/s);
+    expect(screen.getByTestId("emulation-table")).toHaveTextContent(/Coverage is per channel, not blanket per agent/);
+    expect(screen.getByTestId("fake-cursor")).toHaveTextContent(/echo inert/);
+    expect(screen.getByTestId("fake-cursor")).not.toHaveTextContent(/rm -rf/);
     await click("agent-gemini-cli"); await click("kind-mcp_call");
     expect(screen.getByTestId("channel-caveat")).toHaveTextContent(/Documented:.*mcp_context object exists/);
     expect(screen.getByTestId("channel-caveat")).toHaveTextContent(/Illustrative, UNVERIFIED:.*field names inside mcp_context/);
@@ -201,7 +212,10 @@ describe("evaluate tab, Mock", () => {
     await waitFor(() => expect(screen.getByTestId("outcome-note")).toHaveTextContent(/cannot refuse/), T);
     expect(screen.getByTestId("dialog")).toHaveAttribute("data-state", "proceeds");
     await click("ev-agent-antigravity");
-    await waitFor(() => expect(screen.getByTestId("not-covered")).toHaveTextContent(/no hook event/), T);
+    await waitFor(() => expect(screen.getByTestId("verdict-word")).toHaveTextContent("DENY"), T);
+    expect(screen.getByTestId("native-response")).toHaveTextContent(/terminationBehavior/);
+    await click("sc-hidden-instructions");
+    await waitFor(() => expect(screen.getByTestId("not-covered")).toHaveTextContent(/no tool-result text/), T);
   }, 90000);
 
   it("alert proceeds with no dialog; the audit trail names who and which laptop", async () => {

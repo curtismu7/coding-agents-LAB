@@ -89,7 +89,7 @@ test('POST /api/evaluate: every agent, every scripted action, Mock: hops, tracep
         const r = await post(url, '/api/evaluate', { mode: 'mock', agent, scenario: s.id, vertical: 'health' }, { 'x-workspace': 'w-1' });
         assert.equal(r.status, 200, `${agent}/${s.id}`);
         const j = await r.json();
-        if (!j.covered) { assert.equal(agent, 'antigravity'); assert.equal(s.kind, 'prompt'); assert.equal(j.hookRequest, null); continue; }
+        if (!j.covered) { assert.equal(agent, 'antigravity'); assert.equal(s.kind, 'tool_result'); assert.equal(j.hookRequest, null); continue; }
         assert.equal(j.evaluation.decision, s.expected, `${agent}/${s.id}`);
         assert.ok(parseTraceparent(r.headers.get('traceparent')));
         assert.ok(j.hops.length >= 4 && j.hops.every((h) => parseTraceparent(h.traceparent)));
@@ -98,7 +98,7 @@ test('POST /api/evaluate: every agent, every scripted action, Mock: hops, tracep
       }
     }
     const audit = (await (await fetch(`${url}/api/audit`, { headers: { 'x-workspace': 'w-1' } })).json()).audit;
-    assert.equal(audit.length, 41, '6 agents x 7 actions, minus the one Antigravity cannot see (a prompt)');
+    assert.equal(audit.length, 41, '6 agents x 7 actions, minus the Antigravity tool result that carries no inspectable text');
     for (let i = 0; i < 60; i++) await post(url, '/api/evaluate', { mode: 'mock', agent: 'cursor', scenario: 'benign' }, { 'x-workspace': 'w-1' });
     assert.equal((await (await fetch(`${url}/api/audit`, { headers: { 'x-workspace': 'w-1' } })).json()).audit.length, 50, 'the audit trail is bounded');
   });
@@ -326,8 +326,10 @@ test('the scripted mock credential stays visible (rule 4: a labelled mock creden
 test('GET /api/sources lists the documentation each documented shape came from, as plain text', async () => {
   await withServer(async (url) => {
     const j = await (await fetch(`${url}/api/sources`)).json();
-    assert.equal(Object.keys(j).length, 8);
+    assert.equal(Object.keys(j).length, 11);
     assert.match(j['claude-code-hooks'], /^https:\/\/code\.claude\.com\//);
+    assert.match(j['codex-managed-configuration'], /^https:\/\/learn\.chatgpt\.com\//);
+    assert.match(j['gemini-cli-versioned-hook-source'], /\/v0\.36\.0\//);
   });
 });
 

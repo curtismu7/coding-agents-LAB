@@ -6,7 +6,7 @@
 //
 // The generated managed-configuration text is DISPLAYED and DOWNLOADABLE ONLY. This module has no file I/O; a test pins that
 // nothing in the repo writes to a home directory, /Library or /etc.
-import { AGENTS, AGENT_IDS, DOC, ILL, agentById } from './agents.js';
+import { AGENTS, AGENT_IDS, DOC, DOC_CHECKED, ILL, agentById } from './agents.js';
 import { isReservedHost } from './safety.js';
 
 export const SWAGGER_NAMES = 'console swagger name, 2026-10-31 (schema only; behaviour not tested on our tenant)';
@@ -102,14 +102,15 @@ export function generateFor(agentId, config) {
   if (agentId === 'claude-code') text = JSON.stringify({ allowManagedHooksOnly: true, ...JSON.parse(hooksJson(evs, cmd, ['PreToolUse', 'PostToolUse'])) }, null, 2);
   else if (agentId === 'cursor') text = JSON.stringify({ version: 1, hooks: Object.fromEntries(evs.map((ev) => [ev, [{ command: cmd }]])) }, null, 2);
   else if (agentId === 'codex') {
-    format = 'toml + json';
-    text = `# requirements.toml (managed). Hook scripts must live under managed_dir. Location of this file: not documented in the page read.\nmanaged_dir = "<LAB_MANAGED_DIR>"\n\n# hooks.json (same directory)\n${hooksJson(evs, cmd, ['PreToolUse', 'PostToolUse'])}`;
+    format = 'toml';
+    text = `allow_managed_hooks_only = true\nmanaged_dir = "<LAB_MANAGED_DIR>"\n\n[features]\nhooks = true\n\n${evs.flatMap((ev) => [`[[hooks.${ev}]]`, ...(ev === 'PreToolUse' || ev === 'PostToolUse' ? ['matcher = "*"'] : []), '', `[[hooks.${ev}.hooks]]`, 'type = "command"', `command = ${JSON.stringify(cmd)}`, 'statusMessage = "Coding Agents LAB policy check"', '']).join('\n')}`;
   } else if (agentId === 'copilot') text = JSON.stringify({ version: 1, hooks: Object.fromEntries(evs.map((ev) => [ev, [{ type: 'command', command: cmd }]])) }, null, 2);
-  else if (agentId === 'antigravity') text = hooksJson(evs, `${cmd}`, ['PreToolUse', 'PostToolUse']);
+  else if (agentId === 'antigravity') text = JSON.stringify({ 'coding-agents-lab': Object.fromEntries(evs.map((event) => [event, ['PreToolUse', 'PostToolUse'].includes(event) ? [{ matcher: '*', hooks: [{ type: 'command', command: cmd }] }] : [{ type: 'command', command: cmd }]])) }, null, 2);
   else text = hooksJson(evs, cmd, ['BeforeTool', 'AfterTool']);
   const path0 = agentId === 'copilot' ? '/etc/github-copilot/policy.d/coding-agents-lab.json' : agentId === 'antigravity' ? '~/.gemini/config/hooks.json' : path;
-  const pathStatus = agentId === 'antigravity' || agentId === 'codex' ? ILL : DOC;
-  return { agent: agentId, path: path0, format, text, pathStatus, bodyStatus: ILL, caveat: a.configCaveat, note: a.managedNote };
+  const pathStatus = agentId === 'antigravity' ? ILL : DOC;
+  const bodyStatus = ['codex', 'copilot', 'cursor', 'antigravity', 'gemini-cli'].includes(agentId) ? DOC : ILL;
+  return { agent: agentId, path: path0, format, text, pathStatus, bodyStatus, checked: DOC_CHECKED, caveat: a.configCaveat, note: a.managedNote };
 }
 
 export function generateAll(config) {

@@ -86,7 +86,7 @@ export function mapGatewayAnswer({ body, status, sentText }) {
     if (/blocked by security policy/i.test(msg)) {
       return { decision: 'deny', reasonCode: 'DENY-AIGUARD-BLOCKED', decidedBy: 'the live AI Guard (real gateway)', measured: true };
     }
-    return { decision: 'allow', reasonCode: 'ALLOW-AIGUARD-ERROR', decidedBy: 'the live gateway (non-blocking error)', measured: true };
+    return null; // an unrecognized JSON-RPC error carries no verified policy verdict and is never an allow
   }
   const result = body?.result;
   const state = String(result?.status?.state ?? '');

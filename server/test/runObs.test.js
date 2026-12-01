@@ -107,7 +107,7 @@ test('a run that begins no run says so: an agent with no hook event, Enabled off
     const off = { ...story.defaultConfig, Enabled: false };
     const unlisted = { ...story.defaultConfig, Agents: { cursor: true } };
     const cases = [
-      { mode: 'mock', agent: 'antigravity', scenario: 'secret-prompt' }, // Antigravity has no prompt hook
+      { mode: 'mock', agent: 'antigravity', scenario: 'hidden-instructions' }, // Antigravity PostToolUse has no result payload
       { mode: 'mock', agent: 'claude-code', scenario: 'benign', config: off },
       { mode: 'live', agent: 'claude-code', scenario: 'benign', config: unlisted },
       { mode: 'real', agent: 'claude-code', scenario: 'benign', config: off },
@@ -258,11 +258,18 @@ test('Real: a reply is one `response` row at the time the lab had it, in the lan
     ['a completed task with no marker, after a slow reply', { body: COMPLETED(), delayMs: 150 }, 'allow', ['privilege', 'allowed', 'completed', 'passed']],
     ['a task that is not completed yet', { body: COMPLETED('working') }, 'allow', ['privilege', 'info', 'not-completed', 'unclear']],
     ['a completed task with a redaction marker (the lab\'s reading)', { body: REDACTED }, 'deny', ['privilege', 'info', 'redaction-marker', 'unclear']],
-    ['a JSON-RPC error that is not the block message', { body: OTHER_ERROR }, 'allow', ['gateway', 'info', 'error-reply', 'unclear']],
+    ['a JSON-RPC error that is not the block message', { body: OTHER_ERROR }, 'allow', ['gateway', 'info', 'error-reply', 'unclear'], 400],
   ];
-  for (const [label, reply, decision, [layer, outcome, cause, result]] of kinds) {
+  for (const [label, reply, decision, [layer, outcome, cause, result], httpStatus = 200] of kinds) {
     const r = await realRun(reply);
-    assert.equal(r.status, 200, label);
+    assert.equal(r.status, httpStatus, label);
+    if (httpStatus !== 200) {
+      assert.equal(r.answer.error, 'real_unmapped', label);
+      assert.equal(r.answer.evaluation, undefined, `${label}: no allow decision for an inconclusive response`);
+      assert.equal(r.record, null, label);
+      assert.match(r.lines[0], / cause=real_unmapped mode=- run=-$/, label);
+      continue;
+    }
     assert.equal(r.answer.evaluation.decision, decision, label);
     const rec = r.record;
     assert.deepEqual(assertRunObservability(rec), [], label);
@@ -295,6 +302,14 @@ test('Real: a reply is one `response` row at the time the lab had it, in the lan
     assert.equal(r.asMock.record, null);
     assert.match(r.asMock.message, /made in real mode and the page is in mock mode/);
   }
+});
+
+test('an unrecognized JSON-RPC error never becomes an allow, even when translated directly into observability wording', () => {
+  const sent = { status: 200, body: OTHER_ERROR, mapped: null };
+  assert.equal(mapGatewayAnswer(sent), null);
+  const ev = replyEvent({ sent, agent: 'claude-code' });
+  assert.deepEqual([ev.layer, ev.outcome, ev.cause], ['gateway', 'info', 'error-reply']);
+  assert.match(ev.message, /no verified policy verdict and is not an allow/);
 });
 
 test('Real: an HTTP 401, 403 or 5xx is an information row in the agent gateway lane, whatever its body says: a credential check or a fault, never a policy stop; the run is kept with its id and its record', async () => {

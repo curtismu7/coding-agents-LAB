@@ -160,7 +160,7 @@
       "kind": "vendor-docs",
       "use": "Which shapes are documented; the rest are marked illustrative.",
       "status": "read",
-      "checked": "2026-10-31"
+      "checked": "2026-11-30"
     }
   ],
   "cards": [
@@ -244,7 +244,7 @@
     {
       "id": "try-hidden-instructions",
       "label": "Action 6: A tool result carrying hidden instructions",
-      "description": "A tool result contains text addressed to the model, hidden in a comment. Evaluated on the way back in, it is withheld. This is prompt injection through a file or an issue, the agent-side case a network gateway never sees.",
+      "description": "A tool result contains text addressed to the model, hidden in a comment. Where a post-tool hook supports it, the lab replaces model-facing output; the tool has already run. Some channels are observe-only and Antigravity supplies no result text. No original tool action is executed or undone in this lab.",
       "group": "try-it",
       "action": {
         "type": "route",
@@ -395,7 +395,7 @@
     {
       "id": "S06",
       "title": "A tool result carrying hidden instructions",
-      "say": "A tool result contains text addressed to the model, hidden in a comment. Evaluated on the way back in, it is withheld. This is prompt injection through a file or an issue, the agent-side case a network gateway never sees."
+      "say": "A tool result contains text addressed to the model, hidden in a comment. Where a post-tool hook supports it, the lab replaces model-facing output; the tool has already run. Some channels are observe-only and Antigravity supplies no result text. No original tool action is executed or undone in this lab."
     },
     {
       "id": "S07",
