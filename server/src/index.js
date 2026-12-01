@@ -5,10 +5,12 @@ import { assertBindAllowed, bindHost, resolvePort } from './safety.js';
 import { modeFrom } from './config.js';
 import { applySharedSettings } from './settings.js';
 import { aiGuardConfig, netguardAllowlist } from './aiguard.js';
+import { claudeChatConfig, claudeNetguardAllowlist } from './claudeChat.js';
 
 applySharedSettings(); // the one shared settings file, before the allowlist is computed from it
 
-installNetguard(netguardAllowlist()); // the Real gateway hostname is the ONE allowed outbound; everything else is refused
+// The Real gateway host, and the fixed Claude API host only with its owner-set key; everything else is refused.
+installNetguard([...new Set([...netguardAllowlist(), ...claudeNetguardAllowlist()])]);
 
 const checks = await runChecks();
 if (!allPassed(checks)) {
@@ -18,5 +20,6 @@ if (!allPassed(checks)) {
 const mode = modeFrom(process.env); // refuses anything but mock, live or real
 const host = assertBindAllowed(bindHost(), process.env);
 const { url } = await startHttpServer({ port: resolvePort(), host, app: createApp() });
-console.log(`[coding-agents-lab] simulated lab at ${url} (opens in ${mode} mode; loopback${mode === 'real' ? `, real AI Guard at ${aiGuardConfig().url.replace(/\/jsonrpc$/i, '')}` : ', no outbound network'})`);
+const outbound = [claudeChatConfig().configured ? 'Claude API replies enabled for api.anthropic.com' : '', mode === 'real' ? `real AI Guard at ${aiGuardConfig().url.replace(/\/jsonrpc$/i, '')}` : ''].filter(Boolean).join('; ');
+console.log(`[coding-agents-lab] simulated lab at ${url} (opens in ${mode} mode; loopback${outbound ? `, ${outbound}` : ', no outbound network'})`);
 console.log(`[coding-agents-lab] health: ${url}api/health`);
