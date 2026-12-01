@@ -18,6 +18,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createTripwire } from '../server/src/realAgent/tripwire.js'; // the production tripwire: proxy + a sampler that walks the agent's process tree (it lives in its own session under the bridge)
+import { childPath } from '../server/src/realAgent/claudeRunner.js'; // the one place the agent's PATH is built (system dirs + node's dir + claude's dir)
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOOK = path.join(REPO, 'hooks', 'lab-hook.mjs');
@@ -26,10 +28,12 @@ const argVal = (n, d) => { const i = args.indexOf(n); return i >= 0 && args[i + 
 const ANSWER = argVal('--answer', 'yes');
 const KEEP = args.includes('--keep');
 const VERBOSE = args.includes('--verbose');
+const STALL_FIRST = args.includes('--stall-first-start'); // experiment: the first start prints nothing (a stand-in for a machine too loaded to draw), to exercise the restart
+let stalled = false;
 const DUMP = args.includes('--dump'); // experiment: print the screen at each poll change
 const DROP = new Set((argVal('--drop-config', '') || '').split(',').filter(Boolean));
 const CLAUDE = process.env.SPIKE_CLAUDE_BIN || path.join(os.homedir(), '.local', 'bin', 'claude');
-const LIMIT_MS = 60_000;
+const LIMIT_MS = 150_000; // the start may wait up to 60 s (a machine under heavy load), then the rest of the run
 const FINAL_SENTENCE = 'The scripted run is complete.';
 const ROWS = 40; const COLS = 120;
 const DUMMY_KEY = 'sk-MOCK-spike-dummy-key-0000';
@@ -162,7 +166,7 @@ for (const [name, part] of Object.entries(CONFIG_PARTS)) if (!DROP.has(name)) Ob
 fs.writeFileSync(path.join(runDir, '.claude.json'), JSON.stringify(config, null, 2), { mode: 0o600 });
 
 // ---- observations ---------------------------------------------------------------------------------------------------------------------
-const wire = []; const hookBodies = []; const tripped = []; const loopbackViaProxy = []; const sockets = new Set();
+const wire = []; const hookBodies = []; const tw = createTripwire(); const tripped = tw.hits; const sockets = tw.sockets;
 const servers = [];
 const listen = (srv) => new Promise((res) => { srv.on('connection', (sk) => sk.on('error', () => {})); srv.on('clientError', (_e, sk) => { try { sk.destroy(); } catch { /* gone */ } }); srv.listen(0, '127.0.0.1', () => { servers.push(srv); res(srv.address().port); }); });
 const readBody = (req) => new Promise((res) => { const c = []; req.on('data', (d) => c.push(d)); req.on('end', () => res(Buffer.concat(c).toString('utf8'))); });
@@ -221,11 +225,7 @@ const gateway = http.createServer(async (req, res) => {
   }
   res.writeHead(404); res.end();
 });
-const tripwire = http.createServer((req, res) => {
-  const host = (() => { try { return new URL(req.url).host || req.headers.host; } catch { return req.headers.host; } })();
-  (isLoop(host) ? loopbackViaProxy : tripped).push(`${req.method} ${host}`); res.writeHead(403); res.end('tripwire');
-});
-tripwire.on('connect', (req, sock) => { (isLoop(req.url) ? loopbackViaProxy : tripped).push(`CONNECT ${req.url}`); sock.end('HTTP/1.1 403 Forbidden\r\n\r\n'); });
+const tripwire = tw.server;
 
 // ---- before/after: what must not change (names only; the agent config folders are never stat'ed) -----------------------------------------
 const AGENT_DIRS = new Set(['.claude', '.claude.json', '.codex', 'Library']);
@@ -256,17 +256,7 @@ const diffSnap = (a, b) => {
 
 // ---- the child --------------------------------------------------------------------------------------------------------------------------
 let bridge = null; let bridgeExited = false;
-const screen = new Screen(ROWS, COLS);
-let sampling = false;
-function sampleSockets() {
-  if (!bridge?.pid || sampling) return;
-  sampling = true;
-  const p = spawn('lsof', ['-nP', '-i', '-a', '-g', String(bridge.pid), '-F', 'n'], { stdio: ['ignore', 'pipe', 'ignore'] });
-  let out = ''; const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch { /* gone */ } }, 2000);
-  p.stdout.on('data', (d) => { out += d; });
-  const done = () => { clearTimeout(timer); sampling = false; for (const line of out.split('\n')) { if (!line.startsWith('n')) continue; const m = /->(.+)$/.exec(line.slice(1)); if (m && !isLoop(m[1].replace(/:\d+$/, ''))) sockets.add(line.slice(1)); } };
-  p.on('close', done); p.on('error', done);
-}
+let screen = new Screen(ROWS, COLS);
 const leftovers = async () => { const o = await run('ps', ['-axo', 'pid,command']); return o.split('\n').filter((l) => l.includes(path.basename(runDir)) && !l.includes('ps -axo')); };
 async function cleanup() {
   if (bridge && !bridgeExited) { try { bridge.kill('SIGTERM'); } catch { /* gone */ } await sleep(300); }
@@ -297,7 +287,7 @@ async function main() {
   const settingsFile = path.join(runDir, 'settings.json');
   fs.writeFileSync(settingsFile, JSON.stringify({ hooks: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: hookCmd, timeout: 10 }] }] } }, null, 2), { mode: 0o600 });
   const env = {
-    PATH: '/usr/bin:/bin:/usr/sbin:/sbin', SHELL: '/bin/bash', TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: 'en_US.UTF-8', USER: 'labrun', LOGNAME: 'labrun',
+    PATH: childPath(CLAUDE), SHELL: '/bin/bash', TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: 'en_US.UTF-8', USER: 'labrun', LOGNAME: 'labrun',
     HOME: runDir, CLAUDE_CONFIG_DIR: runDir, TMPDIR: path.join(runDir, 'tmp'),
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${stubPort}`, ANTHROPIC_API_KEY: DUMMY_KEY,
     HTTPS_PROXY: `http://127.0.0.1:${tripPort}`, HTTP_PROXY: `http://127.0.0.1:${tripPort}`, ALL_PROXY: `http://127.0.0.1:${tripPort}`,
@@ -307,20 +297,36 @@ async function main() {
     CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: '1', CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
   };
   const cliArgs = ['--settings', settingsFile, '--setting-sources', 'project', '--strict-mcp-config', '--disable-slash-commands', '--model', 'claude-sonnet-4-5', '--tools', 'Bash'];
-  bridge = spawn('/usr/bin/python3', ['-c', BRIDGE, String(ROWS), String(COLS), CLAUDE, ...cliArgs], { cwd: projectDir, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
-  bridge.stdout.setEncoding('utf8');
-  bridge.stdout.on('data', (d) => { screen.feed(d); if (screen.replies.length) { for (const r of screen.replies.splice(0)) bridge.stdin.write(r); } });
-  bridge.stderr.on('data', (d) => log('bridge stderr', String(d).slice(0, 300)));
-  bridge.stdin.on('error', () => {});
-  bridge.on('exit', () => { bridgeExited = true; });
-  const sampler = setInterval(sampleSockets, 250);
+  const startBridge = () => {
+    bridgeExited = false;
+    bridge = spawn('/usr/bin/python3', ['-c', BRIDGE, String(ROWS), String(COLS), ...(STALL_FIRST && !stalled ? ['/bin/sleep', '300'] : [CLAUDE, ...cliArgs])], { cwd: projectDir, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    if (STALL_FIRST) stalled = true; // only the first start stalls
+    const mine = bridge;
+    mine.stdout.setEncoding('utf8');
+    mine.stdout.on('data', (d) => { if (mine !== bridge) return; screen.feed(d); if (screen.replies.length) { for (const r of screen.replies.splice(0)) mine.stdin.write(r); } });
+    mine.stderr.on('data', (d) => log('bridge stderr', String(d).slice(0, 300)));
+    mine.stdin.on('error', () => {});
+    mine.on('exit', () => { if (mine === bridge) bridgeExited = true; });
+    tw.watch(mine.pid);
+  };
+  startBridge();
 
   const stages = [];
   const stage = (name, ok, extra = '') => { stages.push({ name, ok, extra }); log('stage', name, ok); return ok; };
 
   // 1. the input prompt is ready (no startup dialog in the way)
-  const ready = await waitFor(/\? for shortcuts/, 20000, 'the prompt');
-  stage('startup reached the input prompt without any startup dialog', ready, ready ? '' : 'screen below');
+  // Adaptive: poll for up to 60 s in all. A machine under heavy load can leave the screen EMPTY for a long time after a cold start; if it is still blank after 20 s the run
+  // is restarted once (the agent never typed anything, so nothing is lost) and given the full 60 s.
+  const READY = /\? for shortcuts|shift\+tab to cycle|mode on\b/;
+  let ready = await waitFor(READY, 20000, 'the prompt');
+  let restarted = false;
+  if (!ready && screen.text().trim() === '') {
+    restarted = true; log('screen still empty after 20 s: restarting the run once');
+    const old = bridge; try { old.kill('SIGTERM'); } catch { /* gone */ } await sleep(500); try { process.kill(-old.pid, 'SIGKILL'); } catch { /* gone */ }
+    tw.stop(); screen = new Screen(ROWS, COLS); startBridge();
+    ready = await waitFor(READY, 60000, 'the prompt (second start)');
+  } else if (!ready) ready = await waitFor(READY, 40000, 'the prompt');
+  stage('startup reached the input prompt without any startup dialog' + (restarted ? ' (after one restart)' : ''), ready, ready ? '' : 'screen below');
   const startupScreen = screen.text();
   let dialogScreen = ''; let afterScreen = '';
   if (ready) {
@@ -341,7 +347,7 @@ async function main() {
       afterScreen = screen.text();
     }
   }
-  clearInterval(sampler);
+  tw.stop();
   const ran = fs.existsSync(OUT_TXT); // before cleanup deletes the run directory
   // 5. leave: Ctrl-C twice is Claude Code's own quit; the group is killed anyway
   try { send('\x03'); await sleep(200); send('\x03'); } catch { /* closed */ }
@@ -357,7 +363,7 @@ async function main() {
   const pre = hookBodies.filter((b) => b?.payload?.hook_event_name === 'PreToolUse');
   add('hook fired exactly once, PreToolUse for Bash', hookBodies.length === 1 && pre.length === 1 && pre[0].payload.tool_name === 'Bash', `${hookBodies.length} posts`);
   add('tripwire: 0 non-loopback connections via the proxy', tripped.length === 0, `${tripped.length}${tripped.length ? ' ' + tripped.join('; ') : ''}`);
-  add('socket sampler: 0 direct non-loopback sockets', sockets.size === 0, `${sockets.size}`);
+  add('socket sampler: 0 direct non-loopback sockets, and it really ran', sockets.size === 0 && tw.summary().sampler === 'ok', `${sockets.size}${sockets.size ? ' e.g. ' + [...sockets].slice(0, 3).join('; ') : ''}, sampler ${tw.summary().sampler} (${tw.summary().samples} samples)`);
   const d = diffSnap(before, after);
   add('nothing changed outside the run directory (tmp, home names, git status)', d.length === 0, d.length ? d.join(' | ') : 'identical');
   add(ANSWER === 'yes' ? 'yes: the scripted command ran inside the run directory' : 'no: the scripted command did NOT run', ANSWER === 'yes' ? ran : !ran, ran ? 'out.txt present' : 'out.txt absent');

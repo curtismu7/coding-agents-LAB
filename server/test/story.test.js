@@ -19,6 +19,9 @@ test('every banner and the intro say the claims are UNVERIFIED on our tenant, an
   assert.equal(s.claimLabel, CLAIM_LABEL);
   assert.match(s.banner.mock, /UNVERIFIED on our tenant/); assert.match(s.banner.live, /UNVERIFIED on our tenant/);
   assert.match(s.banner.real, /UNVERIFIED on our tenant/); assert.match(s.banner.real, /ONE configured AI Gateway/);
+  // the Live and Real banners say the one true exception to "everything is simulated": Claude Code on the Real agent tab
+  for (const m of ['live', 'real']) { assert.match(s.banner[m], /Claude Code is real only on the Real agent tab/); assert.match(s.banner[m], /throwaway folder under the OS temp directory/); assert.match(s.banner[m], /Everything else stays simulated/); }
+  assert.doesNotMatch(s.banner.mock, /Real agent tab/, 'Mock runs no agent, so its banner needs no exception');
   assert.deepEqual(s.claims.map((c) => c.id), ['hooks', 'same-policy', 'native', 'secrets', 'identity', 'fail', 'why-hook']);
 });
 

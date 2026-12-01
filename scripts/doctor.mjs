@@ -19,6 +19,15 @@ for (const c of await runChecks()) report(c.level, c.id, c.detail);
 // Skipped, with the reason, when claude is not installed here. claude is the person's own program, not the lab's: an out-of-range version or a failed spike is a loud WARNING
 // (INFO level, exit code unchanged), and only the lab-owned checks above can FAIL the doctor.
 const { resolveClaude, claudeVersion, TESTED_RANGE } = await import(pathToFileURL(path.join(root, 'server/src/realAgent/claudeRunner.js')));
+// The socket sampler the tripwire relies on (ps + lsof). Without it a real-agent run can only say "only the proxy was checked": a warning, not a failure.
+const { createTripwire } = await import(pathToFileURL(path.join(root, 'server/src/realAgent/tripwire.js')));
+{
+  const tw = createTripwire(); tw.watch(process.pid);
+  await new Promise((r) => setTimeout(r, 1200)); tw.stop();
+  const sm = tw.summary();
+  if (sm.sampler === 'ok') report('pass', 'socket-sampler', `ps and lsof work here (${sm.samples} samples): a real-agent run can prove that no socket left this machine`);
+  else report('info', 'socket-sampler', 'WARNING: ps or lsof did not run here, so a real-agent run will say "socket check unavailable: only the proxy was checked" instead of claiming 0 connections');
+}
 const claude = resolveClaude(process.env);
 if (!claude) report('info', 'real-agent-spike', 'skipped: claude is not installed (not on PATH, CODING_AGENTS_LAB_CLAUDE_BIN not set). Real agents are host-run only; the simulated agents and Mock need none.');
 else {

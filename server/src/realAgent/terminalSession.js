@@ -30,6 +30,7 @@ export const SESSION_LIMIT_MS = 120_000; // a person answers the dialog, so long
 export const KEEP_ENDED_MS = 10 * 60 * 1000;
 export const BUFFER_CAP = 600_000; // bytes of terminal output kept for a page that joins late
 const QUIET_MS = 2200;
+export const READY_CEILING_MS = 60_000; // an agent whose input prompt has not appeared by now (a machine under heavy load, or a changed start-up) ends the run as agent_not_ready
 const DUMMY_KEY = 'sk-MOCK-lab-dummy-key-0000';
 // The ONLY keys a page can send. Nothing else reaches the agent's terminal.
 export const KEYS = Object.freeze({ '1': '1', '2': '2', '3': '3', yes: '1', no: '\x1b', esc: '\x1b', enter: '\r', up: '\x1b[A', down: '\x1b[B', 'ctrl-c': '\x03' });
@@ -40,6 +41,20 @@ export const SESSION_ID = /^rt-[0-9a-f]{16}$/;
 const DIALOG = /Do you want to (?:proceed|run|make|allow)|❯ ?1\. Yes/i;
 const READY = /\? for shortcuts|shift\+tab to cycle|mode on\b/; // the footer of the input line; its wording follows the permission mode (and the dialog or a refusal can change it)
 
+// Keep the last BUFFER_CAP bytes of the agent's output for a page that joins late. Whole chunks are dropped from the front, and once any was, `trimmed` is set: the kept
+// bytes may then start inside an escape sequence or a multi-byte character, so a late joiner is NOT replayed from them (see replayBytes).
+export function pushChunk(s, d, cap = BUFFER_CAP) {
+  s.chunks.push(d); s.bytes += d.length;
+  while (s.bytes > cap && s.chunks.length > 1) { s.bytes -= s.chunks.shift().length; s.trimmed = true; }
+}
+// What a page that joins late is sent first. Untrimmed: the exact bytes so far (colours and all). Trimmed: a clean first frame, a terminal reset followed by the server's
+// own picture of the screen (plain text, no colours), then the page continues with the live bytes. Never a replay that starts mid-sequence.
+export function replayBytes(s) {
+  if (!s.trimmed) return Buffer.concat(s.chunks);
+  const lines = s.screen.text().split('\n');
+  return Buffer.from(`\x1bc${lines.join('\r\n')}`, 'utf8');
+}
+
 // The python bridge needs python3 on the host (the Docker image has none, on purpose: real agents are host-run only).
 export function resolvePython(env = process.env) {
   for (const d of String(env.PATH || '').split(path.delimiter).concat(['/usr/bin'])) { const c = path.join(d, 'python3'); try { fs.accessSync(c, fs.constants.X_OK); return c; } catch { /* next */ } }
@@ -47,7 +62,7 @@ export function resolvePython(env = process.env) {
 }
 export const inDocker = (env = process.env) => env.SHELF_IN_DOCKER === '1' || env.SHELF_IN_DOCKER === 'true' || fs.existsSync('/.dockerenv');
 
-export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keepMs = KEEP_ENDED_MS }) {
+export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keepMs = KEEP_ENDED_MS, readyCeilingMs = READY_CEILING_MS }) {
   const { env, workspaces, runLog, aiGuard, fetchFn, gate } = runner;
   const sessions = new Map();
 
@@ -124,7 +139,7 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
       if (sc.mcp) { rd.put('mcp.json', JSON.stringify({ mcpServers: { [sc.mcp.server]: { command: process.execPath, args: [MCP_SCRIPT, '--tool', sc.mcp.tool, '--text', sc.mcp.text] } } })); args.push('--mcp-config', rd.inside('mcp.json')); }
       const childEnv = { ...buildChildEnv({ runDir: rd.dir, stubPort, tripPort, workspace: ws, vertical, certSubject: mockCertSubject(cast), term: 'xterm-256color', bin }) };
       bridge = spawn(python, [BRIDGE, String(rows), String(cols), bin, ...args], { cwd: rd.project, env: childEnv, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
-      bridge.on('error', () => { bridgeGone = true; finishFn?.('agent_exited'); }); // a failed or lost bridge ends the run; it is never left running with no one to answer
+      bridge.on('error', () => { bridgeGone = true; finishFn?.('agent_exited').catch(() => {}); }); // a failed or lost bridge ends the run; it is never left running with no one to answer
       if (!bridge.pid) { const err = new Error('the terminal bridge did not start'); err.code = 'BRIDGE_FAILED'; throw err; }
       tripwire.watch(bridge.pid); // the sampler walks this pid's process tree: the agent lives in its own session under the bridge
       sessions.set(s.id, s);
@@ -134,8 +149,7 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
       bridge.stdin.on('error', () => {});
       bridge.stderr.on('data', () => {});
       bridge.stdout.on('data', (d) => {
-        s.chunks.push(d); s.bytes += d.length;
-        while (s.bytes > BUFFER_CAP && s.chunks.length > 1) s.bytes -= s.chunks.shift().length;
+        pushChunk(s, d);
         emit('output', { b64: d.toString('base64') });
         s.screen.feed(decoder.decode(d, { stream: true }));
         for (const r of s.screen.replies.splice(0)) send(r);
@@ -143,19 +157,26 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
       const finish = (ended) => (s.donePromise ??= doFinish(ended));
       finishFn = finish;
       const doFinish = async (ended) => {
-        const events = s.decisions.map((d) => ({ hookEvent: d.hookEvent, tool: d.tool, request: d.request, response: d.response }));
-        const key = events.find((e) => e.hookEvent === DECIDING_EVENT[scenario]) ?? null; const row = key?.response;
-        const screenText = s.screen.all();
-        s.asking = false;
-        const result = maskDeep({
-          agent: AGENT_ID, agentName: 'Claude Code', real: true, version, mode, scenario, vertical, ended, covered, source: s.source, via: 'terminal',
-          decision: row ? { hookEvent: key.hookEvent, tool: key.tool, decision: row.decision, reasonCode: row.reasonCode, reason: row.reason, findings: row.findings ?? [], decidedBy: row.decidedBy, outcome: row.outcome, native: row.native, source: row.source ?? 'lab rules' } : null,
-          hookEvents: events, screenText: screenText.split('\n').slice(-60).join('\n').replaceAll(rd.dir, '<run directory>'),
-          agentSaid: { finalSentence: screenText.includes(FINAL_SENTENCE), blockedByHook: /operation blocked by hook/i.test(screenText), interrupted: /Interrupted/.test(screenText) },
-          tripwire: { ...tripwire.summary(), gatewayCallsFromServer: decision.stats.gatewayCalls }, stubRequests: stub.requests.length,
-          durationMs: Date.now() - s.startedAt, obs: safely('close', () => obs.close()) ?? null,
-        });
-        await cleanup();
+        let result;
+        try {
+          const events = s.decisions.map((d) => ({ hookEvent: d.hookEvent, tool: d.tool, request: d.request, response: d.response }));
+          const key = events.find((e) => e.hookEvent === DECIDING_EVENT[scenario]) ?? null; const row = key?.response;
+          const screenText = s.screen.all();
+          s.asking = false;
+          result = maskDeep({
+            agent: AGENT_ID, agentName: 'Claude Code', real: true, version, mode, scenario, vertical, ended, covered, source: s.source, via: 'terminal',
+            decision: row ? { hookEvent: key.hookEvent, tool: key.tool, decision: row.decision, reasonCode: row.reasonCode, reason: row.reason, findings: row.findings ?? [], decidedBy: row.decidedBy, outcome: row.outcome, native: row.native, source: row.source ?? 'lab rules' } : null,
+            hookEvents: events, screenText: screenText.split('\n').slice(-60).join('\n').replaceAll(rd.dir, '<run directory>'),
+            agentSaid: { finalSentence: screenText.includes(FINAL_SENTENCE), blockedByHook: /operation blocked by hook/i.test(screenText), interrupted: /Interrupted/.test(screenText) },
+            tripwire: { ...tripwire.summary(), gatewayCallsFromServer: decision.stats.gatewayCalls }, stubRequests: stub.requests.length,
+            durationMs: Date.now() - s.startedAt, obs: safely('close', () => obs.close()) ?? null,
+          });
+        } catch {
+          // Building the answer failed: the run still ends, with a fixed answer, and the agent, the folder and the run slot are still cleaned up below.
+          result = { agent: AGENT_ID, real: true, mode, scenario, ended: 'internal_error', error: 'internal', hookEvents: [], decision: null, tripwire: { nonLoopback: 0, sampler: 'unavailable' }, stubRequests: 0 };
+        } finally {
+          try { await cleanup(); } catch { /* cleanup frees the slot in its own finally */ }
+        }
         s.result = result; s.state = 'ended';
         emit('state', { state: 'ended', asking: false });
         emit('end', s.result);
@@ -163,8 +184,8 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
         s.subs.clear();
         setTimeout(() => sessions.delete(s.id), keepMs).unref?.();
       };
-      bridge.on('exit', () => { exited = true; bridgeGone = true; finish(s.stopRequested ? 'stopped' : 'agent_exited'); });
-      hard = setTimeout(() => finish('timeout'), limitMs);
+      bridge.on('exit', () => { exited = true; bridgeGone = true; finish(s.stopRequested ? 'stopped' : 'agent_exited').catch(() => {}); });
+      hard = setTimeout(() => finish('timeout').catch(() => {}), limitMs);
       s.send = send;
       s.stop = () => { s.stopRequested = true; return finish('stopped'); };
       s.killNow = () => { try { bridge.kill('SIGTERM'); } catch { /* gone */ } try { rd.remove(); } catch { /* best effort */ } }; // the synchronous last resort at process exit
@@ -182,13 +203,14 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
         if (dialog !== s.asking) { s.asking = dialog; s.state = dialog ? 'asking' : 'running'; if (!dialog) s.pending = null; emit('state', { state: s.state, asking: dialog }); }
         // A key that was sent but left the dialog on screen was not taken: send it again (at most twice), so an answer is never silently lost.
         if (s.asking && s.pending && Date.now() - s.pending.at > 1500 && s.pending.tries < 3) { s.pending.tries += 1; s.pending.at = Date.now(); send(s.pending.data); }
+        if (!typed && s.state === 'starting' && !READY.test(text) && Date.now() - s.startedAt > readyCeilingMs) { finish('agent_not_ready').catch(() => {}); return; }
         if (!typed && s.state === 'starting' && READY.test(text)) {
           typed = true; s.state = 'running'; emit('state', { state: 'running', asking: false });
           setTimeout(() => send(sc.prompt), 500); setTimeout(() => send('\r'), 900); lastChange = Date.now() + 1500;
         }
         if (typed && !s.asking && READY.test(text) && Date.now() - lastChange > QUIET_MS) {
           const saw = covered ? s.decisions.some((d) => d.hookEvent === DECIDING_EVENT[scenario]) : s.screen.all().includes(FINAL_SENTENCE);
-          if (saw) finish('completed');
+          if (saw) finish('completed').catch(() => {});
         }
       }, 150);
       tick.unref?.();
@@ -208,7 +230,8 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive', 'x-content-type-options': 'nosniff' });
     const w = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     w('hello', view(s));
-    if (s.chunks.length) w('output', { b64: Buffer.concat(s.chunks).toString('base64') });
+    const replay = replayBytes(s);
+    if (replay.length) w('output', { b64: replay.toString('base64') });
     for (const d of s.decisions) w('hook', maskDeep({ hookEvent: d.hookEvent, tool: d.tool, request: d.request, response: d.response }));
     w('state', { state: s.state, asking: s.asking });
     if (s.state === 'ended') { w('end', s.result); res.end(); return; }

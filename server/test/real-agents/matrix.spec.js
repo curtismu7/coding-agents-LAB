@@ -19,6 +19,8 @@ import { defaultConfig } from '../../src/codingConfig.js';
 import { MOCK_TABLE } from '../../src/mockTable.js';
 import { agentById } from '../../src/agents.js';
 import { mockSecret } from '../../src/data.js';
+import { findSecrets } from '../../src/detect.js';
+import { scanKeys } from '../../src/safety.js';
 import { realEnvPath } from '../../src/sharedEnv.js';
 import { silentRunLog, post } from '../helpers.js';
 import { createClaudeRunner, resolveClaude, claudeVersion } from '../../src/realAgent/claudeRunner.js';
@@ -40,8 +42,9 @@ async function withRealServer(fn, { env = BASE_ENV, limitMs, gate } = {}) {
   const { aiGuardConfig } = await import('../../src/aiguard.js');
   const realAgent = createClaudeRunner({ env, workspaces, runLog, aiGuard: () => aiGuardConfig(env), ...(limitMs ? { limitMs } : {}), ...(gate ? { gate } : {}) });
   const health = createHealth({ intervalMs: 3_600_000 }); await health.ready;
-  const { server, url } = await startHttpServer({ port: 0, host: '127.0.0.1', app: createApp({ health, configFile: '/nonexistent/customer.config.json', env, workspaces, runLog, realAgent }) });
-  try { await fn(url.replace(/\/$/, ''), { realAgent, workspaces }); } finally { await realAgent.shutdown(); health.stop(); await new Promise((r) => server.close(r)); }
+  const app = createApp({ health, configFile: '/nonexistent/customer.config.json', env, workspaces, runLog, realAgent });
+  const { server, url } = await startHttpServer({ port: 0, host: '127.0.0.1', app });
+  try { await fn(url.replace(/\/$/, ''), { realAgent, workspaces, terminals: app.locals.realTerminals }); } finally { await realAgent.shutdown(); health.stop(); await new Promise((r) => server.close(r)); }
 }
 const run = async (url, body, headers) => { const r = await post(url, '/api/real-agent/run', { agent: 'claude-code', mode: 'live', ...body }, headers); return { status: r.status, text: null, json: await r.json() }; };
 
@@ -360,5 +363,38 @@ test('review 6: shutdown resolves only when every agent is gone and every run fo
     assert.equal(realAgent.gate.active(), 0);
     await h; // the headless request ends too
     assert.equal(t.status, 200);
+  });
+});
+
+test('review 4: if building the end answer throws, the run still ends with a fixed answer, the agent is gone, the folder removed and the slot freed', { skip: SKIP, timeout: 90_000 }, async () => {
+  await withRealServer(async (url, { realAgent, terminals }) => {
+    const { json: j } = await startTerm(url, { scenario: 'benign' }, { 'x-workspace': 'w-boom' });
+    terminals.sessions.get(j.id).screen.all = () => { throw new Error('boom'); }; // the end answer reads the screen: make that throw
+    await sleep(500);
+    assert.equal((await post(url, '/api/real-agent/stop', { id: j.id }, { 'x-workspace': 'w-boom' })).status, 200);
+    const seen = await readSession(url, j.id, null, { 'x-workspace': 'w-boom' });
+    const end = seen.find(([n]) => n === 'end')[1];
+    assert.equal(end.ended, 'internal_error'); assert.equal(end.error, 'internal');
+    assert.equal(realAgent.gate.active(), 0, 'the slot was freed');
+    assert.deepEqual(leftovers(), []); assert.deepEqual(processesOfRun(), []);
+    assert.equal((await startTerm(url, { scenario: 'benign' }, { 'x-workspace': 'w-boom' })).status, 200, 'the workspace can run again');
+  });
+});
+
+test('review 8: the terminal stream is exempt from masking on purpose, because everything in it is lab-generated: the only credential-shaped text is the labelled MOCK credential', { skip: SKIP, timeout: 90_000 }, async () => {
+  await withRealServer(async (url) => {
+    const { json: j } = await startTerm(url, { scenario: 'secret-prompt' });
+    const seen = await readSession(url, j.id, null);
+    const bytes = seen.filter(([n]) => n === 'output').map(([, d]) => Buffer.from(d.b64, 'base64').toString('utf8')).join('');
+    const plain = bytes.replace(/\x1b\[[0-9;?<>=]*[ -/]*[@-~]/g, '').replace(/\x1b[()][0-9A-Za-z]/g, '').replace(/\x1b[78=>]/g, '');
+    // the labelled mock credential may be there (rule 4); nothing else may look like a credential
+    const rest = plain.split(mockSecret()).join('<mock>');
+    assert.deepEqual(scanKeys(rest), [], 'no sk- value that is not the labelled mock one');
+    assert.deepEqual(findSecrets(rest.replace(/<mock>/g, '')), [], 'the shared masker finds no credential in the rest of the stream');
+    // what goes IN is only the scripted prompt, a return and the whitelisted keys: nothing a visitor typed can be in the output
+    const src = fs.readFileSync(path.join(HERE, '../../src/realAgent/terminalSession.js'), 'utf8');
+    const writes = [...src.matchAll(/\bsend\(([^)]*)\)/g)].map((m) => m[1].trim()).filter((a) => a && !a.startsWith('keys') && !a.startsWith('(keys'));
+    assert.deepEqual([...new Set(writes)].sort(), ["'\\r'", 'KEYS[name]', 'r', 'sc.prompt', 's.pending.data'].sort());
+    assert.ok(seen.find(([n]) => n === 'end')[1].decision.decision === 'deny');
   });
 });

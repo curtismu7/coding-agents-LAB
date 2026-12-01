@@ -77,7 +77,7 @@ describe("real agent tab: ready", () => {
     handlers["/api/real-agent/stream"] = () => new Response(sse([["hello", {}], ["output", { b64: btoa("hello") }], ["hook", hook], ["state", { state: "running", asking: false }], ["end", { ended: "completed", mode: "live", decision: { hookEvent: "UserPromptSubmit", decision: "deny", decidedBy: "deterministic rules" }, tripwire: { nonLoopback: 0, gatewayCallsFromServer: 0 }, stubRequests: 0, obs: { began: false } }]]));
     handlers["/api/audit"] = () => json({ audit: [] });
     render(<RealAgentTab {...props} />);
-    userEvent.click(await screen.findByTestId("ra-run"));
+    await userEvent.click(await screen.findByTestId("ra-run"));
     expect(await screen.findByTestId("rt-ended")).toHaveTextContent("Ended: completed");
     const start = calls.find((c) => c.u.startsWith("/api/real-agent/terminal"));
     expect(Object.keys(start.body).sort()).toEqual(["agent", "cols", "config", "mode", "rows", "scenario", "vertical"]);
@@ -95,9 +95,9 @@ describe("real agent tab: ready", () => {
     handlers["/api/real-agent/stream"] = () => new Response(new ReadableStream({ start(c) { const e = new TextEncoder(); c.enqueue(e.encode(`event: state\ndata: ${JSON.stringify({ state: "asking", asking: true })}\n\n`)); release = () => c.close(); } }));
     handlers["/api/real-agent/keys"] = () => json({ sent: true });
     render(<RealAgentTab {...props} />);
-    userEvent.click(await screen.findByTestId("ra-run"));
+    await userEvent.click(await screen.findByTestId("ra-run"));
     expect(await screen.findByTestId("rt-ask")).toHaveTextContent("Claude Code is asking");
-    userEvent.click(screen.getByTestId("rt-yes")); userEvent.click(screen.getByTestId("rt-no"));
+    await userEvent.click(screen.getByTestId("rt-yes")); await userEvent.click(screen.getByTestId("rt-no"));
     await waitFor(() => expect(calls.filter((c) => c.u === "/api/real-agent/keys").map((c) => c.body.key)).toEqual(["yes", "no"]));
     expect(calls.find((c) => c.u === "/api/real-agent/keys").body.id).toBe("rt-0123456789abcdef");
     release();
@@ -107,7 +107,7 @@ describe("real agent tab: ready", () => {
     status(AVAILABLE);
     handlers["/api/real-agent/terminal"] = () => json({ error: "run_in_progress" }, 409);
     render(<RealAgentTab {...props} />);
-    userEvent.click(await screen.findByTestId("ra-run"));
+    await userEvent.click(await screen.findByTestId("ra-run"));
     expect(await screen.findByTestId("ra-error")).toHaveTextContent("already running");
     expect(calls.some((c) => c.u.startsWith("/api/real-agent/stream"))).toBe(false);
   });
@@ -119,7 +119,7 @@ describe("real agent tab: ready", () => {
   it("leaving the tab stops the server session, so its run slot is not held", async () => {
     status(AVAILABLE); const release = asking();
     const { unmount } = render(<RealAgentTab {...props} />);
-    userEvent.click(await screen.findByTestId("ra-run"));
+    await userEvent.click(await screen.findByTestId("ra-run"));
     await waitFor(() => expect(screen.getByTestId("rt-phase")).toHaveTextContent("running"));
     unmount();
     await waitFor(() => expect(stops()).toEqual(["rt-0123456789abcdef"]));
@@ -129,7 +129,7 @@ describe("real agent tab: ready", () => {
   it("Reset during a run stops the server session and returns the tab to its empty state; a later run starts clean", async () => {
     status(AVAILABLE); const release = asking();
     const { rerender } = render(<RealAgentTab {...props} />);
-    userEvent.click(await screen.findByTestId("ra-run"));
+    await userEvent.click(await screen.findByTestId("ra-run"));
     await waitFor(() => expect(screen.getByTestId("rt-phase")).toHaveTextContent("running"));
     rerender(<RealAgentTab {...props} resetSignal={1} />);
     await waitFor(() => expect(stops()).toEqual(["rt-0123456789abcdef"]));
@@ -150,7 +150,7 @@ describe("real agent tab: ready", () => {
     handlers["/api/real-agent/stop"] = () => json({ stopped: true });
     handlers["/api/audit"] = () => json({ audit: [] });
     render(<RealAgentTab {...props} />);
-    userEvent.click(await screen.findByTestId("ra-run"));
+    await userEvent.click(await screen.findByTestId("ra-run"));
     await waitFor(() => expect(screen.getByTestId("ra-stop")).not.toBeDisabled());
     await userEvent.click(screen.getByTestId("ra-stop"));
     expect(stops()).toEqual([]); // no id yet: nothing can be sent
@@ -164,11 +164,56 @@ describe("real agent tab: ready", () => {
     handlers["/api/real-agent/terminal"] = () => new Promise((resolve) => { answerStart = () => resolve(json({ id: "rt-0123456789abcdef", scenario: "secret-prompt", mode: "live", state: "starting", source: "lab rules", version: "2.1.319", cols: 100, rows: 30 })); });
     handlers["/api/real-agent/stop"] = () => json({ stopped: true });
     const { rerender } = render(<RealAgentTab {...props} />);
-    userEvent.click(await screen.findByTestId("ra-run"));
+    await userEvent.click(await screen.findByTestId("ra-run"));
     await waitFor(() => expect(screen.getByTestId("rt-phase")).toHaveTextContent("starting"));
     rerender(<RealAgentTab {...props} resetSignal={1} />);
     answerStart();
     await waitFor(() => expect(stops()).toEqual(["rt-0123456789abcdef"]));
     expect(calls.some((c) => c.u.startsWith("/api/real-agent/stream"))).toBe(false);
+  });
+
+  // ---- the stream is lost, and the socket check (review 2026-12-01, second) ----------------------------------------------------------------------------
+  const started = () => { handlers["/api/real-agent/terminal"] = () => json({ id: "rt-0123456789abcdef", scenario: "secret-prompt", mode: "live", state: "starting", source: "lab rules", version: "2.1.319", cols: 100, rows: 30 }); handlers["/api/real-agent/stop"] = () => json({ stopped: true }); };
+
+  it("a stream that closes with no end event ends the run in words, frees Run and stops the session", async () => {
+    status(AVAILABLE); started();
+    handlers["/api/real-agent/stream"] = () => new Response(sse([["state", { state: "running", asking: false }]])); // closes without an end
+    render(<RealAgentTab {...props} />);
+    await userEvent.click(await screen.findByTestId("ra-run"));
+    expect(await screen.findByTestId("ra-error")).toHaveTextContent("The connection to the lab was lost; the run was stopped.");
+    expect(screen.getByTestId("rt-phase")).toHaveTextContent("no run yet");
+    expect(screen.getByTestId("ra-run")).not.toBeDisabled();
+    await waitFor(() => expect(stops()).toEqual(["rt-0123456789abcdef"]));
+  });
+
+  it("a stream that throws does the same", async () => {
+    status(AVAILABLE); started();
+    handlers["/api/real-agent/stream"] = () => { throw new TypeError("network error"); };
+    render(<RealAgentTab {...props} />);
+    await userEvent.click(await screen.findByTestId("ra-run"));
+    expect(await screen.findByTestId("ra-error")).toHaveTextContent("connection to the lab was lost");
+    expect(screen.getByTestId("ra-run")).not.toBeDisabled();
+    await waitFor(() => expect(stops()).toEqual(["rt-0123456789abcdef"]));
+  });
+
+  it("a normal end is not reported as a lost connection", async () => {
+    status(AVAILABLE); started();
+    handlers["/api/real-agent/stream"] = () => new Response(sse([["end", { ended: "completed", mode: "live", decision: null, tripwire: { nonLoopback: 0, sampler: "ok", gatewayCallsFromServer: 0 }, stubRequests: 1, obs: { began: false } }]]));
+    handlers["/api/audit"] = () => json({ audit: [] });
+    render(<RealAgentTab {...props} />);
+    await userEvent.click(await screen.findByTestId("ra-run"));
+    expect(await screen.findByTestId("rt-ended")).toHaveTextContent("Ended: completed");
+    expect(screen.queryByTestId("ra-error")).toBeNull(); expect(stops()).toEqual([]);
+  });
+
+  it("says the socket check was unavailable instead of claiming 0 connections", async () => {
+    status(AVAILABLE); started();
+    handlers["/api/audit"] = () => json({ audit: [] });
+    const end = (sampler) => new Response(sse([["end", { ended: "completed", mode: "live", decision: null, tripwire: { nonLoopback: 0, sampler, proxyHits: [], gatewayCallsFromServer: 0 }, stubRequests: 1, obs: { began: false } }]]));
+    handlers["/api/real-agent/stream"] = () => end("unavailable");
+    render(<RealAgentTab {...props} />);
+    await userEvent.click(await screen.findByTestId("ra-run"));
+    expect(await screen.findByTestId("rt-proof")).toHaveTextContent("Socket check unavailable: only the proxy was checked");
+    expect(screen.getByTestId("rt-proof")).not.toHaveTextContent("0 connections left this machine");
   });
 });

@@ -55,6 +55,7 @@ export function createApp({ health = createHealth(), configFile = CONFIG, worksp
   let currentSource = () => defaultMode();
   const app = express();
   app.locals.realAgent = realAgent; // the process entry point kills any running agent on exit
+  app.locals.realTerminals = realTerminals; // tests reach the terminal sessions through this
   app.disable('x-powered-by');
   app.use(hostCheck);
   app.use(sameOriginWrites);
@@ -232,7 +233,7 @@ export function createApp({ health = createHealth(), configFile = CONFIG, worksp
     noStore(res);
     if (!objectBody(req) || Object.keys(req.body).some((k) => k !== 'id')) return fail(res, 400, 'bad_request');
     const s = sessionOf(req, res, id, req.body); if (!s) return;
-    s.stop?.();
+    Promise.resolve(s.stop?.()).catch(() => {}); // the stop itself is the answer; its cleanup finishes on its own
     return res.json({ stopped: true });
   });
 

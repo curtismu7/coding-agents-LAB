@@ -85,15 +85,24 @@ export default function RealAgentTab({ story, mode, config, realAvailable, reset
     if (!ok) { setPhase("idle"); setError(REFUSAL[body.error] || `${body.error}${body.detail ? `: ${body.detail}` : ""}`); loadStatus(); return; }
     sess.current = body.id; setSession(body); term.current?.size(body.cols, body.rows);
     if (stopWanted.current) { stopWanted.current = false; stopTerminal(body.id); }
+    let sawEnd = false;
+    // The stream ended without an `end` event (the lab restarted, a proxy cut the connection) or threw: the run is over for this page, so say so in words, free the slot and
+    // stop the session on the server, instead of leaving the page waiting with Run disabled.
+    const lost = () => {
+      if (mine !== seq.current || sawEnd || ac.signal.aborted) return;
+      const id = sess.current; sess.current = null; if (id) stopTerminal(id);
+      setError("The connection to the lab was lost; the run was stopped."); setPhase("idle");
+    };
     try {
       await readStream(body.id, (name, d) => {
         if (mine !== seq.current) return;
         if (name === "output") term.current?.write(bytesOf(d.b64));
         else if (name === "hook") setHooks((h) => { const next = [...h, d]; setPick(next.length - 1); return next; });
         else if (name === "state") setPhase(d.state === "ended" ? "ended" : d.asking ? "asking" : d.state === "starting" ? "starting" : "running");
-        else if (name === "end") { if (sess.current === body.id) sess.current = null; setResult(d); setPhase("ended"); getJson("/api/audit").then((j) => { if (mine === seq.current) setAudit(j.audit); }, () => {}); }
+        else if (name === "end") { sawEnd = true; if (sess.current === body.id) sess.current = null; setResult(d); setPhase("ended"); getJson("/api/audit").then((j) => { if (mine === seq.current) setAudit(j.audit); }, () => {}); }
       }, ac.signal);
-    } catch (e) { if (mine === seq.current && !ac.signal.aborted) setError(`The terminal stream stopped (${String(e.message).slice(0, 80)}).`); }
+      lost();
+    } catch { lost(); }
   };
 
   const answer = (key) => { if (sess.current) sendKey(sess.current, key); };
@@ -206,7 +215,9 @@ export default function RealAgentTab({ story, mode, config, realAvailable, reset
         <section className="panel" aria-label="How the run ended" data-testid="rt-result">
           <h3 className="panel__sub">How it ended</h3>
           <p data-testid="rt-ended">Ended: <b>{result.ended}</b>. {result.decision ? <>The deciding hook event was <code>{result.decision.hookEvent}</code>: <b>{DECISION_WORD[result.decision.decision] || result.decision.decision}</b>, decided by {visible(result.decision.decidedBy)}.</> : "No hook event decided this run."}</p>
-          <p className="muted" data-testid="rt-proof">Tripwire: {result.tripwire.nonLoopback} connections left this machine from the agent{result.mode === "real" ? `; the lab's server made ${result.tripwire.gatewayCallsFromServer} call(s) to the AI Gateway` : ""}. The stand-in model received {result.stubRequests} request(s).</p>
+          <p className="muted" data-testid="rt-proof">{result.tripwire.sampler === "unavailable"
+            ? `Socket check unavailable: only the proxy was checked (${result.tripwire.proxyHits?.length ?? 0} connection(s) through it left this machine). The tool that lists the agent's sockets did not run here.`
+            : `Tripwire: ${result.tripwire.nonLoopback} connections left this machine from the agent`}{result.tripwire.sampler === "unavailable" ? "" : "."}{result.mode === "real" ? ` In Real the lab's server made ${result.tripwire.gatewayCallsFromServer} call(s) to the AI Gateway.` : ""} The stand-in model received {result.stubRequests} request(s).</p>
         </section>
       )}
       {result && <RunObs mode={result.mode} obs={result.obs} />}

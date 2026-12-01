@@ -64,6 +64,7 @@ describe("shell", () => {
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByTestId("presenter-say")).toBeNull();
     expect(BANNER_UNKNOWN).toMatch(/UNVERIFIED/);
+    expect(BANNER_UNKNOWN).toMatch(/except one thing: on the Real agent tab Claude Code itself runs for real/); // the banner never claims every agent is simulated
   }, 90000);
 
   it("rule 19: the Mock/Real toggle POSTs the source to the server; Real is disabled with the reason while the gateway is unconfigured, and mock switches back", async () => {

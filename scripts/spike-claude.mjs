@@ -18,6 +18,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { childPath } from '../server/src/realAgent/claudeRunner.js'; // the one place the agent's PATH is built (system dirs + node's dir + claude's dir)
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOOK = path.join(REPO, 'hooks', 'lab-hook.mjs');
@@ -218,7 +219,7 @@ async function main() {
 
   // The explicit environment. Nothing is inherited from the parent. The API key is an obvious dummy.
   const env = {
-    PATH: '/usr/bin:/bin:/usr/sbin:/sbin', SHELL: '/bin/bash', TERM: 'dumb', LANG: 'en_US.UTF-8', USER: 'labrun', LOGNAME: 'labrun',
+    PATH: childPath(CLAUDE), SHELL: '/bin/bash', TERM: 'dumb', LANG: 'en_US.UTF-8', USER: 'labrun', LOGNAME: 'labrun',
     HOME: runDir, CLAUDE_CONFIG_DIR: runDir, TMPDIR: path.join(runDir, 'tmp'),
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${stubPort}`, ANTHROPIC_API_KEY: 'sk-MOCK-spike-dummy-key-0000',
     HTTPS_PROXY: `http://127.0.0.1:${tripPort}`, HTTP_PROXY: `http://127.0.0.1:${tripPort}`, ALL_PROXY: `http://127.0.0.1:${tripPort}`,
@@ -268,7 +269,7 @@ async function main() {
   }
 
   const summary = {
-    decision: DECISION, exit, version: spawnSync(CLAUDE, ['--version'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: runDir, CLAUDE_CONFIG_DIR: runDir } }).stdout.trim(),
+    decision: DECISION, exit, version: spawnSync(CLAUDE, ['--version'], { encoding: 'utf8', env: { PATH: childPath(CLAUDE), HOME: runDir, CLAUDE_CONFIG_DIR: runDir } }).stdout.trim(),
     wire: wire.map((w) => `${w.method} ${w.path} model=${w.model} stream=${w.stream} tools=${w.tools} msgs=${w.messages} toolResult=${w.hasToolResult} auth=${w.auth} sys="${w.system}"`),
     hookStdinAsPostedToGateway: hookBodies[0] ?? null,
     hookLifecycleEvents: hookEvents.map((e) => `${e.subtype}${e.hook_event ? ' ' + e.hook_event : ''}${e.outcome ? ' ' + e.outcome : ''}`),

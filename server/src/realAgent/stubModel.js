@@ -62,5 +62,6 @@ export function createStubModel({ toolUse }) {
       res.writeHead(404, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ type: 'error', error: { type: 'not_found_error', message: 'stub: no such route' } }));
     } catch { try { res.writeHead(500); res.end(); } catch { /* closed */ } }
   });
+  server.on('connection', (sk) => sk.on('error', () => {})); // a reset socket must never crash the lab
   return { server, requests };
 }

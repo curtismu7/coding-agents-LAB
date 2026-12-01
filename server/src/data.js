@@ -5,10 +5,12 @@ export const RELEASE = '2026-11-02';
 export const CLAIM_LABEL = 'Ping release claim, UNVERIFIED on our tenant';
 export const INTRO = 'A coding agent at {{castBrand}} reads the repository, follows instructions in files, calls internal tools and holds the developer\'s credentials. The claim: Ping inspects it at the agent, through each agent\'s own hook interface, with the same gateway, policies and detection as LLM and MCP traffic. Source: the Ping ID4AI Workforce H2 2026 deck, slide 49. Nothing here has been run against a real gateway.';
 
+// The one true exception to "everything is simulated": said in the Live and Real banners, the page's unknown-mode banner and the help text.
+export const REAL_AGENT_NOTE = 'One exception: Claude Code is real only on the Real agent tab, where the actual claude program runs in a throwaway folder under the OS temp directory (deleted afterwards) with a scripted local model, and nothing leaves this machine from it; in Real mode the lab\'s server makes the one AI Gateway call for its hook decisions. Everything else stays simulated.';
 export const BANNER = {
   mock: `SIMULATED, MOCK mode: in-process tables. Every product claim is a ${CLAIM_LABEL} (release ${RELEASE}). Nothing here calls a real gateway, identity provider or tenant, and no agent configuration is written anywhere.`,
-  live: `SIMULATED, LIVE mode: a local real engine (a real hook script reads the agent's JSON on stdin, posts it over loopback to this server and prints the native answer), loopback only, zero outbound network. Every product claim is a ${CLAIM_LABEL} (release ${RELEASE}). No real gateway, tenant or agent configuration is touched.`,
-  real: `REAL ENFORCEMENT, SIMULATED AGENTS: the hook event leaves this machine to the tenant's ONE configured AI Gateway (Privilege AI Guard in the decision path) and the answer is the gateway's own deny or allow; the agents, the device identity and the actions stay simulated. No agent configuration is written anywhere. Every product claim is a ${CLAIM_LABEL} (release ${RELEASE}).`,
+  live: `SIMULATED, LIVE mode: a local real engine (a real hook script reads the agent's JSON on stdin, posts it over loopback to this server and prints the native answer), loopback only, zero outbound network. Every product claim is a ${CLAIM_LABEL} (release ${RELEASE}). No real gateway, tenant or agent configuration is touched. ${REAL_AGENT_NOTE}`,
+  real: `REAL ENFORCEMENT, SIMULATED AGENTS: the hook event leaves this machine to the tenant's ONE configured AI Gateway (Privilege AI Guard in the decision path) and the answer is the gateway's own deny or allow; the device identity and the actions stay simulated, and so do the agents. ${REAL_AGENT_NOTE} No agent configuration is written anywhere. Every product claim is a ${CLAIM_LABEL} (release ${RELEASE}).`,
 };
 
 export const CLAIMS = [

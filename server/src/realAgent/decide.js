@@ -62,5 +62,6 @@ export function createDecisionGateway({ mode, cast, ws, workspaces, run, failClo
       res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(out));
     } catch { res.writeHead(400, { 'content-type': 'application/json' }); res.end('{"error":"bad_request"}'); }
   });
+  server.on('connection', (sk) => sk.on('error', () => {}));
   return { server, events, stats };
 }

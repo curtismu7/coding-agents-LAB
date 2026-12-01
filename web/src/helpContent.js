@@ -3,7 +3,7 @@ export const HELP_SECTIONS = [
   {
     heading: "What this lab is",
     body: [
-      "A simulation of how coding agents (Claude Code, Cursor, Codex, Gemini CLI, GitHub Copilot and Antigravity) run a local security hook, and what a gateway behind the hook can decide. The agents, the device identity and the actions stay simulated, and no agent configuration is written anywhere.",
+      "A simulation of how coding agents (Claude Code, Cursor, Codex, Gemini CLI, GitHub Copilot and Antigravity) run a local security hook, and what a gateway behind the hook can decide. The agents, the device identity and the actions stay simulated, except Claude Code on the Real agent tab, where the actual claude program runs for real in a throwaway folder under the OS temp directory with a scripted local model. No agent configuration is written anywhere.",
       "Live mode (owner-run, still local) runs a real hook script as a child process exactly as an agent would: the agent's JSON on stdin, the allow, deny or ask on stdout. It POSTs the event over loopback only. Live never leaves loopback and never touches a tenant."
     ]
   },

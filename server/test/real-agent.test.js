@@ -18,7 +18,9 @@ import { CHILD_ENV_KEYS, buildChildEnv, capTranscript, createClaudeRunner, creat
 import { REAL_SCENARIO_IDS, buildScenario } from '../src/realAgent/scenarios.js';
 import { RUN_PREFIX, createRunDir, sweepRunDirs } from '../src/realAgent/runDir.js';
 import { createDecisionGateway } from '../src/realAgent/decide.js';
-import { BRIDGE, KEYS, RETRYABLE, SESSION_ID, createTerminalManager, inDocker, resolvePython } from '../src/realAgent/terminalSession.js';
+import { BRIDGE, BUFFER_CAP, KEYS, RETRYABLE, SESSION_ID, createTerminalManager, inDocker, pushChunk, replayBytes, resolvePython } from '../src/realAgent/terminalSession.js';
+import { Screen } from '../src/realAgent/screen.js';
+import net from 'node:net';
 import { createTripwire, parsePs, watchedPids } from '../src/realAgent/tripwire.js';
 import { childPath, claudeVersion } from '../src/realAgent/claudeRunner.js';
 import { spawn, execFile } from 'node:child_process';
@@ -412,4 +414,97 @@ test('review 1: a quiet child is not flagged, and a loopback connection is not a
   const srv = http.createServer((_q, r) => r.end('x')); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const child = spawn(process.execPath, ['-e', `setInterval(()=>fetch('http://127.0.0.1:${srv.address().port}/').catch(()=>{}),100);setTimeout(()=>process.exit(0),2500)`], { detached: true, stdio: 'ignore' });
   try { tw.watch(child.pid); await sleep(2000); assert.equal(tw.summary().nonLoopback, 0); } finally { tw.stop(); try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } srv.close(); }
+});
+
+// ---- Second review (2026-12-01) -----------------------------------------------------------------------------------------------------------------------
+test('review 2.1: a client that resets the proxy socket never crashes the process, and the attempt is still counted', async () => {
+  const tw = createTripwire();
+  await new Promise((r) => tw.server.listen(0, '127.0.0.1', r));
+  const port = tw.server.address().port;
+  const crashed = []; const onUncaught = (e) => crashed.push(String(e?.code || e)); process.on('uncaughtException', onUncaught);
+  try {
+    // impolite: send CONNECT and reset at once (the 403 is written to a dead socket)
+    for (let i = 0; i < 40; i += 1) { const c = net.connect(port, '127.0.0.1'); c.on('error', () => {}); c.on('connect', () => { c.write('CONNECT example.invalid:443 HTTP/1.1\r\nHost: example.invalid:443\r\n\r\n'); c.resetAndDestroy(); }); }
+    // polite: read the 403, then reset
+    await new Promise((resolve) => { const c = net.connect(port, '127.0.0.1'); c.on('error', () => {}); c.on('connect', () => c.write('CONNECT polite.invalid:443 HTTP/1.1\r\nHost: polite.invalid:443\r\n\r\n')); c.once('data', (d) => { assert.match(String(d), /403/); c.resetAndDestroy(); resolve(); }); });
+    // and a plain request, then reset mid-way
+    await new Promise((resolve) => { const c = net.connect(port, '127.0.0.1'); c.on('error', () => {}); c.on('connect', () => { c.write('GET http://plain.invalid/ HTTP/1.1\r\nHost: plain.invalid\r\n\r\n'); setTimeout(() => { c.resetAndDestroy(); resolve(); }, 30); }); });
+    await sleep(400);
+    assert.deepEqual(crashed, [], 'no unhandled socket error');
+    assert.ok(tw.hits.some((h) => h === 'CONNECT polite.invalid:443'), 'the attempt is counted');
+    assert.ok(tw.hits.some((h) => h.startsWith('GET plain.invalid')), 'a plain request is counted too');
+    assert.ok(tw.summary().nonLoopback >= 2);
+  } finally { process.off('uncaughtException', onUncaught); tw.server.close(); }
+});
+
+test('review 3: the sampler does not fail open: with no ps or lsof it says unavailable, with them it says ok', async () => {
+  const saved = process.env.PATH;
+  const gone = createTripwire();
+  try {
+    process.env.PATH = '/nonexistent-lab-path';
+    gone.watch(process.pid); await sleep(900); gone.stop();
+  } finally { process.env.PATH = saved; }
+  const g = gone.summary();
+  assert.equal(g.sampler, 'unavailable'); assert.equal(g.samples, 0); assert.equal(g.nonLoopback, 0, 'no hit, and no claim that the check passed either');
+  const fine = createTripwire(); fine.watch(process.pid); await sleep(1500); fine.stop();
+  assert.equal(fine.summary().sampler, 'ok'); assert.ok(fine.summary().samples >= 1);
+});
+
+test('review 9: a late joiner after more than 600 KB of output gets a clean first frame (a reset and the server\'s own screen), never bytes that start inside an escape sequence or a character', () => {
+  const screen = new Screen(10, 40);
+  const s = { chunks: [], bytes: 0, trimmed: false, screen };
+  const unit = Buffer.from('\x1b[1;31m\u2588\u2588 red \x1b[0m\u2500\u2500 text\r\n', 'utf8');
+  // a small session is replayed exactly, colours and all
+  for (let i = 0; i < 5; i += 1) pushChunk(s, unit);
+  assert.equal(s.trimmed, false); assert.deepEqual(replayBytes(s), Buffer.concat(s.chunks));
+  // 700 KB in chunks that cut the escape sequences and the multi-byte characters anywhere
+  const all = Buffer.concat(Array.from({ length: 700_000 / unit.length + 1 }, () => unit));
+  const s2 = { chunks: [], bytes: 0, trimmed: false, screen };
+  for (let i = 0; i < all.length; i += 997) { const c = all.subarray(i, i + 997); pushChunk(s2, c); screen.feed(c.toString('utf8')); }
+  assert.ok(s2.bytes <= BUFFER_CAP + 997 && s2.trimmed, 'older chunks were dropped');
+  const r = replayBytes(s2);
+  assert.equal(r[0], 0x1b); assert.equal(r[1], 0x63, 'starts with ESC c, a terminal reset');
+  const text = r.toString('utf8');
+  assert.ok(!text.includes('\ufffd'), 'no broken character'); assert.ok(!/\x1b\[[0-9;]*$/.test(text), 'no half escape sequence at the end either');
+  assert.ok(text.includes('red') || text.includes('text'), 'the screen the agent was last showing');
+  assert.ok(r.length < 10 * 41 + 20, 'a screenful, not the buffer');
+});
+
+test('review 5: both spike scripts build the agent PATH with the lab\'s own childPath, not a hard-coded one', () => {
+  for (const f of ['scripts/spike-claude.mjs', 'scripts/spike-claude-tty.mjs']) {
+    const t = fs.readFileSync(path.join(HERE, '..', '..', f), 'utf8');
+    assert.match(t, /import \{ childPath \} from '\.\.\/server\/src\/realAgent\/claudeRunner\.js'/, f);
+    assert.ok(!/PATH: '\/usr\/bin/.test(t), `${f} still hard-codes a PATH`);
+    assert.ok((t.match(/childPath\(CLAUDE\)/g) || []).length >= (f.endsWith('-tty.mjs') ? 1 : 2), `${f} uses childPath for the child (and, in the headless spike, the version probe)`);
+  }
+});
+
+test('review (ready wait): an agent whose input prompt never appears ends the run as agent_not_ready at the ceiling, cleaned up, instead of hanging until the hard limit', { skip: resolvePython() ? false : 'no python3' }, async () => {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-claude-'));
+  const bin = path.join(dir, 'claude'); // reports a version, then draws nothing at all (a machine too loaded to start)
+  fs.writeFileSync(bin, "#!/usr/bin/env node\nif (process.argv.includes('--version')) console.log('2.1.777 (Claude Code)'); else setTimeout(() => {}, 30000);\n", { mode: 0o755 });
+  const workspaces = createWorkspaces();
+  const runner = createClaudeRunner({ env: { CODING_AGENTS_LAB_CLAUDE_BIN: bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
+  const tm = createTerminalManager({ runner, readyCeilingMs: 1500 });
+  try {
+    const out = await tm.start({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: { Enabled: true, Agents: { 'claude-code': true } } });
+    const sess = out.session;
+    for (let i = 0; i < 60 && !sess.result; i += 1) await sleep(100);
+    assert.equal(sess.result?.ended, 'agent_not_ready');
+    assert.equal(runner.gate.active(), 0); assert.deepEqual(runDirsOfThisProcess(), []);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('review 3b: stopping the tripwire while a sample is in flight never lets that sample count other processes\' sockets (an empty pid list made lsof list every socket on the machine)', async () => {
+  const keep = net.createServer(); await new Promise((r) => keep.listen(0, '127.0.0.1', r)); // there is always some socket on the machine; the point is that none of the OTHER processes' ones is counted
+  try {
+    for (let i = 0; i < 2; i += 1) {
+      const tw = createTripwire();
+      tw.watch(process.pid); // the first sample starts at once
+      tw.stop();            // and the run ends while it runs
+      await sleep(3500);    // long enough for that sample (ps, then lsof) to finish on a loaded machine
+      assert.equal(tw.summary().sockets.length, 0, `round ${i}: ${JSON.stringify(tw.summary().sockets.slice(0, 2))}`);
+      assert.equal(tw.summary().nonLoopback, 0);
+    }
+  } finally { keep.close(); }
 });
