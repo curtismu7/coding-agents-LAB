@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, postJson } from "../api";
 import { visible } from "../safeText";
 import { AuditTable, ChannelNote, ClaimTag, AgentDialog, Findings, Hops, HOT_ANSWER, HOT_REQUEST, Json, Verdict } from "./Bits";
+import CursorWindow from "./CursorWindow";
 import RunObs from "./RunObs";
 
 export function ResultView({ r, mode }) {
@@ -45,30 +46,83 @@ export function ResultView({ r, mode }) {
 const KINDS = [["prompt", "Prompt"], ["shell", "Shell command"], ["file_read", "File read (a path)"], ["mcp_call", "MCP call (server tool input)"], ["tool_result", "Tool result"]];
 
 export default function EvaluateTab({ story, mode, config, resetSignal, onRun = null }) {
-  const [agent, setAgent] = useState(story.agents[0].id);
+  const [agent, setAgent] = useState(mode === "mock" ? "cursor" : story.agents[0].id);
   const [scenario, setScenario] = useState(story.scenarios[0].id);
   const [custom, setCustom] = useState({ kind: "prompt", text: "" });
   const [useCustom, setUseCustom] = useState(false);
   const [res, setRes] = useState(null);
   const [error, setError] = useState(null);
   const [audit, setAudit] = useState([]);
+  const [cursorError, setCursorError] = useState(null);
+  const [running, setRunning] = useState(false);
+  const controller = useRef(null);
   const seq = useRef(0);
+  const cursorRequest = useRef(null);
+  const seenReset = useRef(resetSignal);
+  const resetting = seenReset.current !== resetSignal;
+  seenReset.current = resetSignal; // render-time gate: the newly keyed client must never receive the pre-Reset result, even for one passive-effect pass
   const live = mode === "live";
   const real = mode === "real";
   const customOn = useCustom && !real;
   const sc = story.scenarios.find((s) => s.id === scenario);
+  const busy = running;
 
-  const run = useCallback((c) => {
+  const run = useCallback(async (c, scenarioId, agentId) => {
+    controller.current?.abort(); // deliberate new action: cancel the old fetch, never let its answer win
+    const own = new AbortController(); controller.current = own;
+    setRunning(true);
     const mine = ++seq.current;
-    const body = { mode: c ? "live" : mode, agent, vertical: story.vertical, config, ...(c ? { custom: c } : { scenario }) };
-    postJson("/api/evaluate", body).then(({ ok, body: b }) => {
-      if (mine !== seq.current) return;
-      if (ok) { setRes(b); onRun?.(b); setError(null); getJson("/api/audit").then((j) => { if (mine === seq.current) setAudit(j.audit); }, () => {}); } else { setRes(null); onRun?.(null); setError(`${b.error}: ${b.detail || ""}`); }
-    }, () => { if (mine === seq.current) setError("request failed"); });
-  }, [mode, agent, scenario, story.vertical, config]);
+    const body = { mode: c ? "live" : mode, agent: agentId, vertical: story.vertical, config, ...(c ? { custom: c } : { scenario: scenarioId }) };
+    setRes(null); setCursorError(null); setError(null);
+    try {
+      const { ok, body: b } = await postJson("/api/evaluate", body, own.signal);
+      if (mine !== seq.current || (ok && b.agent !== agentId)) return null;
+      if (ok) {
+        setRes(b); onRun?.(b);
+        getJson("/api/audit").then((j) => { if (mine === seq.current) setAudit(j.audit); }, () => {});
+        return b;
+      }
+      setRes(null); onRun?.(null);
+      if (agentId === "cursor" && mode === "mock" && !c) setCursorError(b);
+      else setError(`${b.error}: ${b.detail || ""}`);
+      return null;
+    } catch (e) {
+      if (mine === seq.current && e.name !== "AbortError") {
+        setRes(null); onRun?.(null);
+        if (agentId === "cursor" && mode === "mock" && !c) setCursorError({ error: "request_failed", detail: String(e.message || e) });
+        else setError("request failed");
+      }
+      return null;
+    } finally {
+      if (mine === seq.current) { setRunning(false); controller.current = null; }
+    }
+  }, [mode, story.vertical, config]);
 
-  useEffect(() => { setRes(null); onRun?.(null); if (!customOn) run(null); }, [run, customOn, resetSignal]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setAudit([]); }, [resetSignal]);
+  useEffect(() => {
+    ++seq.current; controller.current?.abort(); setRunning(false);
+    setAudit([]); setCursorError(null); setRes(null); onRun?.(null);
+  }, [resetSignal]);
+  useEffect(() => () => { ++seq.current; controller.current?.abort(); }, []); // abandon an old-mode/vertical request on unmount
+  useEffect(() => {
+    if (cursorRequest.current) { cursorRequest.current = null; return; } // runCursor owns this selection, its result and any error; the effect must not clear either
+    setRes(null); onRun?.(null);
+    if (!customOn) run(null, scenario, agent);
+  }, [mode, agent, scenario, customOn, resetSignal, run]);
+
+  const chooseAgent = (id) => {
+    if (id === agent) return;
+    ++seq.current; controller.current?.abort(); setRes(null); setCursorError(null); setAgent(id);
+  };
+  const chooseScenario = (id) => {
+    if (scenario === id && !customOn) return;
+    ++seq.current; controller.current?.abort(); setRes(null); setCursorError(null); setUseCustom(false); setScenario(id);
+  };
+  const runCursor = (id) => {
+    if (mode !== "mock" || agent !== "cursor") return Promise.resolve(null);
+    if (scenario !== id || useCustom) cursorRequest.current = id; // only a real selection change needs one-shot effect suppression; an exact replay has no following effect
+    setScenario(id); setUseCustom(false);
+    return run(null, id, agent); // run owns cancellation and sequencing; the effect skips only this selection change
+  };
 
   return (
     <div className="stack">
@@ -76,13 +130,14 @@ export default function EvaluateTab({ story, mode, config, resetSignal, onRun = 
         <h2 className="panel__title">Evaluate an action through an agent&apos;s hook <ClaimTag label={story.claimLabel} /></h2>
         <p className="muted" data-testid="evaluate-mode-note">{real ? "Real: the hook event goes to the one configured AI Gateway. Only a verdict this lab recognizes in the reply is shown as the gateway's. The agent, the device and the action stay simulated." : live ? "Live: the real hook script (hooks/lab-hook.mjs) is run with the agent's JSON on stdin, posts it over loopback to this server and prints the native answer. Nothing leaves this machine." : "Mock: the decision and the native answer come from a table generated from the same engine."}</p>
         <p className="muted" data-testid="scan-limit">Limit: for any one field the gateway scans the first 4000 and the last 4000 characters; the hook trims a longer field to those two ends before posting. Something only in the middle of a very long field is not seen.</p>
+        {mode === "mock" && agent === "cursor" && <CursorWindow key={resetSignal} scenarios={story.scenarios} result={!resetting && res?.agent === "cursor" ? res : null} runScenario={runCursor} host={story.cast.castHost} repo={story.cast.castRepo} resetSignal={resetSignal} running={busy} busy={busy} error={cursorError} />}
         <h3 className="panel__sub">Agent</h3>
         <div className="seg" role="group" aria-label="Agent">
-          {story.agents.map((a) => <button key={a.id} type="button" aria-pressed={agent === a.id} onClick={() => setAgent(a.id)} data-testid={`ev-agent-${a.id}`}>{a.name}</button>)}
+          {story.agents.map((a) => <button key={a.id} type="button" aria-pressed={agent === a.id} onClick={() => chooseAgent(a.id)} data-testid={`ev-agent-${a.id}`}>{a.name}</button>)}
         </div>
         <h3 className="panel__sub">Action</h3>
         <div className="seg" role="group" aria-label="Action">
-          {story.scenarios.map((s) => <button key={s.id} type="button" aria-pressed={!customOn && scenario === s.id} onClick={() => { setUseCustom(false); setScenario(s.id); }} data-testid={`sc-${s.id}`}>{s.title}</button>)}
+          {story.scenarios.map((s) => <button key={s.id} type="button" aria-pressed={!customOn && scenario === s.id} onClick={() => chooseScenario(s.id)} data-testid={`sc-${s.id}`}>{s.title}</button>)}
         </div>
         {!customOn && <p className="lesson" data-testid="lesson">{sc.lesson} <span className="tag">{story.kindLabel[sc.kind]}</span></p>}
         {!customOn && <Json value={sc.call} label="the action" testId="action" hot={["command", "path", "text", "tool", "result"]} />}
@@ -90,7 +145,7 @@ export default function EvaluateTab({ story, mode, config, resetSignal, onRun = 
           <summary>Your own action {real ? "(not in Real)" : ""}</summary>
           {real ? <p className="muted" data-testid="custom-not-real">What you type is never sent to the AI Gateway. Switch to Mock to try an action of your own.</p> : (<>
             <p className="muted" data-testid="custom-note">Not from the table: the real hook script runs on this machine and the lab&apos;s own rules judge it, over loopback. Nothing leaves this machine, and no agent runs.</p>
-            <form className="form" onSubmit={(e) => { e.preventDefault(); setUseCustom(true); run(custom); }}>
+            <form className="form" onSubmit={(e) => { e.preventDefault(); setUseCustom(true); run(custom, scenario, agent); }}>
               <label>Kind of action
                 <select value={custom.kind} onChange={(e) => setCustom({ ...custom, kind: e.target.value })} data-testid="custom-kind">{KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
               </label>
