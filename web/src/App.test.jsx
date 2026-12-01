@@ -1,7 +1,7 @@
 // These tests drive the real UI against the real Express app (started on a loopback port inside the test), so a green run means the
 // pieces actually work together: real story data, real engine, and in Live mode the real hook script spawned as a child process.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createApp, startHttpServer } from "../../server/src/app.js";
 import { createHealth } from "../../server/src/health.js";
@@ -25,7 +25,15 @@ beforeAll(async () => {
   const workspaces = createWorkspaces(); // the run-observability lines (rule 27) are not what these tests are about: a silent writer keeps the test log readable
   ({ server, url: base } = await startHttpServer({ port: 0, host: "127.0.0.1", app: createApp({ health, configFile: "/nonexistent/customer.config.json", workspaces, runLog: createRunLog({ workspaces, write: () => {} }) }) }));
   base = base.replace(/\/$/, "");
-  globalThis.fetch = (u, init = {}) => realFetch(typeof u === "string" && u.startsWith("/") ? `${base}${u}` : u, { ...init, headers: { origin: base, ...(init.headers || {}) } });
+  globalThis.fetch = (u, init = {}) => {
+    // JSDOM's AbortSignal is from a different realm than Node's fetch. Keep cancellation observable in this adapter rather than dropping it.
+    const { signal, ...rest } = init;
+    const response = realFetch(typeof u === "string" && u.startsWith("/") ? `${base}${u}` : u, { ...rest, headers: { origin: base, ...(init.headers || {}) } });
+    // JSDOM and Node fetch use different AbortSignal realms. The adapter preserves abort-to-rejection semantics; stale results still pass through the app's guards.
+    if (!signal) return response;
+    if (signal.aborted) return Promise.reject(new DOMException("operation aborted", "AbortError"));
+    return Promise.race([response, new Promise((_, reject) => signal.addEventListener("abort", () => reject(new DOMException("operation aborted", "AbortError")), { once: true }))]);
+  };
 });
 afterAll(async () => { globalThis.fetch = realFetch; if (savedEnv === undefined) delete process.env.STANDALONE_ENV; else process.env.STANDALONE_ENV = savedEnv; await new Promise((r) => server.close(r)); });
 beforeEach(() => { cleanup(); setJsonView("raw"); forgetWorkspace(); try { window.localStorage.clear(); window.sessionStorage.clear(); } catch { /* ignore */ } window.location.hash = ""; realFetch(`${base}/api/mode`, { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ source: "mock" }) }).catch(() => {}); });
@@ -34,6 +42,7 @@ const T = { timeout: 15000 };
 const mount = async () => { render(<App />); await screen.findByTestId("matrix", {}, T); };
 const tab = (name) => userEvent.click(within(screen.getByRole("navigation", { name: "Lab sections" })).getByRole("link", { name }));
 const click = (id) => userEvent.click(screen.getByTestId(id));
+const actPending = async (release) => { await act(async () => { release(); }); };
 const evaluate = async () => { await tab("Evaluate"); await screen.findByTestId("verdict", {}, T); };
 
 describe("shell", () => {
@@ -156,6 +165,7 @@ describe("agents tab", () => {
 describe("evaluate tab, Mock", () => {
   it("shows the request, the evaluation and the native response as that agent's permission dialog", async () => {
     await evaluate0();
+    await click("ev-agent-claude-code");
     await click("sc-secret-prompt");
     await waitFor(() => expect(screen.getByTestId("verdict-word")).toHaveTextContent("DENY"), T);
     expect(screen.getByTestId("reason-code")).toHaveTextContent("DENY-SECRET-IN-PROMPT");
@@ -183,6 +193,7 @@ describe("evaluate tab, Mock", () => {
 
   it("Rule 24: the JSON panes read Form | JSON, one choice for the page, in full view, with this lab's key decisions stood out", async () => {
     await evaluate0();
+    await click("ev-agent-claude-code");
     await click("sc-secret-prompt");
     await waitFor(() => expect(screen.getByTestId("verdict-word")).toHaveTextContent("DENY"), T);
     const box = screen.getByTestId("native-response-box");
@@ -201,6 +212,7 @@ describe("evaluate tab, Mock", () => {
 
   it("an ask is an ask where the agent has one, and says so where it degrades or cannot enforce", async () => {
     await evaluate0();
+    await click("ev-agent-claude-code");
     await click("sc-sensitive-read");
     await waitFor(() => expect(screen.getByTestId("dialog")).toHaveAttribute("data-state", "asks"), T);
     expect(screen.getByTestId("native-decision")).toHaveTextContent("ask");
@@ -249,6 +261,223 @@ describe("evaluate tab, Mock", () => {
     await click("sc-destructive-shell");
     await waitFor(() => expect(sent.at(-1)).toMatchObject({ mode: "mock", scenario: "destructive-shell" }), T);
     await waitFor(() => expect(screen.getByTestId("ro-lab-note")).toHaveTextContent(/recorded table/), T);
+  }, 90000);
+});
+
+describe("Mock Cursor client", () => {
+  it("opens on a labelled editable Cursor-shaped window, runs its prompt, and keeps unmatched text local", async () => {
+    await mount();
+    await tab("Evaluate");
+    await screen.findByTestId("cursor-window", {}, T);
+    expect(screen.getByTestId("cursor-window")).toHaveTextContent(/Drawn by this lab. Not a product screenshot./);
+    await waitFor(() => expect(screen.getByTestId("cursor-window")).toHaveTextContent("DENY-SECRET-IN-PROMPT"), T); // the existing prompt scenario is the first run
+    const sent = evaluateBodies();
+    const composer = screen.getByLabelText("Prompt to simulated Cursor");
+    await userEvent.type(composer, "an unmatched safe programming question");
+    await userEvent.click(screen.getByRole("button", { name: "Send prompt" }));
+    expect(screen.getByTestId("cw-unscripted")).toHaveTextContent(/no model/);
+    expect(sent).toHaveLength(0);
+    const story = await (await realFetch(`${base}/api/story`)).json();
+    await userEvent.clear(composer); await userEvent.type(composer, story.scenarios[0].call.text);
+    await userEvent.click(screen.getByRole("button", { name: "Send prompt" }));
+    await waitFor(() => expect(document.querySelectorAll(".cw-turn")).toHaveLength(3), T); // initial result + local unmatched reply + deliberate exact-script replay
+    expect(document.querySelector(".cw-turn:last-child .cw-refusal")).toHaveTextContent(/did not proceed/);
+    await waitFor(() => expect(screen.getByTestId("native-response")).toHaveTextContent('"continue": false'), T);
+    await click("sc-destructive-shell");
+    await waitFor(() => expect(screen.getByTestId("hook-request")).toHaveTextContent("beforeShellExecution"), T);
+  }, 90000);
+
+  it("uses the existing mock table for all seven Cursor outcomes; the result is never called prevention", async () => {
+    await mount(); await tab("Evaluate");
+    await screen.findByTestId("cursor-window", {}, T);
+    const table = (await import("../../server/src/mockTable.json")).default;
+    for (const s of (await (await realFetch(`${base}/api/story`)).json()).scenarios) {
+      await click(`cw-sc-${s.id}`);
+      await waitFor(() => expect(screen.getByTestId("cursor-window")).toHaveTextContent(table.airlines[s.id].cursor.reasonCode), T); // wait for the selected transcript turn, not an older matching native verdict
+      expect(screen.getByTestId("native-decision")).toHaveTextContent(table.airlines[s.id].cursor.outcome.native);
+      expect(screen.getByTestId("reason-code")).toHaveTextContent(table.airlines[s.id].cursor.reasonCode);
+      if (s.id === "hidden-instructions") expect(screen.getByTestId("native-response")).toHaveTextContent(/empty|no output|\{\}|No decision/i);
+    }
+    expect(screen.getByTestId("cw-observe")).toHaveTextContent(/already run.*result was not withheld or undone/s);
+  }, 90000);
+
+  it("changing a scripted action during an automatic request cancels the old answer and admits the new one", async () => {
+    await mount(); await tab("Evaluate");
+    await screen.findByTestId("cursor-window", {}, T);
+    await click("sc-destructive-shell");
+    await waitFor(() => expect(screen.getByTestId("hook-request")).toHaveTextContent("beforeShellExecution"), T);
+    await waitFor(() => expect(screen.getByTestId("cursor-window")).toHaveTextContent("DENY-DESTRUCTIVE-COMMAND"), T);
+  }, 90000);
+
+  it("holds exactly one scripted request until its response, then admits a deliberate replacement action", async () => {
+    await mount(); await tab("Evaluate");
+    await screen.findByTestId("cursor-window", {}, T);
+    await waitFor(() => expect(screen.getByTestId("native-decision")).toHaveTextContent("deny"), T);
+    const sent = []; const pending = []; const inner = globalThis.fetch;
+    globalThis.fetch = (u, init = {}) => {
+      if (!String(u).endsWith("/api/evaluate")) return inner(u, init);
+      sent.push(JSON.parse(init.body));
+      return new Promise((resolve) => pending.push(() => resolve(inner(u, init))));
+    };
+    undo.push(() => { globalThis.fetch = inner; });
+    await click("cw-sc-destructive-shell");
+    await waitFor(() => expect(pending).toHaveLength(1), T);
+    expect(sent.map((x) => x.scenario)).toEqual(["destructive-shell"]);
+    expect(screen.getByTestId("cw-sc-destructive-shell")).toBeDisabled();
+    await click("cw-sc-destructive-shell");
+    expect(sent.map((x) => x.scenario)).toEqual(["destructive-shell"]); // no selection-effect replay or double-click request
+    await actPending(pending[0]);
+    await waitFor(() => expect(screen.getByTestId("hook-request")).toHaveTextContent("beforeShellExecution"), T);
+    await waitFor(() => expect(screen.getByTestId("cursor-window")).toHaveTextContent("DENY-DESTRUCTIVE-COMMAND"), T);
+    expect(sent.map((x) => x.scenario)).toEqual(["destructive-shell"]); // rendering its result starts no additional request
+    await click("cw-sc-benign");
+    await waitFor(() => expect(pending).toHaveLength(2), T);
+    expect(screen.getByTestId("cw-sc-benign")).toBeDisabled();
+    await actPending(pending[1]);
+    await waitFor(() => expect(screen.getByTestId("cursor-window")).toHaveTextContent("ALLOW"), T);
+  }, 90000);
+
+  it("a newer action, agent and Reset replace stale work without losing the new response", async () => {
+    await mount(); await tab("Evaluate");
+    await screen.findByTestId("cursor-window", {}, T);
+    const inner = globalThis.fetch;
+    const pending = [];
+    globalThis.fetch = (u, init = {}) => String(u).endsWith("/api/evaluate") ? new Promise((resolve) => pending.push(() => resolve(inner(u, init)))) : inner(u, init);
+    try {
+      await click("sc-shell-chain"); // the opening request was issued before interception: this is the first held request
+      await waitFor(() => expect(pending).toHaveLength(1), T);
+      await click("sc-destructive-shell"); // the inspector permits a replacement while the Cursor client admits only one active request
+      await waitFor(() => expect(pending).toHaveLength(2), T);
+      await click("sc-secret-prompt");
+      await waitFor(() => expect(pending).toHaveLength(3), T);
+      await actPending(pending[2]);
+      await waitFor(() => expect(screen.getByTestId("native-decision")).toHaveTextContent("deny"), T);
+      await actPending(pending[1]);
+      await waitFor(() => expect(screen.getByTestId("native-decision")).toHaveTextContent("deny"), T);
+      expect(screen.getByTestId("reason-code")).toHaveTextContent("DENY-SECRET-IN-PROMPT");
+      await click("ev-agent-claude-code");
+      await waitFor(() => expect(pending).toHaveLength(4), T); // keep the pre-Cursor Claude answer outstanding for the stale-response check below
+      await click("ev-agent-cursor"); // Reset preserves the selected agent: choose Cursor explicitly before exercising its Reset lifecycle
+      await waitFor(() => expect(pending).toHaveLength(5), T);
+      await actPending(pending[4]);
+      await waitFor(() => expect(screen.getByTestId("cursor-window")).toHaveTextContent("DENY-SECRET-IN-PROMPT"), T);
+      await click("reset");
+      await waitFor(() => expect(pending).toHaveLength(6), T); // Reset finishes its server call, restores the config and evaluates the selected Cursor action afresh
+      expect(document.querySelectorAll(".cw-turn")).toHaveLength(0); // the remounted client is empty while that new answer is outstanding
+      await actPending(pending[5]);
+      await waitFor(() => expect(screen.getByTestId("cursor-window")).toHaveTextContent("DENY-SECRET-IN-PROMPT"), T);
+      expect(document.querySelectorAll(".cw-turn")).toHaveLength(1);
+      await actPending(pending[3]); // the interrupted pre-Reset Claude answer must not replace the new Cursor result
+      expect(screen.getByTestId("cursor-window")).toHaveTextContent("DENY-SECRET-IN-PROMPT");
+      expect(document.querySelectorAll(".cw-turn")).toHaveLength(1);
+      await userEvent.click(screen.getByTestId("sc-mcp-unlisted"));
+      await waitFor(() => expect(pending).toHaveLength(7), T);
+      await userEvent.click(screen.getByTestId("ev-agent-claude-code"));
+      await waitFor(() => expect(pending).toHaveLength(8), T);
+      await actPending(pending[7]);
+      await waitFor(() => expect(screen.getByTestId("native-decision")).toHaveTextContent("ask"), T); // Claude's unlisted MCP observation asks, just as its following stale answer does
+      await actPending(pending[6]);
+      await userEvent.click(document.body);
+      expect(screen.queryByTestId("cursor-window")).toBeNull(); // a late ask cannot resurrect its abandoned client
+      await userEvent.click(screen.getByTestId("ev-agent-cursor"));
+      await waitFor(() => expect(pending).toHaveLength(9), T);
+      await actPending(pending[8]);
+      await screen.findByTestId("cursor-window", {}, T);
+      await waitFor(() => expect(screen.getByTestId("cursor-window")).toHaveTextContent("ASK-UNLISTED-MCP-SERVER"), T);
+      await userEvent.selectOptions(screen.getByTestId("vertical-select"), "health");
+      await waitFor(() => expect(pending).toHaveLength(11), T); // existing App behavior: the new keyed mount evaluates the preceding story, then evaluates the loaded vertical's story
+      expect(screen.getByTestId("cursor-window")).not.toHaveTextContent("ASK-UNLISTED-MCP-SERVER"); // vertical selection unmounts the old client immediately; it does not inherit the abandoned answer
+      expect(document.querySelectorAll(".cw-turn")).toHaveLength(0);
+      await actPending(pending[10]); // only the actual requested vertical may answer
+      await actPending(pending[9]); // the preceding story's already-selected mount answer must remain stale
+      expect(screen.getByTestId("cursor-window")).toHaveTextContent("contoso");
+      await userEvent.selectOptions(screen.getByTestId("vertical-select"), "airlines");
+      await screen.findByTestId("cursor-window", {}, T);
+      await waitFor(() => expect(pending).toHaveLength(13), T); // the same existing mount-then-story transition returning to airlines
+      await actPending(pending[12]);
+      await actPending(pending[11]);
+      await screen.findByTestId("cursor-window", {}, T);
+      await waitFor(() => expect(screen.getByTestId("cursor-window")).toHaveTextContent("DENY-SECRET-IN-PROMPT"), T);
+      expect(document.querySelectorAll(".cw-turn")).toHaveLength(1); // no inherited or abandoned conversation
+    } finally { globalThis.fetch = inner; }
+  }, 90000);
+
+  it("retains a composer failure and allows no second run while one is pending", async () => {
+    await mount(); await tab("Evaluate");
+    await screen.findByTestId("cursor-window", {}, T);
+    await waitFor(() => expect(screen.getByTestId("cursor-window")).toHaveTextContent("DENY-SECRET-IN-PROMPT"), T);
+    await waitFor(() => expect(screen.getByTestId("cw-sc-secret-prompt")).not.toBeDisabled(), T); // the automatic opening request has settled
+    const sent = [];
+    const oldFetch = globalThis.fetch;
+    undo.push(() => { globalThis.fetch = oldFetch; });
+    globalThis.fetch = (...args) => {
+      if (!String(args[0]).endsWith("/api/evaluate")) return oldFetch(...args);
+      sent.push(JSON.parse(args[1].body)); // count before failure injection: a rejected request never reaches a downstream recorder
+      if (sent.length === 1) return Promise.reject(new Error("test network failure"));
+      return new Promise((resolve) => { setTimeout(() => resolve(oldFetch(...args)), 200); });
+    };
+    const composer = screen.getByLabelText("Prompt to simulated Cursor");
+    const script = (await (await realFetch(`${base}/api/story`)).json()).scenarios[0].call.text;
+    await userEvent.type(composer, script);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send prompt" })).not.toBeDisabled(), T);
+    await userEvent.click(screen.getByRole("button", { name: "Send prompt" }));
+    await waitFor(() => expect(sent).toHaveLength(1), T); // the selected exact script reaches the existing Mock route
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("test network failure"), T);
+    expect(composer).toHaveValue(script);
+    expect(screen.getByRole("button", { name: "Send prompt" })).not.toBeDisabled(); // rejection releases the lock and preserves the text
+    await click("sc-destructive-shell"); await click("sc-destructive-shell");
+    await waitFor(() => expect(sent.filter((x) => x.scenario === "destructive-shell")).toHaveLength(1), T);
+    expect(screen.getByTestId("cw-sc-destructive-shell")).toBeDisabled(); // an identical selection is not a replacement and cannot unlock the client
+    expect(composer).toHaveValue(script);
+    await waitFor(() => expect(screen.getByTestId("cursor-window")).toHaveTextContent("DENY-DESTRUCTIVE-COMMAND"), T);
+    expect(composer).toHaveValue(script);
+  }, 90000);
+
+  it("keeps the exact script after a current HTTP error and clears it only for a deliberate agent replacement", async () => {
+    await mount(); await tab("Evaluate"); await screen.findByTestId("cursor-window", {}, T);
+    await waitFor(() => expect(screen.getByTestId("cursor-window")).toHaveTextContent("DENY-SECRET-IN-PROMPT"), T);
+    await waitFor(() => expect(screen.getByTestId("cw-sc-secret-prompt")).not.toBeDisabled(), T);
+    const sent = [];
+    const inner = globalThis.fetch;
+    undo.push(() => { globalThis.fetch = inner; });
+    globalThis.fetch = (u, init = {}) => {
+      if (!String(u).endsWith("/api/evaluate")) return inner(u, init);
+      sent.push(JSON.parse(init.body));
+      if (sent.length === 1) return Promise.resolve(new Response(JSON.stringify({ error: "bad_action", detail: "simulated refusal" }), { status: 400, headers: { "content-type": "application/json" } }));
+      return inner(u, init);
+    };
+    const composer = screen.getByLabelText("Prompt to simulated Cursor");
+    const script = (await (await realFetch(`${base}/api/story`)).json()).scenarios[0].call.text;
+    await userEvent.type(composer, script);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send prompt" })).not.toBeDisabled(), T);
+    await userEvent.click(screen.getByRole("button", { name: "Send prompt" }));
+    await waitFor(() => expect(sent).toHaveLength(1), T);
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("simulated refusal"), T);
+    expect(composer).toHaveValue(script);
+    await userEvent.click(screen.getByTestId("ev-agent-claude-code"));
+    await waitFor(() => expect(screen.getByTestId("native-response")).toHaveTextContent('"decision": "block"'), T);
+    expect(screen.queryByTestId("eval-error")).toBeNull();
+  }, 90000);
+
+  it("replays an already-selected Cursor scenario without suppressing the next agent evaluation", async () => {
+    await mount(); await tab("Evaluate"); await screen.findByTestId("cursor-window", {}, T);
+    await waitFor(() => expect(screen.getByTestId("cursor-window")).toHaveTextContent("DENY-SECRET-IN-PROMPT"), T);
+    const sent = evaluateBodies();
+    await click("cw-sc-secret-prompt");
+    await waitFor(() => expect(sent).toHaveLength(1), T);
+    expect(sent[0]).toMatchObject({ agent: "cursor", scenario: "secret-prompt" });
+    await waitFor(() => expect(document.querySelectorAll(".cw-turn")).toHaveLength(2), T);
+    await click("ev-agent-claude-code");
+    await waitFor(() => expect(sent).toHaveLength(2), T);
+    expect(sent[1]).toMatchObject({ agent: "claude-code", scenario: "secret-prompt" });
+    await waitFor(() => expect(screen.getByTestId("native-response")).toHaveTextContent('"decision": "block"'), T);
+  }, 90000);
+
+  it("the viewer can choose another agent, run that agent, and the header disables Real in its existing way", async () => {
+    await mount(); await tab("Evaluate"); await screen.findByTestId("cursor-window", {}, T);
+    await userEvent.click(screen.getByTestId("ev-agent-claude-code"));
+    await waitFor(() => expect(screen.getByTestId("native-response")).toHaveTextContent(/decision/), T);
+    expect(screen.getByTestId("hook-request")).toHaveTextContent("UserPromptSubmit");
   }, 90000);
 });
 

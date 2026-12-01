@@ -104,6 +104,18 @@ test('POST /api/evaluate: every agent, every scripted action, Mock: hops, tracep
   });
 });
 
+test('Mock uses only the table: no child hook process is spawned', async () => {
+  // An isolated process installs the loader seam before live.js binds its named import. Patching child.default cannot intercept it.
+  const { spawn } = await import('node:child_process');
+  const result = spawn(process.execPath, [new URL('./mock-no-spawn.test.js', import.meta.url).pathname], { env: { ...process.env, NO_COLOR: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  result.stdout.on('data', (c) => { output += c; });
+  result.stderr.on('data', (c) => { output += c; });
+  const code = await new Promise((resolve) => result.on('close', resolve));
+  assert.equal(code, 0, output);
+  assert.match(output, /observed spawn call for the live sentinel/);
+});
+
 test('Mock and Live agree: the same decision and native answer for real, spawned hook runs (a spread of agents and actions)', async () => {
   await withServer(async (url) => {
     for (const [agent, scenario] of [['claude-code', 'secret-prompt'], ['cursor', 'sensitive-read'], ['codex', 'mcp-unlisted'], ['gemini-cli', 'hidden-instructions'], ['copilot', 'shell-chain'], ['antigravity', 'destructive-shell'], ['copilot', 'secret-prompt']]) {
