@@ -347,6 +347,52 @@ describe("gateway down tab", () => {
   }
 });
 
+describe("provenance tab", () => {
+  it("empty state; an agent push gets the trailer, the developer's own push none; labels say what is lab-invented and not modelled", async () => {
+    await mount();
+    await tab("Provenance");
+    expect(screen.getByTestId("prov-empty")).toHaveTextContent(/Nothing pushed yet/);
+    expect(screen.getByTestId("claim-tag")).toHaveTextContent(/UNVERIFIED on our tenant/);
+    expect(screen.getByTestId("prov-claim")).toHaveTextContent(/trailer line, added by the proxy, that names the agent/);
+    expect(screen.getByTestId("prov-origin-claim")).toHaveTextContent(/where the process came from/);
+    expect(screen.getByTestId("prov-mode-note")).toHaveTextContent(/lab-invented/);
+    expect(screen.getByTestId("prov-not-modelled")).toHaveTextContent(/real trailer format/);
+    expect(screen.getByTestId("prov-invented")).toHaveTextContent(/Agent-Provenance/);
+    expect(within(screen.getByTestId("gaps")).getByText(/No gap recorded yet/)).toBeInTheDocument();
+    await click("prov-run");
+    await waitFor(() => expect(screen.getByTestId("prov-word")).toHaveTextContent("TRAILER ADDED"), T);
+    expect(screen.getByTestId("prov-received")).toHaveTextContent(/Fix the retry delay in reservations-api/);
+    expect(screen.getByTestId("prov-received")).toHaveTextContent("Agent-Provenance: aurora-coder");
+    expect(screen.getByTestId("prov-source")).toHaveTextContent("source: mock");
+    expect(screen.getByTestId("prov-who")).toHaveTextContent(/alice\.chen@airguard\.example.*LT-5530.*agent-process/);
+    expect(within(screen.getByTestId("prov-steps")).getAllByRole("listitem")).toHaveLength(5);
+    await click("prov-sc-person-push");
+    expect(screen.queryByTestId("prov-result")).toBeNull(); // a new choice clears the old answer
+    await click("prov-run");
+    await waitFor(() => expect(screen.getByTestId("prov-word")).toHaveTextContent("NO TRAILER"), T);
+    expect(screen.getByTestId("prov-received")).not.toHaveTextContent("Agent-Provenance");
+    expect(screen.getByTestId("prov-who")).toHaveTextContent(/alice\.chen@airguard\.example.*LT-5530.*person-shell/);
+  }, 90000);
+
+  it("unreachable proxy: continues without the trailer and records a gap; FailClosed refuses; both are in the gap list", async () => {
+    await mount();
+    await tab("Provenance");
+    await click("prov-down-toggle");
+    expect(screen.getByTestId("prov-down-toggle")).toHaveTextContent("unreachable");
+    await click("prov-run");
+    await waitFor(() => expect(screen.getByTestId("prov-word")).toHaveTextContent("CONTINUED, GAP RECORDED"), T);
+    expect(screen.getByTestId("prov-received")).not.toHaveTextContent("Agent-Provenance");
+    await click("prov-failclosed-toggle");
+    await click("prov-run");
+    await waitFor(() => expect(screen.getByTestId("prov-word")).toHaveTextContent("REFUSED"), T);
+    expect(screen.getByTestId("prov-received-none")).toBeInTheDocument();
+    await waitFor(() => expect(within(screen.getByTestId("gaps")).getAllByTestId("gap-outcome").map((e) => e.textContent)).toEqual(["refused", "proceeded"]), T);
+    // the same switch is on the Gateway down tab
+    await tab("Gateway down");
+    expect(screen.getByTestId("failclosed-toggle")).toHaveTextContent("true (refuse)");
+  }, 90000);
+});
+
 describe("config tab", () => {
   it("Enabled off leaves every agent untouched, and generates nothing", async () => {
     await mount();

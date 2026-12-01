@@ -14,12 +14,12 @@ test('docs/talk-track.md is exactly what the talk-track data renders (no drift),
   assert.match(why, /bypasses every gateway control/); assert.match(why, /TLS-decryption project/); assert.match(why, /one policy and one audit trail/);
 });
 
-test('every banner and the intro say the claims are UNVERIFIED on our tenant, and the claims list carries all seven', () => {
+test('every banner and the intro say the claims are UNVERIFIED on our tenant, and the claims list carries all nine', () => {
   const s = buildStory(DEFAULT_CAST, 'finance');
   assert.equal(s.claimLabel, CLAIM_LABEL);
   assert.match(s.banner.mock, /UNVERIFIED on our tenant/); assert.match(s.banner.live, /UNVERIFIED on our tenant/);
   assert.match(s.banner.real, /UNVERIFIED on our tenant/); assert.match(s.banner.real, /ONE configured AI Gateway/);
-  assert.deepEqual(s.claims.map((c) => c.id), ['hooks', 'same-policy', 'native', 'secrets', 'identity', 'fail', 'why-hook']);
+  assert.deepEqual(s.claims.map((c) => c.id), ['hooks', 'same-policy', 'native', 'secrets', 'identity', 'origin', 'provenance', 'fail', 'why-hook']);
 });
 
 test('the filled story names no non-reserved host and no real-looking key, in any vertical; the only credential is the labelled mock one; never the word "door"', () => {

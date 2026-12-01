@@ -54,11 +54,14 @@ async function probe(slot, row, method, p, { body, headers = {}, raw } = {}) {
 
 const evalAt = (slot, body, headers = {}) => (row) => probe(slot, row, 'POST', '/api/evaluate', { body: body(row.input), headers: { 'x-workspace': CW, ...headers } });
 const hookAt = (slot, make, extra = {}) => (row) => probe(slot, row, 'POST', '/api/hook', { body: { agent: 'claude-code', payload: make(row.input), ...(extra.cert ? { certSubject: extra.cert(row.input) } : {}), ...(extra.body ? extra.body(row.input) : {}) }, headers: { 'x-workspace': CH } });
+const provAt = (slot, body) => (row) => probe(slot, row, 'POST', '/api/provenance', { body: body(row.input), headers: { 'x-workspace': CW } });
 const cfgAt = (slot, make) => (row) => probe(slot, row, 'POST', '/api/config', { body: { config: make(row.input) } });
 const getAt = (slot, make, headers) => (row) => probe(slot, row, 'GET', make(row.input, enc(row.input)), { headers: headers ? headers(row.input) : {} });
 const scMock = { mode: 'mock', agent: 'cursor', scenario: 'destructive-shell' };
 const hi = () => ({ hook_event_name: 'UserPromptSubmit', prompt: 'hi' });
 const TEXT_SLOTS = [
+  provAt('prov scenario', (p) => ({ scenario: p })), provAt('prov vertical', (p) => ({ scenario: 'agent-push', vertical: p })), provAt('prov down', (p) => ({ scenario: 'agent-push', down: p })),
+  provAt('prov config Gateways', (p) => ({ scenario: 'agent-push', down: true, config: { Enabled: true, Gateways: [p] } })), provAt('prov extra keys', (p) => ({ scenario: 'agent-push', [p]: p })), provAt('prov body string', (p) => p),
   evalAt('eval scenario', (p) => ({ mode: 'mock', agent: 'cursor', scenario: p })), evalAt('eval agent', (p) => ({ mode: 'mock', agent: p, scenario: 'destructive-shell' })),
   evalAt('eval mode', (p) => ({ ...scMock, mode: p })), evalAt('eval vertical', (p) => ({ ...scMock, vertical: p })), evalAt('eval down', (p) => ({ ...scMock, down: p })),
   evalAt('eval custom kind', (p) => ({ mode: 'live', agent: 'cursor', custom: { kind: p, text: 'x' } })), evalAt('eval custom not object', (p) => ({ mode: 'live', agent: 'cursor', custom: p })),
@@ -101,7 +104,7 @@ const deepAt = (slot, make, pathName = '/api/hook') => (row, value) => probe(slo
 const DEEP_SLOTS = [
   deepAt('deep hook tool_input', (v) => ({ agent: 'claude-code', payload: { hook_event_name: 'PreToolUse', tool_name: 'mcp__srv__tool', tool_input: v } })), deepAt('deep hook tool_response', (v) => ({ agent: 'claude-code', payload: { hook_event_name: 'PostToolUse', tool_name: 'mcp__srv__tool', tool_input: {}, tool_response: v } })),
   deepAt('deep hook payload', (v) => ({ agent: 'claude-code', payload: v })), deepAt('deep hook extra', (v) => ({ agent: 'claude-code', payload: hi(), extra: v })),
-  deepAt('deep config', (v) => ({ config: v }), '/api/config'), deepAt('deep evaluate config', (v) => ({ ...scMock, config: v }), '/api/evaluate'), deepAt('deep evaluate extra', (v) => ({ ...scMock, extra: v }), '/api/evaluate'), deepAt('deep config root', (v) => v, '/api/config'),
+  deepAt('deep config', (v) => ({ config: v }), '/api/config'), deepAt('deep evaluate config', (v) => ({ ...scMock, config: v }), '/api/evaluate'), deepAt('deep evaluate extra', (v) => ({ ...scMock, extra: v }), '/api/evaluate'), deepAt('deep config root', (v) => v, '/api/config'), deepAt('deep provenance config', (v) => ({ scenario: 'agent-push', down: true, config: v }), '/api/provenance'),
 ];
 
 test('corpus sweep: the shared corpus typed into every free-text field, key, path, query, header and error-path input; no probe secret is in any answer', async () => {

@@ -34,7 +34,7 @@ const call = async (url, method, p, { headers = {}, body } = {}) => {
   return { status: res.status, type: res.headers.get('content-type') || '', allow: res.headers.get('allow'), text };
 };
 const GET_ROUTES = ['/api/health', '/api/story', '/api/diagram', '/api/sources', '/api/info', '/api/audit', '/api/gaps'];
-const POST_ROUTES = ['/api/config', '/api/evaluate', '/api/hook', '/api/reset'];
+const POST_ROUTES = ['/api/config', '/api/evaluate', '/api/provenance', '/api/hook', '/api/reset'];
 
 // Everything the server writes while a request runs (console and the process streams), so a test can say "nothing typed was logged".
 async function captured(fn) {
@@ -47,7 +47,7 @@ async function captured(fn) {
 }
 
 test('415: a charset other than utf-8 is refused with a fixed body on all 11 routes and the page, and the typed value is never echoed or logged', async () => {
-  assert.equal(GET_ROUTES.length + POST_ROUTES.length, 11);
+  assert.equal(GET_ROUTES.length + POST_ROUTES.length, 12);
   await withApp(async (url) => {
     const printed = await captured(async () => {
       for (const route of [...GET_ROUTES, ...POST_ROUTES, '/', '/no-such-page']) {

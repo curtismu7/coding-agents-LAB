@@ -25,6 +25,7 @@ import { buildMethodTable, charsetProblem, isPageAddress, methodNotAllowed } fro
 import { createWorkspaces, workspaceFrom } from './workspaces.js';
 import { newTrace } from './trace.js';
 import { evaluateAction, handleHook } from './service.js';
+import { PROVENANCE_IDS, runProvenance } from './provenance.js';
 import { SOURCES } from './sources.js';
 import { aiGuardConfig, realNotConfiguredReason } from './aiguard.js';
 import { RunObsError } from './runObservability.js';
@@ -37,7 +38,7 @@ const WEB_DIST = process.env.WEB_DIST || path.resolve(HERE, '../../web/dist');
 const ROUTES = {
   '/': ['GET'],
   '/api/health': ['GET'], '/api/story': ['GET'], '/api/diagram': ['GET'], '/api/sources': ['GET'], '/api/info': ['GET'], '/api/mode': ['GET', 'POST'], '/api/audit': ['GET'], '/api/gaps': ['GET'], '/api/run-observability': ['GET'],
-  '/api/config': ['POST'], '/api/evaluate': ['POST'], '/api/hook': ['POST'], '/api/reset': ['POST'],
+  '/api/config': ['POST'], '/api/evaluate': ['POST'], '/api/provenance': ['POST'], '/api/hook': ['POST'], '/api/reset': ['POST'],
 };
 const METHODS = buildMethodTable(ROUTES);
 // A fixed answer: a status and a code the lab wrote. Never anything the visitor sent.
@@ -138,6 +139,20 @@ export function createApp({ health = createHealth(), configFile = CONFIG, worksp
       if (req.body.scenario !== undefined) res.locals.labOwned = true; // a scripted scenario: lab data, the labelled mock credential stays visible
       return res.json({ ...out, workspace: maskText(id) });
     } catch (e) { return failure(res, next)(e); }
+  });
+
+  // The Provenance card: one mock git push through the lab's own mock proxy (provenance.js). Mock only in every mode, so no mode field is read.
+  // An unreachable proxy records a gap in the same list as the Gateway down tab. config.FailClosed is the existing toggle.
+  api.post('/provenance', (req, res) => {
+    const id = ws(req, res); if (!id) return;
+    noStore(res);
+    if (!objectBody(req)) return res.status(400).json({ error: 'bad_request' });
+    if (typeof req.body.scenario !== 'string' || !PROVENANCE_IDS.includes(req.body.scenario)) return res.status(400).json({ error: 'unknown_scenario' });
+    if (req.body.down !== undefined && typeof req.body.down !== 'boolean') return res.status(400).json({ error: 'bad_request' });
+    const v = req.body.config === undefined ? validateConfig(defaultConfig(castFor(req))) : validateConfig(req.body.config);
+    if (!v.ok) return res.status(400).json({ error: 'bad_config', detail: v.errors.map((e) => `${e.field}: ${e.message}`).join('; ') });
+    const out = runProvenance({ scenario: req.body.scenario, cast: castFor(req), down: req.body.down === true, failClosed: !!v.config.FailClosed, ws: id, workspaces });
+    return res.json({ ...out, workspace: maskText(id) });
   });
 
   // The gateway side of the hook script. Loopback only (Host check above); no Origin is sent by a script, which is allowed.

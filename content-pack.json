@@ -100,6 +100,23 @@
       "aliases": []
     },
     {
+      "id": "provenance-trailer",
+      "term": "Provenance trailer",
+      "definition": "A push written by an agent can carry one trailer line, added by the proxy, that names the agent that wrote it. The key (Agent-Provenance), the line form and the agent name in this lab are invented; the real format is not modelled. Ping release claim, UNVERIFIED on our tenant.",
+      "aliases": [
+        "provenance",
+        "trailer line"
+      ]
+    },
+    {
+      "id": "process-origin",
+      "term": "Process origin",
+      "definition": "The rules can tell the person from the agent by where the process came from, so the developer's own push and an agent's push can be told apart. The two origin names in this lab (agent-process, person-shell) are invented. Ping release claim, UNVERIFIED on our tenant.",
+      "aliases": [
+        "agent or person"
+      ]
+    },
+    {
       "id": "fail-open-closed",
       "term": "Fail open and FailClosed",
       "definition": "If the gateway is briefly unreachable the developer keeps working and the gap is recorded for review (the default). A regulated tenant can set FailClosed to get a refusal instead. FailClosed, Enabled, Agents and Gateways are console swagger names, 2026-10-31, schema only. Ping release claim, UNVERIFIED on our tenant.",
@@ -278,6 +295,21 @@
         "href": "/#gateway"
       },
       "terms": [
+        "fail-open-closed"
+      ]
+    },
+    {
+      "id": "try-provenance",
+      "label": "Provenance: who wrote this push",
+      "description": "A mock git push through the lab's own proxy: an agent's push gets a trailer line naming the agent, the developer's own push gets none, and an unreachable proxy continues and records a gap, or refuses under FailClosed. The key and line form are lab-invented.",
+      "group": "try-it",
+      "action": {
+        "type": "route",
+        "href": "/#provenance"
+      },
+      "terms": [
+        "provenance-trailer",
+        "process-origin",
         "fail-open-closed"
       ]
     },
