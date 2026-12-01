@@ -97,7 +97,7 @@ Other variables: `VITE_PORT` (Vite dev server, default 7151, `npm run dev -w web
 
 ## Mock and live modes
 
-The header has a **Mock / Live / Real** toggle on every page, and the banner and the mode chip show the same mode. Mock reads the table. Live spawns the real hook script for every evaluation and lets you type your own action. Real sends the hook event to the tenant's live AI Gateway (Privilege AI Guard in the decision path; see the Settings file section). The Gateway down tab uses a real unreachable loopback port in Live and the same failure policy from the table in Mock.
+The header has a **Mock / Real** toggle on every page, and the banner and the mode chip show the mode that runs. Mock reads the table; an action you type yourself runs the real hook script on this machine (the Live engine), and the page says so. Live, which spawns the real hook script for every evaluation, opens only with `CODING_AGENTS_LAB_MODE=live`. Real sends the hook event to the tenant's live AI Gateway (Privilege AI Guard in the decision path; see the Settings file section). The Gateway down tab uses a real unreachable loopback port in Live and the same failure policy from the table in Mock.
 
 ## The intent encoder (Triton) beside the lab
 

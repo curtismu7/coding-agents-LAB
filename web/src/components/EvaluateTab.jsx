@@ -54,12 +54,13 @@ export default function EvaluateTab({ story, mode, config, resetSignal, onRun = 
   const [audit, setAudit] = useState([]);
   const seq = useRef(0);
   const live = mode === "live";
-  const customOn = useCustom && live;
+  const real = mode === "real";
+  const customOn = useCustom && !real;
   const sc = story.scenarios.find((s) => s.id === scenario);
 
   const run = useCallback((c) => {
     const mine = ++seq.current;
-    const body = { mode, agent, vertical: story.vertical, config, ...(c ? { custom: c } : { scenario }) };
+    const body = { mode: c ? "live" : mode, agent, vertical: story.vertical, config, ...(c ? { custom: c } : { scenario }) };
     postJson("/api/evaluate", body).then(({ ok, body: b }) => {
       if (mine !== seq.current) return;
       if (ok) { setRes(b); onRun?.(b); setError(null); getJson("/api/audit").then((j) => { if (mine === seq.current) setAudit(j.audit); }, () => {}); } else { setRes(null); onRun?.(null); setError(`${b.error}: ${b.detail || ""}`); }
@@ -73,7 +74,7 @@ export default function EvaluateTab({ story, mode, config, resetSignal, onRun = 
     <div className="stack">
       <section className="panel">
         <h2 className="panel__title">Evaluate an action through an agent&apos;s hook <ClaimTag label={story.claimLabel} /></h2>
-        <p className="muted" data-testid="evaluate-mode-note">{live ? "Live: the real hook script (hooks/lab-hook.mjs) is run with the agent's JSON on stdin, posts it over loopback to this server and prints the native answer. Nothing leaves this machine." : "Mock: the decision and the native answer come from a table generated from the same engine. Switch to Live to run the real hook script and to type your own action."}</p>
+        <p className="muted" data-testid="evaluate-mode-note">{real ? "Real: the hook event goes to the one configured AI Gateway and the answer is the gateway's own. The agent, the device and the action stay simulated." : live ? "Live: the real hook script (hooks/lab-hook.mjs) is run with the agent's JSON on stdin, posts it over loopback to this server and prints the native answer. Nothing leaves this machine." : "Mock: the decision and the native answer come from a table generated from the same engine."}</p>
         <p className="muted" data-testid="scan-limit">Limit: for any one field the gateway scans the first 4000 and the last 4000 characters; the hook trims a longer field to those two ends before posting. Something only in the middle of a very long field is not seen.</p>
         <h3 className="panel__sub">Agent</h3>
         <div className="seg" role="group" aria-label="Agent">
@@ -86,8 +87,9 @@ export default function EvaluateTab({ story, mode, config, resetSignal, onRun = 
         {!customOn && <p className="lesson" data-testid="lesson">{sc.lesson} <span className="tag">{story.kindLabel[sc.kind]}</span></p>}
         {!customOn && <Json value={sc.call} label="the action" testId="action" hot={["command", "path", "text", "tool", "result"]} />}
         <details open={customOn}>
-          <summary>Your own action {live ? "" : "(Live mode only)"}</summary>
-          {!live ? <p className="muted" data-testid="custom-needs-live">Mock mode only has tables for the scripted actions. Switch to Live to type your own: it is judged by the real rules, and nothing leaves the machine.</p> : (
+          <summary>Your own action {real ? "(not in Real)" : ""}</summary>
+          {real ? <p className="muted" data-testid="custom-not-real">What you type is never sent to the AI Gateway. Switch to Mock to try an action of your own.</p> : (<>
+            <p className="muted" data-testid="custom-note">Not from the table: the real hook script runs on this machine and the lab&apos;s own rules judge it, over loopback. Nothing leaves this machine, and no agent runs.</p>
             <form className="form" onSubmit={(e) => { e.preventDefault(); setUseCustom(true); run(custom); }}>
               <label>Kind of action
                 <select value={custom.kind} onChange={(e) => setCustom({ ...custom, kind: e.target.value })} data-testid="custom-kind">{KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
@@ -97,11 +99,11 @@ export default function EvaluateTab({ story, mode, config, resetSignal, onRun = 
               </label>
               <button type="submit" className="primary" data-testid="custom-run" disabled={!custom.text.trim()}>Run through the hook</button>
             </form>
-          )}
+          </>)}
         </details>
       </section>
       {error && <p className="field-error" role="alert" data-testid="eval-error">Could not run ({visible(error)}).</p>}
-      {res ? <ResultView r={res} mode={mode} /> : !error && <p className="muted">{customOn ? "Type an action and press Run." : "Loading..."}</p>}
+      {res ? <ResultView r={res} mode={res.mode} /> : !error && <p className="muted">{customOn ? "Type an action and press Run." : "Loading..."}</p>}
       <section className="panel">
         <AuditTable audit={audit} caption="Audit trail of this workspace: who ran what on which laptop (prompt text redacted)" />
       </section>
