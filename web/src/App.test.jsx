@@ -327,7 +327,7 @@ describe("the header's Real is the AI Gateway, never the local engine", () => {
     await userEvent.selectOptions(screen.getByTestId("mode-select"), "real");
     await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("Mode: real (live AI Guard)"), T);
     expect(screen.getByTestId("mode-select")).toHaveValue("real");
-    expect(screen.getByTestId("banner")).toHaveTextContent(/REAL ENFORCEMENT/);
+    expect(screen.getByTestId("banner")).toHaveTextContent(/REAL GATEWAY REPLY, SIMULATED AGENTS/);
     await click("sc-benign");
     await waitFor(() => expect(sent.at(-1)).toMatchObject({ mode: "real", scenario: "benign" }), T);
     expect(sent.some((x) => x.mode === "live")).toBe(false);
