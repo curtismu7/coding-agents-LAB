@@ -5,6 +5,7 @@ import { assertBindAllowed, bindHost, resolvePort } from './safety.js';
 import { modeFrom } from './config.js';
 import { applySharedSettings } from './settings.js';
 import { aiGuardConfig, netguardAllowlist } from './aiguard.js';
+import { sweepRunDirs } from './realAgent/runDir.js';
 
 applySharedSettings(); // the one shared settings file, before the allowlist is computed from it
 
@@ -17,6 +18,10 @@ if (!allPassed(checks)) {
 }
 const mode = modeFrom(process.env); // refuses anything but mock, live or real
 const host = assertBindAllowed(bindHost(), process.env);
-const { url } = await startHttpServer({ port: resolvePort(), host, app: createApp() });
+sweepRunDirs(); // run directories a crashed server left behind
+const app = createApp();
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { app.locals.realAgent.shutdown(); process.exit(0); });
+process.on('exit', () => app.locals.realAgent.shutdown()); // a real agent never outlives the server
+const { url } = await startHttpServer({ port: resolvePort(), host, app });
 console.log(`[coding-agents-lab] simulated lab at ${url} (opens in ${mode} mode; loopback${mode === 'real' ? `, real AI Guard at ${aiGuardConfig().url.replace(/\/jsonrpc$/i, '')}` : ', no outbound network'})`);
 console.log(`[coding-agents-lab] health: ${url}api/health`);

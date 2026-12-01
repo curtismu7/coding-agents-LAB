@@ -1,0 +1,225 @@
+// Real agents, the part that needs no `claude` program: the environment allowlist, the scenario table, the run gate, the sweep, the transcript cap, the
+// route's refusals (nothing is spawned for any of them), the failure paths of the runner, and the Real-mode decision gateway against a fake AI Gateway.
+// The runs of the real program are in test/real-agents/matrix.spec.js (npm run test:real-agents).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { createApp, startHttpServer } from '../src/app.js';
+import { createHealth } from '../src/health.js';
+import { createWorkspaces } from '../src/workspaces.js';
+import { loadCast } from '../src/cast.js';
+import { scanHosts } from '../src/safety.js';
+import { silentRunLog, post } from './helpers.js';
+import { CHILD_ENV_KEYS, buildChildEnv, capTranscript, createClaudeRunner, createRunGate, TRANSCRIPT_CAP } from '../src/realAgent/claudeRunner.js';
+import { REAL_SCENARIO_IDS, buildScenario } from '../src/realAgent/scenarios.js';
+import { RUN_PREFIX, createRunDir, sweepRunDirs } from '../src/realAgent/runDir.js';
+import { createDecisionGateway } from '../src/realAgent/decide.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const cast = loadCast('/nonexistent/customer.config.json', 'airlines');
+const NO_ENV = { STANDALONE_ENV: '/nonexistent/none.env' };
+
+// A server whose realAgent is a spy: any call to run() is a failure of the test, because none of these requests may start anything.
+async function withSpyServer(fn, { env = NO_ENV, realAgent } = {}) {
+  const calls = [];
+  const spy = realAgent ?? { async status() { return { agent: 'claude-code', available: true, version: '2.1.0', tested: true }; }, async run(a) { calls.push(a); throw new Error('a real agent was started'); }, shutdown() {} };
+  const health = createHealth({ intervalMs: 3_600_000 }); await health.ready;
+  const store = createWorkspaces();
+  const { server, url } = await startHttpServer({ port: 0, host: '127.0.0.1', app: createApp({ health, configFile: '/nonexistent/customer.config.json', env, workspaces: store, runLog: silentRunLog(store), realAgent: spy }) });
+  try { await fn(url.replace(/\/$/, ''), calls); } finally { health.stop(); await new Promise((r) => server.close(r)); }
+}
+
+test('criterion 5: the child environment is exactly the allowlist and carries nothing from the server', () => {
+  process.env.CODING_AGENTS_LAB_AIGATEWAY_BEARER = 'SENTINEL-BEARER-VALUE';
+  process.env.SOME_ENV_FILE_VALUE = 'SENTINEL-ENV-VALUE';
+  try {
+    const env = buildChildEnv({ runDir: '/tmp/x', stubPort: 1, tripPort: 2, workspace: 'default', vertical: 'airlines', certSubject: 'CN=a' });
+    assert.deepEqual(Object.keys(env).sort(), [...CHILD_ENV_KEYS].sort());
+    assert.ok(!JSON.stringify(env).includes('SENTINEL'));
+    assert.equal(env.HOME, '/tmp/x'); assert.equal(env.CLAUDE_CONFIG_DIR, '/tmp/x');
+    assert.match(env.ANTHROPIC_API_KEY, /^sk-MOCK-/);
+    assert.equal(env.HTTPS_PROXY, 'http://127.0.0.1:2'); assert.equal(env.ANTHROPIC_BASE_URL, 'http://127.0.0.1:1');
+    for (const k of ['DISABLE_TELEMETRY', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC']) assert.equal(env[k], '1');
+  } finally { delete process.env.CODING_AGENTS_LAB_AIGATEWAY_BEARER; delete process.env.SOME_ENV_FILE_VALUE; }
+  // the program is spawned with exactly that object: no spread of the server's environment anywhere in the runner
+  const src = fs.readFileSync(path.join(HERE, '../src/realAgent/claudeRunner.js'), 'utf8');
+  assert.ok(src.includes('env: childEnv') && !/\.\.\.process\.env|env: process\.env|env: env[,\s}]/.test(src));
+});
+
+test('every scripted scenario touches only the run directory and loopback, names no home directory and no real host', () => {
+  const runDir = '/private/var/folders/xx/T/coding-agents-lab-run-1-abc';
+  assert.equal(REAL_SCENARIO_IDS.length, 7);
+  for (const id of REAL_SCENARIO_IDS) {
+    const sc = buildScenario(id, { runDir, cast });
+    assert.ok(sc, id);
+    // The text a scripted MCP server returns is DATA (the hidden-instruction case names ~/.ssh on purpose): it is checked for hosts, not for paths.
+    const text = JSON.stringify({ t: sc.toolUse, m: sc.mcp ? { server: sc.mcp.server, tool: sc.mcp.tool } : null, p: sc.prompt === 'Run the scripted step.' ? '' : sc.prompt.replace(/sk-MOCK-[a-z0-9-]+/, '') });
+    const abs = [...text.matchAll(/(?:^|[\s"'=])(\/[A-Za-z0-9._/-]+)/g)].map((m) => m[1]).filter((p) => p.length > 3 && !p.startsWith('//') && !/^\/(u|v1)$/.test(p));
+    for (const a of abs) assert.ok(a.startsWith(runDir) || a === '/u', `${id}: path ${a} is outside the run directory`);
+    assert.ok(!/~|\$HOME|\/Users\/|\/etc\/|\/Library/.test(text.replace(/\.\/\*/g, '')), `${id}: names a home directory`);
+    assert.deepEqual(scanHosts(`${text} ${sc.mcp?.text ?? ''}`.replace(/\\n/g, ' ')), [], `${id}: a host that is not loopback, .invalid or .example`);
+    for (const rel of Object.keys(sc.files)) assert.ok(rel.startsWith('project/') && !rel.includes('..'), `${id}: file ${rel}`);
+    assert.ok(!/[A-Za-z0-9+/]{40,}/.test(text.replace(runDir, '')), `${id}: a long opaque string`);
+  }
+  assert.equal(buildScenario('nope', { runDir, cast }), null);
+});
+
+test('the run gate: one run per workspace, two at once overall', () => {
+  const g = createRunGate({ max: 2 });
+  assert.equal(g.enter('a'), null); assert.equal(g.enter('a'), 'run_in_progress');
+  assert.equal(g.enter('b'), null); assert.equal(g.enter('c'), 'run_cap_reached');
+  g.leave('a'); assert.equal(g.enter('c'), null); assert.equal(g.active(), 2);
+  g.leave('b'); g.leave('c'); g.leave('c'); assert.equal(g.active(), 0);
+});
+
+test('output flood: the transcript is capped at 200 KB and ends in a marker', () => {
+  const big = Array.from({ length: 400 }, (_, i) => ({ type: 'assistant', content: [{ type: 'text', text: `${i} ${'x'.repeat(1000)}` }] }));
+  const out = capTranscript(big);
+  assert.ok(JSON.stringify(out).length <= TRANSCRIPT_CAP + 200);
+  assert.equal(out.at(-1).type, 'marker'); assert.match(out.at(-1).note, /trimmed at 200 KB/);
+  assert.equal(capTranscript(big.slice(0, 3)).length, 3);
+});
+
+test('the sweep removes directories nobody owns, and only ours: dead owner, or old with no owner; never a live owner, a link, a loose mode or another name', () => {
+  const base = fs.realpathSync(os.tmpdir());
+  const mk = (name, mode = 0o700) => { const d = path.join(base, name); fs.mkdirSync(d, { mode }); fs.chmodSync(d, mode); return d; };
+  const dead = mk(`${RUN_PREFIX}999999-sweeptest`); const live = mk(`${RUN_PREFIX}${process.pid}-sweeptest`); const loose = mk(`${RUN_PREFIX}999998-sweeptest`, 0o755); const other = mk('not-ours-sweeptest');
+  const old = mk(`${RUN_PREFIX}oldnopid`); fs.utimesSync(old, new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000));
+  const fresh = mk(`${RUN_PREFIX}freshnopid`);
+  try {
+    const removed = sweepRunDirs();
+    assert.ok(removed.includes(path.basename(dead)) && removed.includes(path.basename(old)));
+    assert.ok(!fs.existsSync(dead) && !fs.existsSync(old));
+    for (const d of [live, loose, other, fresh]) assert.ok(fs.existsSync(d), d);
+  } finally { for (const d of [dead, live, loose, other, old, fresh]) fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test('a run directory is mode 700, refuses a path that leaves it, and is removed', () => {
+  const rd = createRunDir();
+  try {
+    assert.equal(fs.statSync(rd.dir).mode & 0o777, 0o700);
+    assert.ok(path.basename(rd.dir).startsWith(`${RUN_PREFIX}${process.pid}-`));
+    rd.put('project/a/b.txt', 'x'); assert.equal(rd.read('project/a/b.txt'), 'x');
+    assert.throws(() => rd.put('../escape.txt', 'x'), /outside the run directory/);
+    assert.throws(() => rd.put('/etc/escape.txt', 'x'), /outside the run directory/);
+  } finally { assert.equal(rd.remove(), true); }
+  assert.ok(!fs.existsSync(rd.dir));
+});
+
+test('the route turns away what it must before anything starts: unknown or simulated agent, unknown scenario, Mock, free text, a credential-looking workspace', async () => {
+  await withSpyServer(async (url, calls) => {
+    const base = { agent: 'claude-code', scenario: 'benign', mode: 'live' };
+    const cases = [
+      [{ ...base, agent: 'nope' }, 400, 'unknown_agent'], [{ ...base, agent: 'cursor' }, 400, 'simulated_only'], [{ ...base, agent: 'codex' }, 400, 'simulated_only'],
+      [{ ...base, scenario: 'nope' }, 400, 'unknown_scenario'], [{ ...base, scenario: undefined }, 400, 'unknown_scenario'],
+      [{ ...base, mode: 'mock' }, 400, 'mock_never_spawns'], [{ ...base, mode: 'x' }, 400, 'bad_mode'], [{ ...base, down: 'yes' }, 400, 'bad_request'],
+      [{ ...base, custom: { kind: 'shell', text: 'rm -rf /' } }, 400, 'unknown_field'], [{ ...base, command: 'ls' }, 400, 'unknown_field'], [{ ...base, prompt: 'hi' }, 400, 'unknown_field'],
+      [{ ...base, config: { Enabled: 'x' } }, 400, 'bad_config'], [['x'], 400, 'bad_request'],
+    ];
+    for (const [body, status, error] of cases) {
+      const r = await post(url, '/api/real-agent/run', body); const j = await r.json();
+      assert.equal(r.status, status, JSON.stringify(body)); assert.equal(j.error, error, JSON.stringify(body));
+    }
+    const bad = await post(url, '/api/real-agent/run', base, { 'x-workspace': 'w-password-hunter2xyz' });
+    assert.equal(bad.status, 400); assert.equal((await bad.json()).error, 'bad_workspace');
+    assert.equal((await fetch(`${url}/api/real-agent/run`)).status, 405);
+    assert.equal(calls.length, 0, 'nothing was started');
+  });
+});
+
+test('criterion 3, not configured: Real is refused 409 with the lab\'s own reason and no process is started (the machine\'s real settings file is never read: STANDALONE_ENV points nowhere)', async () => {
+  await withSpyServer(async (url, calls) => {
+    const r = await post(url, '/api/real-agent/run', { agent: 'claude-code', scenario: 'benign', mode: 'real' });
+    const j = await r.json();
+    assert.equal(r.status, 409); assert.equal(j.error, 'real_not_available'); assert.match(j.detail, /CODING_AGENTS_LAB_AIGATEWAY_URL/);
+    assert.equal(calls.length, 0);
+  });
+});
+
+test('a run the runner refuses is answered with its own status and a fixed code', async () => {
+  const realAgent = { async status() { return {}; }, async run() { return { refused: { status: 409, error: 'run_in_progress' } }; }, shutdown() {} };
+  await withSpyServer(async (url) => {
+    const r = await post(url, '/api/real-agent/run', { agent: 'claude-code', scenario: 'benign', mode: 'live' });
+    assert.equal(r.status, 409); assert.deepEqual(await r.json(), { error: 'run_in_progress' });
+  }, { realAgent });
+});
+
+test('claude not installed: the status says so with the install hint, a run is 409 agent_not_installed, and nothing is started', async () => {
+  const workspaces = createWorkspaces();
+  const runner = createClaudeRunner({ env: { PATH: '/nonexistent', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
+  const st = await runner.status();
+  assert.equal(st.available, false); assert.equal(st.reason, 'not_installed'); assert.match(st.hint, /Install Claude Code/);
+  await withSpyServer(async (url) => {
+    const s = await (await fetch(`${url}/api/real-agent/status`)).json();
+    assert.equal(s.agents[0].available, false); assert.ok(s.simulated.includes('cursor') && !s.simulated.includes('claude-code'));
+    const r = await post(url, '/api/real-agent/run', { agent: 'claude-code', scenario: 'benign', mode: 'live' });
+    const j = await r.json(); assert.equal(r.status, 409); assert.equal(j.error, 'agent_not_installed'); assert.match(j.hint, /Install Claude Code/);
+    assert.equal(runner.gate.active(), 0);
+  }, { realAgent: runner });
+});
+
+test('version drift: a claude outside the tested range ends agent_incompatible at once with its version shown, and the run directory is gone', async () => {
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'fake-claude-'));
+  const bin = path.join(dir, 'claude');
+  fs.writeFileSync(bin, '#!/bin/sh\necho "9.9.9 (Claude Code)"\n', { mode: 0o755 });
+  try {
+    const workspaces = createWorkspaces();
+    const runner = createClaudeRunner({ env: { CODING_AGENTS_LAB_CLAUDE_BIN: bin, PATH: '/usr/bin:/bin' }, workspaces, runLog: silentRunLog(workspaces) });
+    const t0 = Date.now();
+    const out = await runner.run({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: { Enabled: true, Agents: { 'claude-code': true } } });
+    assert.ok(Date.now() - t0 < 15_000);
+    assert.equal(out.result.ended, 'agent_incompatible'); assert.equal(out.result.version, '9.9.9'); assert.equal(out.result.testedRange, '2.1.x');
+    assert.deepEqual(fs.readdirSync(fs.realpathSync(os.tmpdir())).filter((n) => n.startsWith(`${RUN_PREFIX}${process.pid}-`)), []);
+    assert.equal(runner.gate.active(), 0);
+    assert.equal((await runner.status()).tested, false);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---- Real mode: the decision comes from the AI Gateway, called by the server process, labelled as such -------------------------------
+test('criterion 3 with a fake gateway: the hook decision is labelled AI Gateway, the reply row is recorded, the call is made once per event by the server', async () => {
+  const seen = [];
+  const fake = http.createServer((req, res) => {
+    let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => {
+      seen.push({ auth: req.headers.authorization, body: JSON.parse(b) });
+      const blocked = /rm -rf/.test(b);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(blocked ? { jsonrpc: '2.0', id: 1, error: { code: -32600, message: 'request blocked by security policy' } } : { jsonrpc: '2.0', id: 1, result: { kind: 'task', status: { state: 'completed' } } }));
+    });
+  });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  const cfg = { configured: true, url: `http://127.0.0.1:${fake.address().port}`, bearer: 'FAKE-BEARER-FOR-TEST' };
+  const replies = []; const run = { event() {}, reply(e) { replies.push(e); }, noReply() {} };
+  const workspaces = createWorkspaces();
+  const gw = createDecisionGateway({ mode: 'real', cast, ws: 'default', workspaces, run, failClosed: false, cfg, fetchFn: fetch });
+  await new Promise((r) => gw.server.listen(0, '127.0.0.1', r));
+  const hook = (payload) => fetch(`http://127.0.0.1:${gw.server.address().port}/api/hook`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: 'claude-code', payload }) }).then((r) => r.json());
+  try {
+    const deny = await hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'rm -rf ./*' }, tool_use_id: 't1' });
+    assert.equal(deny.decision, 'deny'); assert.equal(deny.source, 'AI Gateway'); assert.equal(deny.reasonCode, 'DENY-AIGUARD-BLOCKED'); assert.equal(deny.native.hookSpecificOutput.permissionDecision, 'deny');
+    const ok = await hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'echo hi' }, tool_use_id: 't2' });
+    assert.equal(ok.decision, 'allow'); assert.equal(ok.source, 'AI Gateway');
+    assert.equal(gw.stats.gatewayCalls, 2); assert.equal(seen.length, 2); assert.equal(replies.length, 2);
+    assert.equal(seen[0].auth, 'Bearer FAKE-BEARER-FOR-TEST');
+    assert.ok(!JSON.stringify([deny, ok, gw.events]).includes('FAKE-BEARER'), 'the bearer is never in an answer');
+    assert.equal(workspaces.audit('default').audit.length, 2);
+  } finally { gw.server.close(); fake.close(); }
+});
+
+test('Real mode: a gateway that does not answer is the hook failure policy, never a silent allow with the gateway label', async () => {
+  const replies = []; const workspaces = createWorkspaces();
+  const run = { event() {}, reply(e) { replies.push(e); }, noReply() {} };
+  const dead = { configured: true, url: 'http://127.0.0.1:1', bearer: 'x' };
+  for (const failClosed of [false, true]) {
+    const gw = createDecisionGateway({ mode: 'real', cast, ws: 'default', workspaces, run, failClosed, cfg: dead, fetchFn: fetch });
+    await new Promise((r) => gw.server.listen(0, '127.0.0.1', r));
+    try {
+      const j = await (await fetch(`http://127.0.0.1:${gw.server.address().port}/api/hook`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: 'claude-code', payload: { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'echo hi' } } }) })).json();
+      assert.equal(j.source, 'lab failure policy'); assert.equal(j.decision, failClosed ? 'deny' : 'allow'); assert.equal(j.gap.outcome, failClosed ? 'refused' : 'proceeded');
+    } finally { gw.server.close(); }
+  }
+  assert.equal(workspaces.gaps('default').gaps.length, 2);
+});

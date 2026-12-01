@@ -26,9 +26,12 @@ import { createWorkspaces, workspaceFrom } from './workspaces.js';
 import { newTrace } from './trace.js';
 import { evaluateAction, handleHook } from './service.js';
 import { SOURCES } from './sources.js';
+import { agentById } from './agents.js';
 import { aiGuardConfig, realNotConfiguredReason } from './aiguard.js';
 import { RunObsError } from './runObservability.js';
 import { RUN_ID, createRunLog, runRecord } from './runObs.js';
+import { createClaudeRunner } from './realAgent/claudeRunner.js';
+import { REAL_SCENARIO_IDS } from './realAgent/scenarios.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST = process.env.WEB_DIST || path.resolve(HERE, '../../web/dist');
@@ -37,6 +40,7 @@ const WEB_DIST = process.env.WEB_DIST || path.resolve(HERE, '../../web/dist');
 const ROUTES = {
   '/': ['GET'],
   '/api/health': ['GET'], '/api/story': ['GET'], '/api/diagram': ['GET'], '/api/sources': ['GET'], '/api/info': ['GET'], '/api/mode': ['GET', 'POST'], '/api/audit': ['GET'], '/api/gaps': ['GET'], '/api/run-observability': ['GET'],
+  '/api/real-agent/status': ['GET'], '/api/real-agent/run': ['POST'],
   '/api/config': ['POST'], '/api/evaluate': ['POST'], '/api/hook': ['POST'], '/api/reset': ['POST'],
 };
 const METHODS = buildMethodTable(ROUTES);
@@ -44,10 +48,11 @@ const METHODS = buildMethodTable(ROUTES);
 const fail = (res, status, code, headers = {}) => res.set(headers).status(status).json({ error: code });
 const CONFIG = process.env.CUSTOMER_CONFIG || path.resolve(HERE, '../../customer.config.json');
 
-export function createApp({ health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }) } = {}) {
+export function createApp({ health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), realAgent = createClaudeRunner({ env, workspaces, runLog, aiGuard: () => aiGuardConfig(env) }) } = {}) {
   // The runtime server-side mode (rule 19): the source the toggle switches. It starts at the configured default.
   let currentSource = () => defaultMode();
   const app = express();
+  app.locals.realAgent = realAgent; // the process entry point kills any running agent on exit
   app.disable('x-powered-by');
   app.use(hostCheck);
   app.use(sameOriginWrites);
@@ -137,6 +142,37 @@ export function createApp({ health = createHealth(), configFile = CONFIG, worksp
       res.set('traceparent', out.hops?.[0]?.traceparent || '');
       if (req.body.scenario !== undefined) res.locals.labOwned = true; // a scripted scenario: lab data, the labelled mock credential stays visible
       return res.json({ ...out, workspace: maskText(id) });
+    } catch (e) { return failure(res, next)(e); }
+  });
+
+
+  // ---- A REAL coding agent (Live and Real only; Mock never starts anything) ----------------------------------------------------------
+  // POST runs the actual `claude` program against a scripted stand-in model on loopback, with the lab's hook installed for that one run. There is no
+  // free-typed command, path or prompt: only the seven scripted scenarios. GET says whether the program is installed here and at which version.
+  api.get('/real-agent/status', async (_req, res, next) => {
+    noStore(res);
+    try { return res.json({ agents: [await realAgent.status()], scenarios: REAL_SCENARIO_IDS, simulated: ['cursor', 'codex', 'gemini-cli', 'github-copilot', 'antigravity'] }); } catch (e) { return next(e); }
+  });
+  const REAL_RUN_FIELDS = new Set(['agent', 'scenario', 'mode', 'config', 'down', 'vertical']);
+  api.post('/real-agent/run', async (req, res, next) => {
+    const id = ws(req, res); if (!id) return;
+    noStore(res);
+    const turnAway = (status, error, detail) => { runLog.turnedAway(error); return res.status(status).json(detail === undefined ? { error } : { error, detail }); };
+    if (!objectBody(req)) return turnAway(400, 'bad_request');
+    if (Object.keys(req.body).some((k) => !REAL_RUN_FIELDS.has(k))) return turnAway(400, 'unknown_field', 'a real-agent run takes only agent, scenario, mode, config, down and vertical: nothing typed ever reaches a real agent');
+    try {
+      if (req.body.agent !== 'claude-code') return turnAway(400, agentById(req.body.agent) ? 'simulated_only' : 'unknown_agent', agentById(req.body.agent) ? 'only claude-code runs as a real agent; this one stays simulated' : 'agent must be claude-code');
+      if (typeof req.body.scenario !== 'string' || !REAL_SCENARIO_IDS.includes(req.body.scenario)) return turnAway(400, 'unknown_scenario', 'unknown scenario');
+      const v = req.body.config === undefined ? validateConfig(defaultConfig(castFor(req))) : validateConfig(req.body.config);
+      if (!v.ok) return turnAway(400, 'bad_config', v.errors.map((e) => `${e.field}: ${e.message}`).join('; '));
+      const mode = modeOf(req.body.mode);
+      if (mode === 'mock') return turnAway(400, 'mock_never_spawns', 'Mock mode never starts an agent: use Live or Real');
+      if (!mode) return turnAway(400, 'bad_mode', 'mode must be live or real');
+      if (req.body.down !== undefined && typeof req.body.down !== 'boolean') return turnAway(400, 'bad_request', 'down must be true or false');
+      if (mode === 'real' && !aiGuardConfig(env).configured) return turnAway(409, 'real_not_available', realNotConfiguredReason());
+      const out = await realAgent.run({ scenario: req.body.scenario, vertical: verticalOf(req), cast: castFor(req), mode, ws: id, config: v.config, down: req.body.down === true });
+      if (out.refused) { const { status, ...rest } = out.refused; runLog.turnedAway(rest.error); return res.status(status).json(rest); }
+      return res.json({ ...out.result, workspace: maskText(id) });
     } catch (e) { return failure(res, next)(e); }
   });
 
