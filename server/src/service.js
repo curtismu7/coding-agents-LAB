@@ -68,7 +68,7 @@ async function evaluateInner({ mode, cast, vertical, agent, scenario, custom, co
   const trace = newTrace(traceparent);
   const identity = identityFrom(mockCertSubject(cast));
   const chn = agentById(agent).channels[call.kind];
-  const channel = { event: chn.event, status: chn.status, documented: chn.documented, illustrative: chn.illustrative, canBlock: chn.canBlock, canAsk: chn.canAsk };
+  const channel = { event: chn.event, status: chn.status, documented: chn.documented, illustrative: chn.illustrative, canBlock: chn.canBlock, canAsk: chn.canAsk, canInspect: chn.canInspect, resultOnly: chn.resultOnly };
   const base = { channel, scenario: scenarioId, lesson, expected, agent, agentName: agentById(agent).name, kind: call.kind, call: { ...(shown ?? call), summary: summarize(shown ?? call) }, mode, down: !!down, identity, certSubject: mockCertSubject(cast), traceId: trace.traceId, failClosed: !!config.FailClosed };
 
   if (!isCovered(config, agent)) {
@@ -84,6 +84,7 @@ async function evaluateInner({ mode, cast, vertical, agent, scenario, custom, co
   if (mode !== 'real') run.event(personEvent(identity));
   const live = mode === 'live';
 
+  // evaluation.noVerdict is set ('proceeded' or 'refused') when nobody checked the action and the failure policy answered: the page must not draw that as ALLOW or DENY.
   let evaluation = null; let outcome; let native; let gap = null; let hops;
   if (down) {
     const u = unreachableOutcome(agent, call.kind, !!config.FailClosed);
@@ -97,7 +98,7 @@ async function evaluateInner({ mode, cast, vertical, agent, scenario, custom, co
     } else gap = { agent, kind: call.kind, identity: identity.identity, device: identity.device, failClosed: !!config.FailClosed, outcome: u.refused ? 'refused' : 'proceeded', reasonCode: u.reasonCode, reason: u.reason, summary: summarize(call).slice(0, 100) };
     workspaces.addGap(ws, { ...gap, scenario: scenarioId, mode });
     run.event(failurePolicyEvent({ agent, kind: call.kind, failClosed: !!config.FailClosed, refused: gap.outcome === 'refused', live }));
-    evaluation = { decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy: 'the hook\'s failure policy (the gateway was not reached)' };
+    evaluation = { decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy: 'the hook\'s failure policy (the gateway was not reached)', noVerdict: u.refused ? 'refused' : 'proceeded' };
     hops = buildHops({ trace, agent, hookRequest: shownRequest, native, evaluation, down: true, mode });
   } else if (mode === 'live') {
     run.expectHook(trace.traceId); // the lab's gateway route writes its decision at the moment it makes it and joins it to this run by trace id
@@ -121,7 +122,7 @@ async function evaluateInner({ mode, cast, vertical, agent, scenario, custom, co
       const u = unreachableOutcome(agent, call.kind, !!config.FailClosed);
       outcome = { native: u.native, covered: true, refused: u.refused };
       native = respond(agent, call.kind, u.native, u.reason);
-      evaluation = { decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy: 'the hook\'s failure policy (the AI Guard service did not answer)' };
+      evaluation = { decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy: 'the hook\'s failure policy (the AI Guard service did not answer)', noVerdict: u.refused ? 'refused' : 'proceeded' };
       gap = { agent, kind: call.kind, identity: identity.identity, device: identity.device, failClosed: !!config.FailClosed, outcome: u.refused ? 'refused' : 'proceeded', reasonCode: u.reasonCode, reason: u.reason, summary: summarize(call).slice(0, 100) };
       workspaces.addGap(ws, { ...gap, scenario: scenarioId, mode });
       run.event(failurePolicyEvent({ agent, kind: call.kind, failClosed: !!config.FailClosed, refused: gap.outcome === 'refused', live: false }));
@@ -133,16 +134,16 @@ async function evaluateInner({ mode, cast, vertical, agent, scenario, custom, co
     if (!m) throw new InputError('real_unmapped', 'the AI Guard service answered in a shape this lab does not map (see the raw answer in the hops)'); // turned away: no reply row, no run id
     run.reply(replyEvent({ sent, agent })); // stamped the moment the reply was in hand
     if (m.decision === 'info') {
-      // HTTP 401, 403 or 5xx: the gateway answered and gave no verdict (a credential check or a fault). The row is information. The action gets the lab's own
+      // HTTP 401, 403 or 5xx, or a task that is not completed yet: the gateway answered and gave no verdict (a credential check or a fault). The row is information. The action gets the lab's own
       // failure policy: FailClosed refuses where the hook can refuse (the lab's stop), otherwise it proceeds and the lab records a gap. The gateway was
       // reached, so nothing here says unreachable, and no AI Guard decision is made or audited.
-      const u = answeredOutcome(agent, call.kind, sent.status, !!config.FailClosed);
+      const u = answeredOutcome(agent, call.kind, sent.status, !!config.FailClosed, m.reasonCode === 'INFO-AIGUARD-NOT-COMPLETED');
       outcome = { native: u.native, covered: true, refused: u.refused };
       native = respond(agent, call.kind, u.native, u.reason);
       gap = { agent, kind: call.kind, identity: identity.identity, device: identity.device, failClosed: !!config.FailClosed, outcome: u.refused ? 'refused' : 'proceeded', reasonCode: u.reasonCode, reason: u.reason, summary: summarize(call).slice(0, 100) };
       workspaces.addGap(ws, { ...gap, scenario: scenarioId, mode });
       run.event(failurePolicyEvent({ agent, kind: call.kind, failClosed: !!config.FailClosed, refused: gap.outcome === 'refused', live: false, status: sent.status }));
-      evaluation = { decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy: 'the hook\'s failure policy (the gateway gave no verdict)' };
+      evaluation = { decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy: 'the hook\'s failure policy (the gateway gave no verdict)', noVerdict: u.refused ? 'refused' : 'proceeded' };
       hops = buildRealHops({ trace, agent, hookRequest: shownRequest, native, sent, evaluation, mode: 'real' });
       return { ...base, covered: true, installed: true, hookRequest: shownRequest, evaluation, outcome, native, dialog: dialogFor({ agent, call: shown ?? call, outcome, reason: evaluation.reason }), gap, hops, real: { attempted: true, reached: true } };
     }
@@ -182,7 +183,6 @@ export async function evaluateAction({ runLog, ...args }) {
 function reasonOf(reasonCode, sent) {
   if (reasonCode === 'DENY-AIGUARD-BLOCKED') return 'The AI Guard service blocked the request before it reached the model.';
   if (reasonCode === 'DENY-AIGUARD-REDACTED') return 'The AI Guard service stopped a credential: the text was redacted before the model saw it.';
-  if (reasonCode === 'ALLOW-AIGUARD-ERROR') return 'The gateway answered with a non-blocking error; the action proceeds.';
   return 'The AI Guard service evaluated the request and raised no block.';
 }
 

@@ -4,7 +4,7 @@ import { visible } from "../safeText";
 import { ClaimTag, SourceTag } from "./Bits";
 import { ResultView } from "./EvaluateTab";
 
-function GapTable({ gaps }) {
+export function GapTable({ gaps }) {
   return (
     <div className="scroll"><table className="tbl tbl--wide" data-testid="gaps">
       <caption>Recorded gaps in this workspace (for review)</caption>
@@ -49,7 +49,7 @@ export default function GatewayTab({ story, mode, config, setConfig, resetSignal
           <button type="button" aria-pressed={!!config.FailClosed} onClick={() => setConfig({ ...config, FailClosed: !config.FailClosed })} data-testid="failclosed-toggle">FailClosed: {config.FailClosed ? "true (refuse)" : "false (keep working)"}</button>
           <SourceTag swagger />
         </div>
-        <p className="muted">FailClosed is the CodingAgent field of that name ({story.swaggerNames}). Default open: a hook fires on every tool call, so failing closed stops all work on a laptop that loses its tunnel. {mode === "live" ? "Live: the hook script really tries a loopback port nothing listens on." : "Mock: the same failure policy, from the table of outcomes."}</p>
+        <p className="muted">FailClosed is the CodingAgent field of that name ({story.swaggerNames}). Default open: a hook fires on every tool call, so failing closed stops all work on a laptop that loses its tunnel. {mode === "live" ? "Live: the hook script really tries a loopback port nothing listens on." : mode === "real" ? "Real: while the gateway is set to unreachable no call is made and the lab applies the same failure policy; reachable, the event goes to the AI Gateway." : "Mock: the same failure policy, from the table of outcomes."}</p>
         <h3 className="panel__sub">Agent</h3>
         <div className="seg" role="group" aria-label="Agent">
           {story.agents.map((a) => <button key={a.id} type="button" aria-pressed={agent === a.id} onClick={() => setAgent(a.id)} data-testid={`gw-agent-${a.id}`}>{a.name}</button>)}

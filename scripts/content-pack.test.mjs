@@ -41,5 +41,14 @@ test('the pack has a Why it matters entry, names no real company, tenant or docu
 });
 
 test('every glossary definition of a product claim says it is UNVERIFIED on our tenant', () => {
-  for (const g of buildPack().glossary.filter((x) => ['hook', 'managed-configuration', 'native-response', 'same-policy', 'secret-stop', 'device-identity', 'fail-open-closed', 'tls-termination'].includes(x.id))) assert.match(g.definition, /UNVERIFIED on our tenant/, g.id);
+  for (const g of buildPack().glossary.filter((x) => ['hook', 'managed-configuration', 'native-response', 'same-policy', 'secret-stop', 'device-identity', 'provenance-trailer', 'process-origin', 'fail-open-closed', 'tls-termination'].includes(x.id))) assert.match(g.definition, /UNVERIFIED on our tenant/, g.id);
+});
+
+test('the Provenance card is in the pack, says the key and form are lab-invented, and names no attribution credit', () => {
+  const pack = buildPack();
+  const card = pack.cards.find((c) => c.id === 'try-provenance');
+  assert.equal(card.action.href, '/#provenance');
+  assert.match(card.description, /lab-invented/);
+  for (const t of card.terms) assert.ok(pack.glossary.some((g) => g.id === t), t);
+  assert.ok(!/co-authored|generated with/i.test(JSON.stringify([card, pack.glossary.filter((g) => g.id.startsWith('prov') || g.id === 'process-origin')])));
 });

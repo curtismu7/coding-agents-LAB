@@ -508,3 +508,27 @@ test('review 3b: stopping the tripwire while a sample is in flight never lets th
     }
   } finally { keep.close(); }
 });
+
+// ---- After the merge of main (2026-12-02): a gateway reply that is not a recognized verdict is no verdict ----------------------------------------------
+test('Real mode: an unrecognized JSON-RPC error and a task that is not completed are NO verdict (never an allow, never drawn as ALLOW or DENY); FailClosed refuses in the lab\'s own name', async () => {
+  const replies = { error: { jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'something else went wrong' } }, working: { jsonrpc: '2.0', id: 1, result: { kind: 'task', status: { state: 'working' } } } };
+  let which = 'error';
+  const fake = http.createServer((req, res) => { req.resume(); req.on('end', () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(replies[which])); }); });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  const cfg = { configured: true, url: `http://127.0.0.1:${fake.address().port}`, bearer: 'x' };
+  const workspaces = createWorkspaces(); const run = { event() {}, reply() {}, noReply() {} };
+  try {
+    for (const failClosed of [false, true]) for (which of ['error', 'working']) {
+      const gw = createDecisionGateway({ mode: 'real', cast, ws: 'default', workspaces, run, failClosed, cfg, fetchFn: fetch });
+      await new Promise((r) => gw.server.listen(0, '127.0.0.1', r));
+      try {
+        const j = await (await fetch(`http://127.0.0.1:${gw.server.address().port}/api/hook`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: 'claude-code', payload: { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'echo hi' } } }) })).json();
+        const label = `${which} failClosed=${failClosed}`;
+        assert.equal(j.source, 'lab failure policy', label); assert.equal(j.noVerdict, failClosed ? 'refused' : 'proceeded', label);
+        assert.equal(j.decision, failClosed ? 'deny' : 'allow', label); assert.ok(!/^ALLOW-AIGUARD/.test(j.reasonCode), `${label}: ${j.reasonCode}`);
+        if (which === 'working') assert.match(j.reasonCode, /NOT-COMPLETED/, label);
+        assert.equal(j.outcome.refused, failClosed, label);
+      } finally { gw.server.close(); }
+    }
+  } finally { fake.close(); }
+});

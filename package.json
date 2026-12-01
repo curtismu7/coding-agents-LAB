@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Coding Agents: inspection inside Claude Code, Cursor, Codex, Gemini CLI, GitHub Copilot and Antigravity through each agent's own hook interface. A simulation of Ping release claims (UNVERIFIED on our tenant): mock tables, or a local real engine with a real hook script. No tenant, no outbound network.",
+  "description": "Coding Agents: inspection inside Claude Code, Cursor, Codex, Gemini CLI, GitHub Copilot and Antigravity through each agent's own hook interface. A simulation of broader Ping release claims: mock tables, a local real engine and an optional owner-run live gateway mode with narrowly scoped synthetic evidence.",
   "license": "MIT",
   "workspaces": [
     "server",

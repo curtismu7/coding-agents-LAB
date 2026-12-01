@@ -21,7 +21,7 @@ async function decideReal({ body, cast, ws, workspaces, run, failClosed, cfg, fe
   const failure = (u, decidedBy) => {
     const gap = { agent, kind: call.kind, identity: who.identity, device: who.device, failClosed, outcome: u.refused ? 'refused' : 'proceeded', reasonCode: u.reasonCode, reason: u.reason };
     workspaces.addGap(ws, { ...gap, mode: 'real' });
-    return maskDeep({ handled: true, kind: call.kind, native: respond(agent, call.kind, u.native, u.reason), decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy, outcome: { native: u.native, covered: true, refused: u.refused }, identity: who, traceId: trace.traceId, source: 'lab failure policy', gap });
+    return maskDeep({ handled: true, kind: call.kind, native: respond(agent, call.kind, u.native, u.reason), decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy, outcome: { native: u.native, covered: true, refused: u.refused }, identity: who, traceId: trace.traceId, source: 'lab failure policy', gap, noVerdict: u.refused ? 'refused' : 'proceeded' }); // nobody checked the action: the page never draws it as ALLOW or DENY
   };
   let sent;
   stats.gatewayCalls++;
@@ -30,7 +30,8 @@ async function decideReal({ body, cast, ws, workspaces, run, failClosed, cfg, fe
   }
   safely('reply', () => run.reply(replyEvent({ sent, agent })));
   const m = sent.mapped;
-  if (!m || m.decision === 'info') return failure(answeredOutcome(agent, call.kind, sent.status, failClosed), 'the hook\'s failure policy (the gateway gave no verdict)');
+  // No recognized verdict (HTTP 401, 403 or 5xx, an unrecognized JSON-RPC error, a task not completed yet): information, never an allow. The hook's failure policy answers.
+  if (!m || m.decision === 'info') return failure(answeredOutcome(agent, call.kind, sent.status, failClosed, m?.reasonCode === 'INFO-AIGUARD-NOT-COMPLETED'), 'the hook\'s failure policy (the gateway gave no verdict)');
   const outcome = nativeOutcome(agent, call.kind, m.decision);
   const reason = `${m.decidedBy}.`;
   workspaces.addAudit(ws, { agent, kind: call.kind, identity: who.identity, device: who.device, decision: m.decision, reasonCode: m.reasonCode, nativeDecision: outcome.native, traceId: trace.traceId, mode: 'real' });

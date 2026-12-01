@@ -8,24 +8,24 @@ export const HELP_SECTIONS = [
     ]
   },
   {
-    heading: "Measured vs simulated vs UNVERIFIED",
+    heading: "Public sources vs simulation vs tenant evidence",
     body: [
-      "MEASURED: the hook shapes were read in each vendor's own documentation at build time (2026-10-31) and tagged documented; the lab also emulates a fake Cursor client locally, which is tagged measured.",
+      "PUBLIC SOURCE: vendor hook contracts were checked 2026-11-30 and tagged documented; lab protocol rehearsal and the narrowly scoped live gateway observations are separate evidence layers, not installed-client verification.",
       "SIMULATED: the six agents' behaviour, the gateway's detection rules (known gaps are listed in the README — shell quoting tricks, paraphrases and middle-of-field secrets are not seen), and every decision in Mock mode.",
-      "UNVERIFIED: every product claim is a Ping release claim, UNVERIFIED on our tenant (release 2026-11-02). The banner on every tab says so."
+      "UNVERIFIED: broader product claims remain Ping release claims (release 2026-11-02). The 2026-11-30 synthetic sweep observed six recognizable gateway policy blocks, 35 inconclusive replies and one locally uncovered channel. It did not test managed deployment, verified identity, an installed editor or original tool-action prevention."
     ]
   },
   {
     heading: "How to use the page",
     body: [
-      "Tabs: Agents, Evaluate, Gateway down, Config, Diagram, Talk track.",
+      "Tabs: Agents, Evaluate, Gateway down, Provenance, Config, Diagram, Talk track. Provenance: one mock git push through the lab's own mock proxy; an agent's push gets a trailer line naming the agent, the developer's own push gets none, and an unreachable proxy continues and records a gap or refuses under FailClosed (the key and the line form are lab-invented).",
       "Agents: pick one of the six agents, then one kind of action; you see the managed configuration it reads, the request it writes to the hook, and the hook's native answer. Evaluate: pick an Agent and one of the Action buttons, then Run through the hook; you see the gateway's evaluation and the same answer drawn as the agent's own permission dialog. Gateway down: toggle Gateway: reachable / Gateway: unreachable and FailClosed true (refuse) / false (keep working), then Run the action.",
       "Config: edit the CodingAgent config (Enabled, FailClosed, Agents, Gateways) and Apply JSON; the generated managed-configuration text is display-and-download only. Diagram: ReactFlow with Simulate, Pause/Resume, Next and Reset positions and walkthrough."
     ]
   },
   {
     heading: "Mode honesty",
-    body: "The header badge shows the mode: Mock (tables), Live (local engine, loopback) or Real (live AI Guard, owner-only). Until the server answers, the banner honestly says 'SIMULATED, MOCK, LIVE or REAL mode'. Switching to Real needs the AI Gateway settings; if they are missing the button is disabled with the server's reason, and a refused switch stays in the old mode and says why."
+    body: "The header badge shows the mode: Mock (tables), Live (local engine, loopback) or Real (live AI Guard, owner-only). Until the server answers, the banner honestly says 'SIMULATED, MOCK, LIVE or REAL mode'. The header switches between Mock and Real; only the server's CODING_AGENTS_LAB_MODE=live opens the page in Live, and an action you type yourself in Mock runs the same local engine. Switching to Real needs the AI Gateway settings; if they are missing the button is disabled with the server's reason, and a refused switch stays in the old mode and says why."
   },
   {
     heading: "Masking, and what to type",

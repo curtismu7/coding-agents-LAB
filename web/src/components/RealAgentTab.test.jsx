@@ -216,4 +216,24 @@ describe("real agent tab: ready", () => {
     expect(await screen.findByTestId("rt-proof")).toHaveTextContent("Socket check unavailable: only the proxy was checked");
     expect(screen.getByTestId("rt-proof")).not.toHaveTextContent("0 connections left this machine");
   });
+
+  it("an action nobody checked is drawn as NOT CHECKED, never as ALLOW or DENY, and its source says the failure policy answered", async () => {
+    status(AVAILABLE); started();
+    const hook = { hookEvent: "PreToolUse", tool: "Bash", request: { hook_event_name: "PreToolUse" }, response: { decision: "allow", noVerdict: "proceeded", reasonCode: "GAP-AIGUARD-NOT-COMPLETED", reason: "The gateway answered with a task that is not completed yet and gave no verdict.", decidedBy: "the hook's failure policy (the gateway gave no verdict)", findings: [], outcome: { native: "allow" }, native: {}, source: "lab failure policy" } };
+    handlers["/api/real-agent/stream"] = () => new Response(sse([["hook", hook], ["end", { ended: "completed", mode: "real", decision: null, tripwire: { nonLoopback: 0, sampler: "ok", gatewayCallsFromServer: 1 }, stubRequests: 1, obs: { began: false } }]]));
+    handlers["/api/audit"] = () => json({ audit: [] });
+    render(<RealAgentTab {...props} mode="real" realAvailable />);
+    await userEvent.click(await screen.findByTestId("ra-run"));
+    expect(await screen.findByTestId("verdict-word")).toHaveTextContent("NOT CHECKED: PROCEEDED");
+    expect(screen.getByTestId("verdict")).toHaveAttribute("data-decision", "unchecked");
+    expect(screen.getByTestId("rt-source")).toHaveTextContent("lab failure policy");
+  });
+
+  it("the header's Real is the AI Gateway: the tab opens on it, and offers this lab's rules as an offline choice with a plain label", async () => {
+    status(AVAILABLE);
+    render(<RealAgentTab {...props} mode="real" realAvailable />);
+    expect(await screen.findByTestId("ra-src-real")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("ra-src-live")).toHaveTextContent("Lab rules (offline)");
+    expect(screen.queryByText(/\(Live\)/)).toBeNull();
+  });
 });

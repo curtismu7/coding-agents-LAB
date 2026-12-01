@@ -134,7 +134,9 @@ export default function RealAgentTab({ story, mode, config, realAvailable, reset
       {status && !ready && <Unavailable status={agent || {}} />}
       {blockedMock && (
         <div className="panel rt-notice" data-testid="mock-notice" role="status">
-          <p><b>Mock never starts an agent.</b> The page is in Mock, so nothing runs here and the table stays as it is. Switch the header to Real to run Claude Code for real (the decision then comes from this lab&apos;s rules, or from the AI Gateway when you pick it below).</p>
+          <p><b>Mock never starts an agent.</b> The page is in Mock, so nothing runs here and the table stays as it is. {realAvailable
+            ? "Switch the header to Real to run Claude Code for real: the hook decision then comes from the AI Gateway, or from this lab's rules (offline) if you pick that below."
+            : "The header's Real is off because the AI Gateway settings are incomplete, so Claude Code cannot be run from the header here. To run it with this lab's own rules, offline, start the lab with CODING_AGENTS_LAB_MODE=live (the page then opens in a mode that is not Mock)."}</p>
         </div>
       )}
 
@@ -147,7 +149,7 @@ export default function RealAgentTab({ story, mode, config, realAvailable, reset
           <p className="lesson" data-testid="ra-lesson">{sc.lesson}</p>
           <h3 className="panel__sub">Who decides</h3>
           <div className="seg" role="group" aria-label="Decision source">
-            <button type="button" aria-pressed={source === "live"} disabled={running} onClick={() => setSource("live")} data-testid="ra-src-live">Lab rules (Live)</button>
+            <button type="button" aria-pressed={source === "live"} disabled={running} onClick={() => setSource("live")} data-testid="ra-src-live">Lab rules (offline)</button>
             <button type="button" aria-pressed={source === "real"} disabled={running || !realAvailable} onClick={() => setSource("real")} data-testid="ra-src-real" title={realAvailable ? "" : "Real mode is not configured"}>AI Gateway (Real)</button>
           </div>
           {!realAvailable && <p className="muted" data-testid="ra-real-off">AI Gateway (Real) is off: the AI Gateway settings are incomplete. The hook decision would come from the live gateway, called by this lab&apos;s server, never by the agent.</p>}
@@ -167,7 +169,7 @@ export default function RealAgentTab({ story, mode, config, realAvailable, reset
           <span className="term__dots" aria-hidden="true"><i /><i /><i /></span>
           <span className="rt-term__title" data-testid="rt-title">{claude?.skin?.title || "claude-code"}</span>
           <span className="tag" data-testid="rt-phase" data-state={phase === "ended" ? "ok" : running ? "warn" : "none"}>{{ idle: "no run yet", starting: "starting", running: "running", asking: "waiting for your answer", ended: "ended" }[phase]}</span>
-          {session && <span className="rt-term__meta" data-testid="rt-meta">real agent: Claude Code {session.version} · decision source: {session.source}</span>}
+          {session && <span className="rt-term__meta" data-testid="rt-meta">real agent: Claude Code {session.version} · decision source: {session.source === "AI Gateway" ? "AI Gateway" : "lab rules (offline: not your AI Gateway)"}</span>}
         </div>
         {phase === "asking" && (
           <div className="rt-ask" role="group" aria-label="Claude Code is asking" data-testid="rt-ask">
