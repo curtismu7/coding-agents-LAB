@@ -67,7 +67,7 @@ textarea { width: 100%; display: block; font-family: var(--font-mono); font-size
 .tbl td[data-state="none"] { border-left: 4px solid var(--danger-text); }
 .verdict { border: 2px solid var(--border); border-radius: 8px; padding: 10px 14px; margin: 8px 0; background: var(--surface-2); color: var(--text); }
 .verdict[data-decision="deny"] { border-color: var(--danger-text); background: var(--accent-soft); }
-.verdict[data-decision="ask"], .verdict[data-decision="alert"] { border-color: var(--status-warn); }
+.verdict[data-decision="ask"], .verdict[data-decision="alert"], .verdict[data-decision="unchecked"] { border-color: var(--status-warn); }
 .verdict[data-decision="allow"] { border-color: var(--status-ok); }
 .verdict__word { font-size: 22px; font-weight: 800; letter-spacing: 0.04em; }
 .verdict__code { font-family: var(--font-mono); font-weight: 700; }

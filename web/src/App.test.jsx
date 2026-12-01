@@ -327,7 +327,7 @@ describe("the header's Real is the AI Gateway, never the local engine", () => {
     await userEvent.selectOptions(screen.getByTestId("mode-select"), "real");
     await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("Mode: real (live AI Guard)"), T);
     expect(screen.getByTestId("mode-select")).toHaveValue("real");
-    expect(screen.getByTestId("banner")).toHaveTextContent(/REAL ENFORCEMENT/);
+    expect(screen.getByTestId("banner")).toHaveTextContent(/REAL GATEWAY REPLY, SIMULATED AGENTS/);
     await click("sc-benign");
     await waitFor(() => expect(sent.at(-1)).toMatchObject({ mode: "real", scenario: "benign" }), T);
     expect(sent.some((x) => x.mode === "live")).toBe(false);
@@ -342,12 +342,47 @@ describe("the header's Real is the AI Gateway, never the local engine", () => {
     await waitFor(() => expect(sent.at(-1).mode).toBe("mock"), T);
   }, 90000);
 
+  it("a gateway that does not answer is never drawn as ALLOW: nobody checked the action, it proceeded (FailClosed off)", async () => {
+    await isLoopbackGateway();
+    await evaluate0();
+    await userEvent.selectOptions(screen.getByTestId("mode-select"), "real");
+    await click("sc-benign");
+    await waitFor(() => expect(screen.getByTestId("reason-code")).toHaveTextContent("GAP-GATEWAY-UNREACHABLE"), T);
+    expect(screen.getByTestId("verdict-word")).toHaveTextContent(/^NOT CHECKED: PROCEEDED$/);
+    expect(screen.getByTestId("verdict")).toHaveAttribute("data-decision", "unchecked"); // the amber tone, never the green of an allow
+    expect(screen.getByTestId("result")).not.toHaveTextContent(/Engine decision/);
+    expect(screen.getByTestId("engine-line")).toHaveTextContent(/No decision was made.*failure policy.*allow/);
+    expect(screen.getByTestId("no-findings")).toHaveTextContent(/No rule was run/);
+    expect(screen.getByRole("heading", { name: /^2\. No evaluation/ })).toBeInTheDocument();
+    expect(screen.getByTestId("native-decision")).toHaveTextContent("allow"); // what the hook really prints does not change
+  }, 60000);
+
+  it("Gateway down says not checked in Mock too, proceeded or refused; a reachable gateway still says ALLOW or DENY", async () => {
+    await mount();
+    await tab("Gateway down");
+    await click("gw-run");
+    await waitFor(() => expect(screen.getByTestId("verdict-word")).toHaveTextContent(/^NOT CHECKED: PROCEEDED$/), T);
+    await click("failclosed-toggle"); await click("gw-run");
+    await waitFor(() => expect(screen.getByTestId("verdict-word")).toHaveTextContent(/^NOT CHECKED: REFUSED$/), T);
+    expect(screen.getByTestId("verdict")).toHaveAttribute("data-decision", "deny"); // the action was refused
+    expect(screen.getByTestId("engine-line")).toHaveTextContent(/No decision was made.*failure policy.*deny/);
+    await click("down-toggle"); await click("gw-run");
+    await waitFor(() => expect(screen.getByTestId("verdict-word")).toHaveTextContent(/^DENY$/), T);
+    expect(screen.getByTestId("engine-line")).toHaveTextContent(/^Engine decision deny becomes native deny$/);
+    await tab("Evaluate"); await screen.findByTestId("verdict", {}, T);
+    await click("sc-benign");
+    await waitFor(() => expect(screen.getByTestId("verdict-word")).toHaveTextContent(/^ALLOW$/), T);
+    expect(screen.getByTestId("verdict")).toHaveAttribute("data-decision", "allow");
+  }, 60000);
+
   it("the evaluate note in Real says the event goes to the AI Gateway, and never calls itself Mock", async () => {
     await isLoopbackGateway();
     await evaluate0();
     await userEvent.selectOptions(screen.getByTestId("mode-select"), "real");
     await waitFor(() => expect(screen.getByTestId("evaluate-mode-note")).toHaveTextContent(/^Real: .*AI Gateway/), T);
     expect(screen.getByTestId("evaluate-mode-note")).not.toHaveTextContent(/table|Nothing leaves/);
+    expect(screen.getByTestId("evaluate-mode-note")).not.toHaveTextContent(/answer is the gateway's own/); // only a recognized verdict is the gateway's
+    expect(screen.getByTestId("evaluate-mode-note")).toHaveTextContent(/Only a verdict this lab recognizes/);
   }, 60000);
 
   it("an own action typed in Mock does not follow the visitor into Real", async () => {
