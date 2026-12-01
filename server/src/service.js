@@ -68,7 +68,7 @@ async function evaluateInner({ mode, cast, vertical, agent, scenario, custom, co
   const trace = newTrace(traceparent);
   const identity = identityFrom(mockCertSubject(cast));
   const chn = agentById(agent).channels[call.kind];
-  const channel = { event: chn.event, status: chn.status, documented: chn.documented, illustrative: chn.illustrative, canBlock: chn.canBlock, canAsk: chn.canAsk };
+  const channel = { event: chn.event, status: chn.status, documented: chn.documented, illustrative: chn.illustrative, canBlock: chn.canBlock, canAsk: chn.canAsk, canInspect: chn.canInspect, resultOnly: chn.resultOnly };
   const base = { channel, scenario: scenarioId, lesson, expected, agent, agentName: agentById(agent).name, kind: call.kind, call: { ...(shown ?? call), summary: summarize(shown ?? call) }, mode, down: !!down, identity, certSubject: mockCertSubject(cast), traceId: trace.traceId, failClosed: !!config.FailClosed };
 
   if (!isCovered(config, agent)) {
@@ -182,7 +182,6 @@ export async function evaluateAction({ runLog, ...args }) {
 function reasonOf(reasonCode, sent) {
   if (reasonCode === 'DENY-AIGUARD-BLOCKED') return 'The AI Guard service blocked the request before it reached the model.';
   if (reasonCode === 'DENY-AIGUARD-REDACTED') return 'The AI Guard service stopped a credential: the text was redacted before the model saw it.';
-  if (reasonCode === 'ALLOW-AIGUARD-ERROR') return 'The gateway answered with a non-blocking error; the action proceeds.';
   return 'The AI Guard service evaluated the request and raised no block.';
 }
 

@@ -49,9 +49,10 @@ test('generated managed configuration: text only, parseable, carries the failure
   assert.equal(all.length, 6);
   for (const g of all) {
     assert.equal(typeof g.text, 'string');
-    assert.match(g.text, /--fail-closed/); assert.match(g.text, /tunnel-1\.airguard\.example/); assert.ok(g.bodyStatus === 'illustrative' && g.caveat);
-    const jsonPart = g.text.slice(g.text.indexOf('{'), g.text.lastIndexOf('}') + 1);
-    assert.doesNotThrow(() => JSON.parse(jsonPart), g.agent);
+    assert.match(g.text, /--fail-closed/); assert.match(g.text, /tunnel-1\.airguard\.example/); assert.ok(['documented', 'illustrative'].includes(g.bodyStatus) && g.caveat);
+    assert.equal(g.checked, '2026-11-30');
+    if (g.format === 'json') assert.doesNotThrow(() => JSON.parse(g.text), g.agent);
+    else assert.match(g.text, /^allow_managed_hooks_only = true/m);
   }
   const claude = JSON.parse(generateFor('claude-code', cfg).text);
   assert.equal(claude.allowManagedHooksOnly, true);
@@ -59,6 +60,14 @@ test('generated managed configuration: text only, parseable, carries the failure
   assert.equal(generateFor('claude-code', cfg).path, '/Library/Application Support/ClaudeCode/managed-settings.json');
   assert.equal(generateFor('antigravity', cfg).pathStatus, 'illustrative');
   assert.equal(generateFor('claude-code', cfg).pathStatus, 'documented');
+  const codex = generateFor('codex', cfg);
+  assert.equal(codex.pathStatus, 'documented');
+  assert.doesNotMatch(codex.text, /PreInvocation/, 'Codex uses only its documented events');
+  assert.match(codex.text, /\[\[hooks.UserPromptSubmit\]\]/);
+  const ag = JSON.parse(generateFor('antigravity', cfg).text);
+  assert.ok(ag['coding-agents-lab'].PreInvocation);
+  assert.ok(ag['coding-agents-lab'].PreToolUse);
+  assert.equal(ag.hooks, undefined, 'Antigravity has named top-level definitions, not Claude hooks.json');
   assert.deepEqual(generateAll({ ...cfg, Agents: { cursor: true } }).map((g) => g.agent), ['cursor'], 'only covered agents get text');
   assert.ok(!/--fail-closed/.test(generateFor('cursor', { ...cfg, FailClosed: false }).text));
 });
@@ -75,6 +84,6 @@ test('the default is open: FailClosed is false by default, in the default config
   assert.equal(validateConfig({ Enabled: true }).config.FailClosed, false);
 });
 
-test('the Copilot policy body carries version 1 (tagged illustrative), the Cursor one too', () => {
+test('the Copilot policy body carries documented version 1, the Cursor one too', () => {
   for (const id of ['copilot', 'cursor']) assert.equal(JSON.parse(generateFor(id, defaultConfig(DEFAULT_CAST)).text).version, 1, id);
 });

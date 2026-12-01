@@ -63,6 +63,11 @@ test('mapGatewayAnswer: the measured shapes map to deny/allow', () => {
   assert.equal(mapGatewayAnswer({ body: { jsonrpc: '2.0', id: 'x' }, status: 500 }).decision, 'info');
 });
 
+test('mapGatewayAnswer: an unrecognized JSON-RPC error is inconclusive, never ALLOW-AIGUARD-ERROR', () => {
+  const generic = { jsonrpc: '2.0', id: 'x', error: { code: -32601, message: 'method not found' } };
+  for (const status of [200, 400, 404]) assert.equal(mapGatewayAnswer({ body: generic, status }), null);
+});
+
 test('mapGatewayAnswer: an HTTP 401, 403 or 5xx is information, never a policy decision, whatever its body says (a credential check or a fault)', () => {
   const generic = { jsonrpc: '2.0', id: 'x', error: { code: -32000, message: 'something else went wrong' } };
   for (const status of [401, 403, 500, 502, 503]) {

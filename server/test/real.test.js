@@ -126,13 +126,17 @@ test('real mode without configuration: a fixed 400 reason that names the keys, n
 });
 
 test('real mode: an unmapped answer shape is a fixed 400, and the raw body is in the hops, never the error', async () => {
-  await withStub({ hello: true }, async (url) => withRealEnv(url, async () => {
-    await withServer(async (api) => {
-      const r = await post(api, '/api/evaluate', { mode: 'real', agent: 'claude-code', scenario: 'benign' });
-      assert.equal(r.status, 400);
-      assert.equal((await r.json()).error, 'real_unmapped');
-    });
-  }));
+  for (const body of [{ hello: true }, { jsonrpc: '2.0', id: 'x', error: { code: -32601, message: 'method not found' } }]) {
+    await withStub(body, async (url) => withRealEnv(url, async () => {
+      await withServer(async (api) => {
+        const r = await post(api, '/api/evaluate', { mode: 'real', agent: 'claude-code', scenario: 'benign' });
+        assert.equal(r.status, 400);
+        const answer = await r.json();
+        assert.equal(answer.error, 'real_unmapped');
+        assert.ok(!/ALLOW-AIGUARD-ERROR/.test(JSON.stringify(answer)), 'no inconclusive gateway reply is an allow');
+      });
+    }));
+  }
 });
 
 test('a credential typed in real mode is absent from every field of the response', async () => {

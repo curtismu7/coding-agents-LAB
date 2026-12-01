@@ -120,6 +120,7 @@ const CALL = 'the message/send call';
 // One reply -> one event. `sent` is sendToAiGuard()'s answer: { status, body, mapped }. The lab's own mapping (aiguard.js) is reused to tell the kinds of
 // reply apart, but a row says what the lab received, not what the lab then decided: a JSON-RPC error that is not the measured policy-block message, a task
 // that is not completed and the redaction marker (the lab's reading of an echoed prompt) are information, never a pass or a refusal.
+// An unrecognized JSON-RPC error aborts as real_unmapped before a reply event is built; replyEvent keeps a defensive no-verdict label if called directly.
 export function replyEvent({ sent, agent }) {
   const status = Number.isInteger(sent.status) ? sent.status : null;
   const code = sent.mapped?.reasonCode;
@@ -127,7 +128,7 @@ export function replyEvent({ sent, agent }) {
   if (sent.mapped?.decision === 'info') return done('gateway', 'info', `http-${status}`, `The gateway answered ${CALL} with HTTP ${status}. The lab reads that as the gateway's reply status (a credential check for 401 and 403, a fault for 5xx), not as a policy decision, so the lab holds no verdict and this is information.`, {});
   if (code === 'DENY-AIGUARD-BLOCKED') return done('privilege', 'refused', 'policy-stop', `The gateway answered ${CALL} with a JSON-RPC error that carries the policy-block message the lab measured on 2026-11-06: the lab reads that as AI Guard stopping the request.`, {});
   if (code === 'DENY-AIGUARD-REDACTED') return done('privilege', 'info', 'redaction-marker', `The gateway completed the task and its reply carries a [REDACTED:...] marker. The lab reads that as the data-loss policy stopping the text, but the gateway did not report a verdict, so this is information.`, { state: 'completed' });
-  if (code === 'ALLOW-AIGUARD-ERROR') return done('gateway', 'info', 'error-reply', `The gateway answered ${CALL} with a JSON-RPC error that is not the measured policy-block message. The lab cannot tell a fault from a refusal here (it lets the action proceed), so this is information.`, {});
+  if (sent.body?.error) return done('gateway', 'info', 'error-reply', `The gateway answered ${CALL} with a JSON-RPC error that is not the measured policy-block message. It carries no verified policy verdict and is not an allow.`, {});
   // The last mapped answer (mapGatewayAnswer gives no other code): a completed task with no marker. Any other reply never reaches here (the caller turns it away).
   const state = String(sent.body?.result?.status?.state ?? '');
   return state === 'completed'

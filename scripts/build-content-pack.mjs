@@ -45,7 +45,7 @@ export function buildPack() {
     sources: [
       { id: 'deck-slide-49', title: 'Ping ID4AI Workforce H2 2026 deck, slide 49: Coding Agents', url: 'https://example.invalid/ping-id4ai-workforce-h2-2026-deck', kind: 'deck', use: 'The coding-agents release claims.', status: 'read', checked: '2026-10-31' },
       { id: 'console-swagger', title: 'Privilege console swagger, 2026-10-31 (schema only)', url: 'https://example.invalid/privilege-console-swagger', kind: 'schema', use: 'Field names for the CodingAgent config. It proves names exist, not behaviour.', status: 'read', checked: '2026-10-31' },
-      { id: 'agent-hook-docs', title: 'The six agents\' own hook documentation (listed in README.md, Sources)', url: 'https://example.invalid/agent-hook-docs', kind: 'vendor-docs', use: 'Which shapes are documented; the rest are marked illustrative.', status: 'read', checked: '2026-10-31' },
+      { id: 'agent-hook-docs', title: 'The six agents\' own hook documentation (listed in README.md, Sources)', url: 'https://example.invalid/agent-hook-docs', kind: 'vendor-docs', use: 'Which shapes are documented; the rest are marked illustrative.', status: 'read', checked: '2026-11-30' },
     ],
     cards: [
       ...story.scenarios.map((sc, i) => ({ id: `try-${sc.id}`, label: `Action ${i + 1}: ${sc.title}`, description: sc.lesson, group: 'try-it', action: { type: 'route', href: '/#evaluate' }, terms: terms[sc.id], story: sid(i + 1) })),
