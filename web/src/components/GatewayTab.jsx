@@ -4,7 +4,7 @@ import { visible } from "../safeText";
 import { ClaimTag, SourceTag } from "./Bits";
 import { ResultView } from "./EvaluateTab";
 
-function GapTable({ gaps }) {
+export function GapTable({ gaps }) {
   return (
     <div className="scroll"><table className="tbl tbl--wide" data-testid="gaps">
       <caption>Recorded gaps in this workspace (for review)</caption>

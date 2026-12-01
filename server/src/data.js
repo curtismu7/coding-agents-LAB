@@ -17,6 +17,8 @@ export const CLAIMS = [
   { id: 'native', claim: 'A decision returns as that agent\'s native allow, deny or ask response, so a refusal appears in the developer\'s normal permission dialog carrying the reason, not as an error.' },
   { id: 'secrets', claim: 'A prompt carrying a credential is stopped outright, so it never reaches the model provider. Risky tool arguments raise an alert and stay in the audit trail without interrupting local work.' },
   { id: 'identity', claim: 'Every evaluation carries the developer\'s identity and device, taken from the machine\'s certificate, so the audit trail says who ran what on which laptop.' },
+  { id: 'origin', claim: 'The rules can tell the person from the agent by where the process came from, so a push the developer types and a push an agent writes are not treated alike.' },
+  { id: 'provenance', claim: 'A push written by an agent can carry a trailer line, added by the proxy, that names the agent that wrote it. The line comes from the proxy, not from the agent.' },
   { id: 'fail', claim: 'Developers keep working if the gateway is briefly unreachable, and the gap is recorded for review. Regulated environments can require a refusal instead, set per tenant (FailClosed).' },
   { id: 'why-hook', claim: 'Inspecting a coding agent otherwise means terminating TLS: a certificate on every developer machine and a decryption policy. A hook avoids all of it, but only covers agents it is installed into, which is why the endpoint sensor still finds the ones that are not on the list.' },
 ];
@@ -56,6 +58,33 @@ export const SCENARIOS = [
     lesson: 'Nothing risky. The hook says nothing, the agent carries on, and the evaluation is still in the audit trail with the developer and the device.' },
 ];
 
+// The Provenance tab. The deck's claim is one line; everything below that line is lab-invented and says so (LAB_INVENTED), and what is open is listed
+// as NOT_MODELLED. The names are invented on purpose: the agent, the trailer key and the line form are not Ping's.
+export const PROV_AGENT = 'aurora-coder';
+export const PROV_TRAILER_KEY = 'Agent-Provenance';
+export const PROV_PUSH = { remote: 'https://git.{{castHost}}.example/{{castRepo}}.git', branch: 'fix/retry-delay', message: 'Fix the retry delay in {{castRepo}}' };
+export const PROV_SCENARIOS = [
+  { id: 'agent-push', title: 'A push written by an agent', origin: 'agent-process',
+    lesson: 'The coding agent runs git push from its own process. The proxy sees where the process came from, adds one trailer line that names the agent, and the push goes on. The line comes from the proxy, so the agent cannot leave it out or write its own.' },
+  { id: 'person-push', title: 'The same push typed by the developer', origin: 'person-shell',
+    lesson: 'The developer types the same push in their own terminal. The proxy tells the two apart by the process origin, so no agent wrote it and no trailer is added. The identity and device are the same, because the developer is.' },
+];
+export const PROV_LAB_INVENTED = [
+  'The agent name aurora-coder, and that the agent reports its own name: the lab does not check it.',
+  'The trailer key Agent-Provenance and its one-line "Key: value" form.',
+  'That the line is shown at the end of the tip commit message of the push.',
+  'The two process origins, agent-process and person-shell, and the rule that reads them.',
+  'The reason codes (PROV-...) and the wording of the five steps.',
+  'That a person\'s push meets the same failure policy as an agent\'s when the proxy is unreachable.',
+];
+export const PROV_NOT_MODELLED = [
+  'The real trailer format: which key, whether it sits on each commit or on the push as a whole, and whether the proxy rewrites commits or records a note beside them.',
+  'How a proxy can add a line to a push without changing commit ids or breaking signed commits. The lab only shows the line.',
+  'How the real product tells an agent\'s push from a person\'s. The lab reads a field it invented.',
+  'Whether the agent name is verified, and whether the line reaches the audit trail or a SIEM.',
+  'Live and Real modes: this card is the lab\'s own mock proxy in every mode, and it starts no run record.',
+];
+
 export const TALK_TRACK = [
   { id: 'say-first', title: 'Say this first', say: 'Everything on this page is simulated, and every product claim is a Ping release claim, unverified on our tenant: the 2026-11-02 release is not there yet. The idea is the shape of the control: inspect a coding agent at the agent, with the agent\'s own hook, and answer in the agent\'s own language.' },
   { id: 'why-hook', title: 'Why a hook', say: 'A coding agent reads the repository, follows instructions in files, calls internal tools and holds the developer\'s credentials, yet its traffic bypasses the gateway. The usual fix is to terminate TLS: a certificate on every developer machine and a decryption policy. A hook avoids all of it. The cost is coverage: a hook only protects agents it is installed into, which is why the endpoint sensor still looks for the ones that are not on the list.' },
@@ -64,6 +93,7 @@ export const TALK_TRACK = [
   { id: 'secrets', title: 'Secrets stop before they leave', say: 'A prompt carrying a credential is stopped outright, so it never reaches the model provider. Risky tool arguments are different: they raise an alert and stay in the audit trail without interrupting local work. Block where it is clearly wrong, alert where interrupting would cost more than it saves.' },
   { id: 'identity', title: 'Who ran what, on which laptop', say: 'Every evaluation carries the developer and the device, taken from the machine\'s certificate. In the lab the certificate subject is a mock string; the audit list on the Evaluate tab shows the person and the device for each action. Prompts are kept redacted.' },
   { id: 'fail', title: 'Never in the way of a working developer', say: 'If the gateway is briefly unreachable the developer keeps working and the gap is recorded for review. That is the default: a hook fires on every tool call, so failing closed stops all work on a laptop that loses its tunnel. A regulated tenant can set FailClosed and get a refusal instead. Flip the switch on the Gateway down tab and run an action both ways.' },
+  { id: 'provenance', title: 'Who wrote this push', say: 'The deck says a push written by an agent can carry one trailer line, added by the proxy, that names the agent. On the Provenance tab run the agent\'s push, then the same push typed by the developer: the first gets the line, the second does not, and both are attributed to the same developer and device. Then make the proxy unreachable. By default the push continues without the line and the gap is recorded, so the gap list says which pushes left without provenance; set FailClosed and the push is refused. All of it is simulated and unverified on our tenant. The key, the line form and the agent name are the lab\'s own, and the real format is an open question: ask Ping before presenting it as fact.' },
   { id: 'why-it-matters', title: 'Why it matters', say: 'The challenge: a coding agent reads the repository, takes instructions from files in it, calls internal tools and holds the developer\'s credentials, yet bypasses every gateway control, so prompts and source leave uninspected. Technically: prompts, shell commands, file reads, MCP calls and tool results are evaluated at the agent, through its own hook interface. For the business: source code and credentials stop leaving through coding agents without a TLS-decryption project, with one policy and one audit trail.' },
   { id: 'live', title: 'Mock and Live', say: 'Mock is a table. Live is real: a hook script reads the agent\'s JSON on stdin, posts it over loopback to this server and prints the agent\'s native answer, so you can type your own action and watch the whole chain. Still nothing leaves the machine.' },
   { id: 'real', title: 'Real enforcement', say: 'Real mode sends the hook event out of this machine to the tenant\'s live AI Gateway, where Privilege\'s AI Guard is in the decision path. A credential in the prompt comes back redacted by the gateway\'s data-loss policy and the lab maps that to a deny; an outright policy block maps to a deny too; a clean answer allows. The mapping is lab-invented; the deny itself is the gateway\'s own. Expect roughly twenty seconds per call: the live gateway is slow.' },

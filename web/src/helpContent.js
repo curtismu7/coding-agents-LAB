@@ -18,7 +18,7 @@ export const HELP_SECTIONS = [
   {
     heading: "How to use the page",
     body: [
-      "Tabs: Agents, Evaluate, Gateway down, Config, Diagram, Talk track.",
+      "Tabs: Agents, Evaluate, Gateway down, Provenance, Config, Diagram, Talk track. Provenance: one mock git push through the lab's own mock proxy; an agent's push gets a trailer line naming the agent, the developer's own push gets none, and an unreachable proxy continues and records a gap or refuses under FailClosed (the key and the line form are lab-invented).",
       "Agents: pick one of the six agents, then one kind of action; you see the managed configuration it reads, the request it writes to the hook, and the hook's native answer. Evaluate: pick an Agent and one of the Action buttons, then Run through the hook; you see the gateway's evaluation and the same answer drawn as the agent's own permission dialog. Gateway down: toggle Gateway: reachable / Gateway: unreachable and FailClosed true (refuse) / false (keep working), then Run the action.",
       "Config: edit the CodingAgent config (Enabled, FailClosed, Agents, Gateways) and Apply JSON; the generated managed-configuration text is display-and-download only. Diagram: ReactFlow with Simulate, Pause/Resume, Next and Reset positions and walkthrough."
     ]

@@ -32,6 +32,10 @@ Every evaluation carries the developer and the device, taken from the machine's 
 
 If the gateway is briefly unreachable the developer keeps working and the gap is recorded for review. That is the default: a hook fires on every tool call, so failing closed stops all work on a laptop that loses its tunnel. A regulated tenant can set FailClosed and get a refusal instead. Flip the switch on the Gateway down tab and run an action both ways.
 
+## Who wrote this push
+
+The deck says a push written by an agent can carry one trailer line, added by the proxy, that names the agent. On the Provenance tab run the agent's push, then the same push typed by the developer: the first gets the line, the second does not, and both are attributed to the same developer and device. Then make the proxy unreachable. By default the push continues without the line and the gap is recorded, so the gap list says which pushes left without provenance; set FailClosed and the push is refused. All of it is simulated and unverified on our tenant. The key, the line form and the agent name are the lab's own, and the real format is an open question: ask Ping before presenting it as fact.
+
 ## Why it matters
 
 The challenge: a coding agent reads the repository, takes instructions from files in it, calls internal tools and holds the developer's credentials, yet bypasses every gateway control, so prompts and source leave uninspected. Technically: prompts, shell commands, file reads, MCP calls and tool results are evaluated at the agent, through its own hook interface. For the business: source code and credentials stop leaving through coding agents without a TLS-decryption project, with one policy and one audit trail.

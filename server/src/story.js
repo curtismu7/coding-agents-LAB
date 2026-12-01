@@ -1,6 +1,6 @@
 import { fillDeep, VERTICALS } from './cast.js';
 import { AGENTS, KINDS, KIND_LABEL, nativeRequest, respond } from './agents.js';
-import { BANNER, CLAIMS, CLAIM_LABEL, FIELD_SOURCE, FIELD_SOURCE_LAB, INTRO, RELEASE, SCENARIOS, TALK_TRACK, TITLE, mcpAllowFor } from './data.js';
+import { BANNER, CLAIMS, CLAIM_LABEL, FIELD_SOURCE, FIELD_SOURCE_LAB, INTRO, PROV_AGENT, PROV_LAB_INVENTED, PROV_NOT_MODELLED, PROV_PUSH, PROV_SCENARIOS, PROV_TRAILER_KEY, RELEASE, SCENARIOS, TALK_TRACK, TITLE, mcpAllowFor } from './data.js';
 import { CONFIG_FIELDS, SWAGGER_NAMES, defaultConfig } from './codingConfig.js';
 import { ctxFor, scenarioCall } from './evaluation.js';
 import { identityFrom, mockCertSubject } from './identity.js';
@@ -43,6 +43,7 @@ export function buildStory(cast, vertical) {
     defaultConfig: defaultConfig(cast), mcpAllow: mcpAllowFor(cast),
     scenarios: SCENARIOS.map((sc) => { const x = scenarioCall(cast, sc.id); return { id: sc.id, title: x.scenario.title, kind: sc.kind, expected: sc.expected, lesson: fillDeep(sc.lesson, cast), call: x.call }; }),
     agents: AGENTS.map((a) => agentView(a, cast, SCENARIOS.map((sc) => ({ id: sc.id, title: sc.title, kind: sc.kind, expected: sc.expected })))), kinds: KINDS, kindLabel: KIND_LABEL,
+    provenance: { agent: PROV_AGENT, trailerKey: PROV_TRAILER_KEY, push: fillDeep(PROV_PUSH, cast), scenarios: PROV_SCENARIOS, labInvented: PROV_LAB_INVENTED, notModelled: PROV_NOT_MODELLED },
     certSubject: subject, identity: identityFrom(subject),
     talkTrack: s.talkTrack, cast, vertical, verticals: Object.keys(VERTICALS),
   };
