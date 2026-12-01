@@ -1,6 +1,6 @@
 # Mock mode in a Cursor-style window: spec and handoff
 
-**Status:** draft, from the owner's words (2026-12-01): "coding agents should be both real (use claude CLI) and mock (using fake Cursor UI, which we already built in AI-DEMO2)". **Owner:** curtismu7. **Tier:** 2.
+**Status:** agreed, from the owner's words (2026-12-01): "coding agents should be both real (use claude CLI) and mock (using fake Cursor UI, which we already built in AI-DEMO2)", and "drop Live" (the same day). **Owner:** curtismu7. **Tier:** 2.
 
 Written for: the building agent that does this alone. It is the Mock half. **The Real half is `docs/specs/2026-11-30-real-agents.md` and its handoff (branch `spec/real-agents`), already agreed and being built by another agent. Do not change that work, its branch or its worktrees.**
 
@@ -17,7 +17,7 @@ Written for: the building agent that does this alone. It is the Mock half. **The
 ## What to build
 1. **`web/src/components/CursorWindow.jsx`**: title bar, activity bar and file tree, an editor tab with the file the scenario touches, the chat panel with the agent's turns, the terminal, the status bar. Used in **Mock**, and only when the chosen agent is Cursor.
 2. **The scenario plays in it,** from the Mock answer the server already returns: the request in the chat, the tool call, then the hook's answer **in Cursor's own place for it** (a refusal in the chat, an ask as Allow and Reject, a terminal line that never runs). No new endpoint, no new decision logic.
-3. **Mock opens on Cursor;** Real and Live open on Claude Code. A link to a chosen agent still wins. The other five agents keep their present windows.
+3. **Mock opens on Cursor;** Real opens on Claude Code. A link to a chosen agent still wins. The other five agents keep their present windows.
 4. **Labels:** a "Simulated Cursor window" chip always visible inside the window, and the line "Drawn by this lab. Not a product screenshot." No Cursor logo or artwork.
 
 ## Acceptance criteria (each is a check; failing test first)
@@ -26,7 +26,7 @@ Written for: the building agent that does this alone. It is the Mock half. **The
 3. "No hook event" and "observe only" are shown as that. The window never shows a block the table does not contain.
 4. Allow and Reject in an ask are drawn only: pressing one says what Cursor would do and sends nothing.
 5. **Mock starts no process and makes no new request**: a server test counts spawns (0), a web test lists the requests. `mockTable.json` is byte-identical.
-6. In Live and Real the Cursor window never appears as if it were real: Cursor stays the labelled simulated card (the real-agents spec keeps Cursor simulated).
+6. Outside Mock the Cursor window never appears as if it were real: Cursor stays the labelled simulated card (the real-agents spec keeps Cursor simulated).
 7. Switching mode, agent, vertical or Reset mid-play stops the play and leaves no half-drawn state.
 8. Every string goes through the existing mask and `visible()`; the corpus sweep covers the new window.
 9. 1600, 1280, 900, 768 and 375px, light and dark: no sideways page scroll (below 900px: chat first, then the editor and terminal as tabs). Keyboard only. Reduced motion shows the end state. A 40-character brand and a long command wrap.
@@ -43,8 +43,21 @@ Own worktree and branch from `origin/main` (`feat/mock-cursor-ui`), explicit sta
 
 **Collision:** the real-agents work edits `App.jsx`, `EvaluateTab.jsx` and the run page. Keep this in new files where you can. If that branch has merged, start from the new `main`; if it is open, list the files you both touch in the PR and let the owner choose the order.
 
+## Live is dropped (owner, 2026-12-01)
+The modes become **Mock and Real**. This is a **second PR, `feat/drop-live`, after the Cursor window and after the real-agents work has merged**, because it edits the same files. Do not start it earlier.
+
+What Live does today and where it goes:
+| Today, only in Live | After |
+|---|---|
+| The visitor types an action of their own | **Kept, in Mock.** The same rules (`detect.js`, `evaluation.js`) judge it in the server's own process, labelled "judged by this lab's rules, not from the table". It starts no process and never reaches a real agent |
+| The hook script `hooks/lab-hook.mjs` is run for each evaluation | **Kept, in Real:** it is the hook the real `claude` runs. `/api/hook` stays |
+| Real agents can run without the AI Gateway (real-agents spec, "Live and Real") | **Gone.** Real agents run in Real only, and need the gateway settings. The real-agents spec is written before this decision: its builder must be told (see the question below) |
+| `CODING_AGENTS_LAB_MODE=live`, a saved `live` in the browser, `mode=live` in a request | Opens Mock, with one plain line saying Live is gone. `mode=live` in an API call is `400 bad_mode`. Never silently Real |
+
+Checks (failing test first): `/api/info` lists `mock` and `real`; the header shows two; the word Live is nowhere on the page, in the README, the talk track, the help or the content pack; each row above; run records saved as `live` are not shown as `real`; every test that used Live is rewritten for the mode that keeps the behaviour, none is deleted without its replacement; the corpus sweep still covers the typed action.
+
 ## Questions for the owner (write BLOCKED, never decide)
-1. The header has **Mock, Live and Real**. Keep all three, or only Mock and Real?
+1. Without Live, `claude` cannot run when the AI Gateway is not configured. Is that right, or may Real run it offline with the lab's own rules, clearly labelled?
 2. Real with `claude` uses a scripted local model (agreed in the other spec, D1 to D4). Nothing here changes that.
 
 ## Kickoff prompt
