@@ -18,15 +18,15 @@ export function ResultView({ r, mode }) {
           <p data-testid="who">Who: <b>{visible(r.identity.identity)}</b> on device <b>{visible(r.identity.device)}</b></p>
         </section>
         <section className="panel" aria-label="The evaluation">
-          <h3 className="panel__sub">2. The gateway&apos;s evaluation</h3>
+          <h3 className="panel__sub">{r.evaluation.noVerdict ? "2. No evaluation: the failure policy answered" : <>2. The gateway&apos;s evaluation</>}</h3>
           <Verdict evaluation={r.evaluation} />
-          <Findings findings={r.evaluation.findings} />
+          <Findings findings={r.evaluation.findings} noVerdict={r.evaluation.noVerdict} />
         </section>
       </div>
       <div className="cols">
         <section className="panel" aria-label="The native response">
           <h3 className="panel__sub">3. {r.agentName}&apos;s native response (stdout of the hook)</h3>
-          <p>Engine decision <span className="tag">{r.evaluation.decision}</span> becomes native <span className="tag" data-testid="native-decision">{r.outcome.native}</span></p>
+          <p data-testid="engine-line">{r.evaluation.noVerdict ? "No decision was made. The failure policy answers native " : <>Engine decision <span className="tag">{r.evaluation.decision}</span> becomes native </>}<span className="tag" data-testid="native-decision">{r.outcome.native}</span></p>
           {r.outcome.note && <p className="muted" data-testid="outcome-note">{visible(r.outcome.note)}</p>}
           <ChannelNote channel={r.channel} />
           <Json value={r.native} label="native response" testId="native-response" hot={HOT_ANSWER} />
@@ -74,7 +74,7 @@ export default function EvaluateTab({ story, mode, config, resetSignal, onRun = 
     <div className="stack">
       <section className="panel">
         <h2 className="panel__title">Evaluate an action through an agent&apos;s hook <ClaimTag label={story.claimLabel} /></h2>
-        <p className="muted" data-testid="evaluate-mode-note">{real ? "Real: the hook event goes to the one configured AI Gateway and the answer is the gateway's own. The agent, the device and the action stay simulated." : live ? "Live: the real hook script (hooks/lab-hook.mjs) is run with the agent's JSON on stdin, posts it over loopback to this server and prints the native answer. Nothing leaves this machine." : "Mock: the decision and the native answer come from a table generated from the same engine."}</p>
+        <p className="muted" data-testid="evaluate-mode-note">{real ? "Real: the hook event goes to the one configured AI Gateway. Only a verdict this lab recognizes in the reply is shown as the gateway's. The agent, the device and the action stay simulated." : live ? "Live: the real hook script (hooks/lab-hook.mjs) is run with the agent's JSON on stdin, posts it over loopback to this server and prints the native answer. Nothing leaves this machine." : "Mock: the decision and the native answer come from a table generated from the same engine."}</p>
         <p className="muted" data-testid="scan-limit">Limit: for any one field the gateway scans the first 4000 and the last 4000 characters; the hook trims a longer field to those two ends before posting. Something only in the middle of a very long field is not seen.</p>
         <h3 className="panel__sub">Agent</h3>
         <div className="seg" role="group" aria-label="Agent">

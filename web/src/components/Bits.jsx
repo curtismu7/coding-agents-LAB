@@ -34,11 +34,13 @@ export function SourceTag({ swagger }) {
 }
 
 const WORD = { allow: "ALLOW", alert: "ALERT (proceeds)", ask: "ASK THE DEVELOPER", deny: "DENY" };
+// Nobody checked this action (the gateway did not answer, or gave no verdict): the failure policy answered, so the word is never ALLOW or DENY.
+const NO_VERDICT = { proceeded: "NOT CHECKED: PROCEEDED", refused: "NOT CHECKED: REFUSED" };
 export function Verdict({ evaluation }) {
-  const d = evaluation.decision;
+  const d = evaluation.noVerdict === "proceeded" ? "unchecked" : evaluation.decision;
   return (
     <div className="verdict" data-decision={d} data-testid="verdict" role="status">
-      <div className="verdict__word" data-testid="verdict-word">{WORD[d] || d}</div>
+      <div className="verdict__word" data-testid="verdict-word">{NO_VERDICT[evaluation.noVerdict] || WORD[d] || d}</div>
       <div>Reason code: <span className="verdict__code" data-testid="reason-code">{visible(evaluation.reasonCode)}</span></div>
       <div>{visible(evaluation.reason)}</div>
       <div className="muted">Decided by: {visible(evaluation.decidedBy)}</div>
@@ -46,8 +48,8 @@ export function Verdict({ evaluation }) {
   );
 }
 
-export function Findings({ findings }) {
-  if (!findings.length) return <p className="muted" data-testid="no-findings">No rule fired.</p>;
+export function Findings({ findings, noVerdict }) {
+  if (!findings.length) return <p className="muted" data-testid="no-findings">{noVerdict ? "No rule was run." : "No rule fired."}</p>;
   return (
     <div className="scroll"><table className="tbl tbl--wide" data-testid="findings">
       <thead><tr><th>Rule</th><th>Effect</th><th>Why</th></tr></thead>

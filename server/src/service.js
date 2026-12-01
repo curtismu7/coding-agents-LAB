@@ -84,6 +84,7 @@ async function evaluateInner({ mode, cast, vertical, agent, scenario, custom, co
   if (mode !== 'real') run.event(personEvent(identity));
   const live = mode === 'live';
 
+  // evaluation.noVerdict is set ('proceeded' or 'refused') when nobody checked the action and the failure policy answered: the page must not draw that as ALLOW or DENY.
   let evaluation = null; let outcome; let native; let gap = null; let hops;
   if (down) {
     const u = unreachableOutcome(agent, call.kind, !!config.FailClosed);
@@ -97,7 +98,7 @@ async function evaluateInner({ mode, cast, vertical, agent, scenario, custom, co
     } else gap = { agent, kind: call.kind, identity: identity.identity, device: identity.device, failClosed: !!config.FailClosed, outcome: u.refused ? 'refused' : 'proceeded', reasonCode: u.reasonCode, reason: u.reason, summary: summarize(call).slice(0, 100) };
     workspaces.addGap(ws, { ...gap, scenario: scenarioId, mode });
     run.event(failurePolicyEvent({ agent, kind: call.kind, failClosed: !!config.FailClosed, refused: gap.outcome === 'refused', live }));
-    evaluation = { decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy: 'the hook\'s failure policy (the gateway was not reached)' };
+    evaluation = { decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy: 'the hook\'s failure policy (the gateway was not reached)', noVerdict: u.refused ? 'refused' : 'proceeded' };
     hops = buildHops({ trace, agent, hookRequest: shownRequest, native, evaluation, down: true, mode });
   } else if (mode === 'live') {
     run.expectHook(trace.traceId); // the lab's gateway route writes its decision at the moment it makes it and joins it to this run by trace id
@@ -121,7 +122,7 @@ async function evaluateInner({ mode, cast, vertical, agent, scenario, custom, co
       const u = unreachableOutcome(agent, call.kind, !!config.FailClosed);
       outcome = { native: u.native, covered: true, refused: u.refused };
       native = respond(agent, call.kind, u.native, u.reason);
-      evaluation = { decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy: 'the hook\'s failure policy (the AI Guard service did not answer)' };
+      evaluation = { decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy: 'the hook\'s failure policy (the AI Guard service did not answer)', noVerdict: u.refused ? 'refused' : 'proceeded' };
       gap = { agent, kind: call.kind, identity: identity.identity, device: identity.device, failClosed: !!config.FailClosed, outcome: u.refused ? 'refused' : 'proceeded', reasonCode: u.reasonCode, reason: u.reason, summary: summarize(call).slice(0, 100) };
       workspaces.addGap(ws, { ...gap, scenario: scenarioId, mode });
       run.event(failurePolicyEvent({ agent, kind: call.kind, failClosed: !!config.FailClosed, refused: gap.outcome === 'refused', live: false }));
@@ -142,7 +143,7 @@ async function evaluateInner({ mode, cast, vertical, agent, scenario, custom, co
       gap = { agent, kind: call.kind, identity: identity.identity, device: identity.device, failClosed: !!config.FailClosed, outcome: u.refused ? 'refused' : 'proceeded', reasonCode: u.reasonCode, reason: u.reason, summary: summarize(call).slice(0, 100) };
       workspaces.addGap(ws, { ...gap, scenario: scenarioId, mode });
       run.event(failurePolicyEvent({ agent, kind: call.kind, failClosed: !!config.FailClosed, refused: gap.outcome === 'refused', live: false, status: sent.status }));
-      evaluation = { decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy: 'the hook\'s failure policy (the gateway gave no verdict)' };
+      evaluation = { decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy: 'the hook\'s failure policy (the gateway gave no verdict)', noVerdict: u.refused ? 'refused' : 'proceeded' };
       hops = buildRealHops({ trace, agent, hookRequest: shownRequest, native, sent, evaluation, mode: 'real' });
       return { ...base, covered: true, installed: true, hookRequest: shownRequest, evaluation, outcome, native, dialog: dialogFor({ agent, call: shown ?? call, outcome, reason: evaluation.reason }), gap, hops, real: { attempted: true, reached: true } };
     }

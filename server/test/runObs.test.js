@@ -716,3 +716,43 @@ test('hostile typed values never reach a line or a record: a credential, an emai
     assert.ok(records.every((rec) => assertRunObservability(rec).length === 0));
   });
 });
+
+test('an action nobody checked carries noVerdict (proceeded or refused) and its hops claim no decision; a checked action carries none', async () => {
+  const saved = realEnv();
+  for (const failClosed of [false, true]) {
+    const want = failClosed ? 'refused' : 'proceeded';
+    const config = { Enabled: true, FailClosed: failClosed };
+    // the gateway does not answer
+    await withRealEnv('http://127.0.0.1:1/a2a', () => obs(async (url) => {
+      const r = await evaluate(url, { mode: 'real', agent: 'claude-code', scenario: 'secret-prompt', config });
+      assert.equal(r.evaluation.noVerdict, want);
+    }));
+    // the gateway answers and gives no verdict
+    for (const status of [401, 403, 503]) {
+      const a = (await realRun({ status, body: { error: 'x' } }, { body: { config } })).answer;
+      assert.equal(a.evaluation.noVerdict, want, `HTTP ${status}`);
+      const mapped = a.hops.find((h) => h.to === 'rules');
+      assert.match(mapped.response, /^no decision: the gateway gave no verdict/, `HTTP ${status}`);
+      assert.ok(!/decision: (allow|deny)/.test(mapped.response), `HTTP ${status}`);
+      assert.equal(mapped.label, 'The answer holds no verdict');
+    }
+    // the Gateway down switch, every mode
+    await obs(async (url) => {
+      for (const mode of ['mock', 'live']) {
+        const r = await evaluate(url, { mode, agent: 'claude-code', scenario: 'secret-prompt', down: true, config });
+        assert.equal(r.evaluation.noVerdict, want, mode);
+      }
+      for (const mode of ['mock', 'live']) {
+        const r = await evaluate(url, { mode, agent: 'claude-code', scenario: 'secret-prompt', config });
+        assert.equal(r.evaluation.noVerdict, undefined, `${mode}: the rules answered`);
+      }
+    });
+    const down = (await realRun({ body: COMPLETED() }, { body: { down: true, config } })).answer;
+    assert.equal(down.evaluation.noVerdict, want, 'real, down');
+  }
+  const clean = (await realRun({ body: COMPLETED() })).answer;
+  assert.equal(clean.evaluation.noVerdict, undefined);
+  assert.match(clean.hops.find((h) => h.to === 'rules').response, /^decision: allow/);
+  assert.equal((await realRun({ body: BLOCKED })).answer.evaluation.noVerdict, undefined);
+  assert.deepEqual(realEnv(), saved, 'the settings the test set are put back');
+});
