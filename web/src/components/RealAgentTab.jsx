@@ -72,7 +72,7 @@ export default function RealAgentTab({ story, mode, config, realAvailable, reset
   const claude = story.agents.find((a) => a.id === "claude-code");
 
   const loadStatus = useCallback(() => getJson("/api/real-agent/status").then((j) => setStatus(j), () => setStatus({ agents: [{ available: false, reason: "not_installed", hint: "" }], simulated: [] })), []);
-  useEffect(() => { loadStatus(); }, [loadStatus]);
+  useEffect(() => { loadStatus(); }, [loadStatus, mode]); // in Mock the server answers without probing anything: ask again when the header leaves Mock
   useEffect(() => { if (mode === "real") setSource("real"); }, [mode]);
   // Leaving the tab (or the vertical changing, which remounts it) ends the run: the stream is dropped AND the server session stopped, so no run slot is left held.
   useEffect(() => () => { seq.current += 1; abort.current?.abort(); const id = sess.current; sess.current = null; if (id) stopTerminal(id); else stopWanted.current = true; }, []);
@@ -153,7 +153,7 @@ export default function RealAgentTab({ story, mode, config, realAvailable, reset
         </div>
       </section>
 
-      {status && !ready && <Unavailable status={agent || {}} />}
+      {status && !ready && !blockedMock && agent?.reason !== "mock" && <Unavailable status={agent || {}} />}
       {blockedMock && (
         <div className="panel rt-notice" data-testid="mock-notice" role="status">
           <p><b>Mock never starts an agent.</b> The page is in Mock, so nothing runs here and the table stays as it is. {realAvailable

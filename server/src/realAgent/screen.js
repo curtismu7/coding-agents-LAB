@@ -22,7 +22,7 @@ export class Screen {
       case 'F': this.r = clampR(this.r - a); this.c = 0; break;
       case 'G': this.c = clampC(a - 1); break;
       case 'd': this.r = clampR(a - 1); break;
-      case 'H': case 'f': this.r = clampR((Number.isNaN(n[0]) ? 1 : n[0]) - 1); this.c = clampC((Number.isNaN(n[1]) ? 1 : n[1]) - 1); break;
+      case 'H': case 'f': this.r = clampR((Number.isFinite(n[0]) ? n[0] : 1) - 1); this.c = clampC((Number.isFinite(n[1]) ? n[1] : 1) - 1); break; // a missing parameter (ESC [ H) means 1: n[1] is undefined, not NaN, there
       case 'J': { const m = Number.isNaN(n[0]) ? 0 : n[0]; if (m === 2 || m === 3) { for (const g of this.grid) g.fill(' '); } else if (m === 0) { this.eraseLine(0); for (let i = this.r + 1; i < this.rows; i++) this.grid[i].fill(' '); } else { this.eraseLine(1); for (let i = 0; i < this.r; i++) this.grid[i].fill(' '); } break; }
       case 'K': this.eraseLine(Number.isNaN(n[0]) ? 0 : n[0]); break;
       case 'X': this.grid[this.r].fill(' ', this.c, Math.min(this.c + a, this.cols)); break;

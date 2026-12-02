@@ -959,3 +959,177 @@ test('review 5.7: the texts the lab serves name no real host (only .example, .in
   }
   assert.deepEqual(bad, []);
 });
+
+// ---- Sixth review (2026-12-01) ------------------------------------------------------------------------------------------------------------
+import { boundedWait, listenAll } from '../src/realAgent/wait.js';
+import http2 from 'node:http';
+
+// A claude whose --version is SLOW (so a start is parked in its awaits) and which leaves a marker file the moment it is started for real.
+function slowVersionClaude(versionMs = 1500) {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-cli-'));
+  const bin = path.join(dir, 'claude');
+  fs.writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('fs'), path = require('path');
+if (process.argv.includes('--version')) { setTimeout(() => console.log('2.1.777 (Claude Code)'), ${versionMs}); }
+else { fs.writeFileSync(path.join(__dirname, 'STARTED'), 'yes'); setTimeout(() => {}, 30000); }
+`, { mode: 0o755 });
+  return { dir, bin, started: () => fs.existsSync(path.join(dir, 'STARTED')) };
+}
+const envFor = (bin) => ({ CODING_AGENTS_LAB_CLAUDE_BIN: bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' });
+const START = { scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: CFG };
+
+test('review 6.1: a shutdown during a headless start\'s slow version probe ends that start: nothing is spawned afterwards and the slot and folder are gone', async () => {
+  const f = slowVersionClaude();
+  const workspaces = createWorkspaces();
+  const runner = createClaudeRunner({ env: envFor(f.bin), workspaces, runLog: silentRunLog(workspaces) });
+  try {
+    const running = runner.run(START);
+    assert.ok(await waitUntil(() => runner.gate.active() === 1, 10000), 'the start is in its version probe');
+    await runner.shutdown();
+    const out = await running;
+    assert.deepEqual(out.refused, { status: 409, error: 'stopped' });
+    await sleep(500);
+    assert.equal(f.started(), false, 'the agent was never started after the shutdown');
+    assert.equal(runner.gate.active(), 0); assert.deepEqual(runDirsOfThisProcess(), []);
+  } finally { await runner.shutdown(); fs.rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test('review 6.1: the server\'s Mock rule is looked at again right before the spawn: a switch to Mock during the version probe starts nothing (headless and terminal)', { skip: resolvePython() ? false : 'no python3', timeout: 60000 }, async () => {
+  const f = slowVersionClaude();
+  const workspaces = createWorkspaces();
+  let allowed = true;
+  const runner = createClaudeRunner({ env: envFor(f.bin), workspaces, runLog: silentRunLog(workspaces), allowStart: () => allowed });
+  const tm = createTerminalManager({ runner });
+  try {
+    const running = runner.run(START);
+    const starting = tm.start({ ...START, ws: 'second' });
+    assert.ok(await waitUntil(() => runner.gate.active() === 2, 10000), 'both starts are in their probes');
+    allowed = false; // the header went to Mock during the probe (the flag is what the server's currentSource() answers)
+    const [a, b] = await Promise.all([running, starting]);
+    assert.deepEqual(a.refused, { status: 409, error: 'mock_never_spawns' });
+    assert.deepEqual(b.refused, { status: 409, error: 'mock_never_spawns' });
+    await sleep(500);
+    assert.equal(f.started(), false, 'no agent was started while the lab is in Mock');
+    assert.equal(runner.gate.active(), 0); assert.deepEqual(runDirsOfThisProcess(), []);
+  } finally { await tm.shutdown(); await runner.shutdown(); fs.rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test('review 6.1: a shutdown waits for a terminal start that is still in its awaits, and that start spawns nothing', { skip: resolvePython() ? false : 'no python3', timeout: 60000 }, async () => {
+  const f = slowVersionClaude();
+  const workspaces = createWorkspaces();
+  const runner = createClaudeRunner({ env: envFor(f.bin), workspaces, runLog: silentRunLog(workspaces) });
+  const tm = createTerminalManager({ runner });
+  try {
+    let settled = false;
+    const starting = tm.start(START).then((o) => { settled = true; return o; });
+    assert.ok(await waitUntil(() => runner.gate.active() === 1, 10000), 'the terminal start is in its version probe');
+    await runner.shutdown();
+    assert.equal(settled, true, 'shutdown resolved only after the start had ended');
+    assert.deepEqual((await starting).refused, { status: 409, error: 'stopped' });
+    await sleep(500);
+    assert.equal(f.started(), false); assert.equal(runner.gate.active(), 0); assert.deepEqual(runDirsOfThisProcess(), []);
+  } finally { await tm.shutdown(); fs.rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test('review 6.7: a headless run killed by a shutdown ends "stopped" with no decision claimed (not agent_exited)', async () => {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-cli-'));
+  const bin = path.join(dir, 'claude');
+  fs.writeFileSync(bin, "#!/usr/bin/env node\nif (process.argv.includes('--version')) console.log('2.1.777 (Claude Code)'); else setTimeout(() => {}, 30000);\n", { mode: 0o755 });
+  const workspaces = createWorkspaces();
+  const runner = createClaudeRunner({ env: envFor(bin), workspaces, runLog: silentRunLog(workspaces) });
+  try {
+    const running = runner.run(START);
+    assert.ok(await waitUntil(() => runDirsOfThisProcess().length === 1, 20000), 'the run is going');
+    await sleep(800); // past the version probe: the agent itself is running
+    await runner.shutdown();
+    const { result } = await running;
+    assert.equal(result.ended, 'stopped');
+    assert.equal(result.decision ?? null, null, 'no decision is claimed for a run the server stopped');
+    assert.equal(runner.gate.active(), 0); assert.deepEqual(runDirsOfThisProcess(), []);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('review 6.3: a start-up dialog (trust this folder) that comes before the input footer does not hide the prompt for good: once it is answered the prompt is typed', { skip: resolvePython() ? false : 'no python3', timeout: 60000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-cli-'));
+  const bin = path.join(dir, 'claude');
+  fs.writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('fs'), path = require('path');
+const log = path.join(__dirname, 'received.log');
+if (process.argv.includes('--version')) { console.log('2.1.777 (Claude Code)'); process.exit(0); }
+process.stdin.setRawMode?.(true); process.stdin.resume();
+const out = (t) => process.stdout.write(t);
+const footer = '  ? for shortcuts\\r\\n';
+out('\\x1b[2J\\x1b[H' + 'Do you want to proceed?\\r\\n❯ 1. Yes\\r\\n  2. No\\r\\n\\r\\nEsc to cancel\\r\\n'); // a start-up dialog first: the input footer is drawn only after it is answered
+process.stdin.on('data', (d) => { const s = d.toString(); fs.appendFileSync(log, JSON.stringify(s) + '\\n'); if (s === '1') out('\\x1b[2J\\x1b[H' + footer); });
+setTimeout(() => process.exit(0), 15000);
+`, { mode: 0o755 });
+  const received = () => { try { return fs.readFileSync(path.join(dir, 'received.log'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+  const workspaces = createWorkspaces();
+  const runner = createClaudeRunner({ env: envFor(bin), workspaces, runLog: silentRunLog(workspaces) });
+  const tm = createTerminalManager({ runner });
+  try {
+    const { session } = await tm.start(START);
+    assert.ok(await waitUntil(() => session.asking), 'the start-up dialog showed');
+    assert.equal(session.state, 'asking');
+    assert.equal(tm.sendKey(session, 'yes').status, 200);
+    assert.ok(await waitUntil(() => received().some((k) => k.length > 3), 10000), `the prompt was typed after the dialog was answered: ${JSON.stringify(received())}`);
+  } finally { await tm.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('review 6.3: a dialog that never goes away and never shows the input footer ends agent_not_ready at the ceiling (the ceiling does not wait for state "starting")', { skip: resolvePython() ? false : 'no python3', timeout: 60000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-cli-'));
+  const bin = path.join(dir, 'claude');
+  fs.writeFileSync(bin, `#!/usr/bin/env node
+if (process.argv.includes('--version')) { console.log('2.1.777 (Claude Code)'); process.exit(0); }
+process.stdin.setRawMode?.(true); process.stdin.resume();
+process.stdout.write('\\x1b[2J\\x1b[H' + 'Do you want to proceed?\\r\\n❯ 1. Yes\\r\\n  2. No\\r\\n\\r\\nEsc to cancel\\r\\n');
+setTimeout(() => process.exit(0), 30000);
+`, { mode: 0o755 });
+  const workspaces = createWorkspaces();
+  const runner = createClaudeRunner({ env: envFor(bin), workspaces, runLog: silentRunLog(workspaces) });
+  const tm = createTerminalManager({ runner, readyCeilingMs: 1500 });
+  try {
+    const { session } = await tm.start(START);
+    assert.ok(await waitUntil(() => session.result, 20000), 'it ended at the ceiling, not at the hard limit');
+    assert.equal(session.result.ended, 'agent_not_ready');
+    assert.equal(runner.gate.active(), 0); assert.deepEqual(runDirsOfThisProcess(), []);
+  } finally { await tm.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('review 6.3: a bare "cursor home" (ESC [ H, no numbers) puts the cursor at the top left: the text after it is on the screen (it used to vanish, column NaN)', () => {
+  const screen = new Screen(10, 40);
+  screen.feed('\x1b[2J\x1b[Hdo you want to proceed?\r\n  ? for shortcuts');
+  assert.equal(screen.text(), 'do you want to proceed?\n  ? for shortcuts');
+});
+
+test('review 6.4: a bounded wait leaves no timer behind, and gives up at its limit on a promise that never settles', async () => {
+  // every timer the wait makes is recorded; each must have been cleared by the time the wait is over (counting the process's timers would also count other tests')
+  const realSet = globalThis.setTimeout; const realClear = globalThis.clearTimeout; const made = new Set();
+  globalThis.setTimeout = (fn, ms, ...a) => { const t = realSet(fn, ms, ...a); if (ms === 60_000 || ms === 150) made.add(t); return t; };
+  globalThis.clearTimeout = (t) => { made.delete(t); return realClear(t); };
+  try {
+    assert.equal(await boundedWait(Promise.resolve('done'), 60_000), 'done');
+    assert.equal(made.size, 0, 'the 60 s timer was cleared when the wait finished');
+    const t0 = Date.now();
+    await boundedWait(new Promise(() => {}), 150);
+    assert.ok(Date.now() - t0 < 5000, 'a promise that never settles is given up on at the limit');
+    assert.equal(made.size, 0);
+    await assert.rejects(boundedWait(Promise.reject(new Error('x')), 60_000), /x/); // errors still surface, and clear the timer too
+    assert.equal(made.size, 0);
+  } finally { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; for (const t of made) realClear(t); }
+});
+
+test('review 6.5: when one of the three servers cannot listen, all of them are already in the registry, so the cleanup closes every one', async () => {
+  const taken = http2.createServer(); await new Promise((r) => taken.listen(0, '127.0.0.1', r));
+  const takenPort = taken.address().port;
+  const a = http2.createServer(); const b = http2.createServer(); const c = http2.createServer();
+  const registry = [];
+  try {
+    await assert.rejects(listenAll(registry, [a, b, c], [0, takenPort, 0]), /EADDRINUSE/);
+    assert.deepEqual(registry, [a, b, c], 'every server was registered before any listen was waited for');
+  } finally {
+    await Promise.all([a, b, c].map((s) => new Promise((r) => (s.listening ? s.close(r) : r()))));
+    await new Promise((r) => taken.close(r));
+  }
+  assert.equal(a.listening || b.listening || c.listening, false, 'the cleanup left nothing listening');
+});

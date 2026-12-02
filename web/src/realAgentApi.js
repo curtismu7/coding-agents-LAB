@@ -15,7 +15,11 @@ export function stopTerminal(id) {
 }
 // Bounded: a stop that is never answered (a dead connection) must not block every later Run for good. The server itself answers within 5 s.
 export const STOP_WAIT_MS = 6000;
-export const whenStopped = (ms = STOP_WAIT_MS) => (stopping.size === 0 ? Promise.resolve() : Promise.race([Promise.allSettled([...stopping]), new Promise((r) => setTimeout(r, ms))]));
+export async function whenStopped(ms = STOP_WAIT_MS) {
+  if (stopping.size === 0) return;
+  let timer;
+  try { await Promise.race([Promise.allSettled([...stopping]), new Promise((r) => { timer = setTimeout(r, ms); })]); } finally { clearTimeout(timer); } // the timer never outlives the wait
+}
 export const forgetStops = () => stopping.clear(); // tests only
 
 // Reads one text/event-stream to its end. onEvent(name, data) is called per event; returns when the stream ends or `signal` aborts.

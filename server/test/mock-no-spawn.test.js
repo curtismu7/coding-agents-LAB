@@ -46,6 +46,10 @@ try {
       assert.equal(rr.status, 409, `${route} ${mode}`); assert.equal(bb.error, 'mock_never_spawns');
     }
     assert.equal(globalThis.__mockSpawnCalls, before, 'no real-agent request may spawn anything while the lab is in Mock');
+    // The read-only status route is no exception: the page asks it on load, and in Mock it must answer with a fixed line and probe nothing (no claude --version, no python3 probe).
+    const st = await fetch(`${url}/api/real-agent/status`); const sb = await st.json();
+    assert.equal(st.status, 200); assert.equal(sb.agents[0].available, false); assert.equal(sb.agents[0].reason, 'mock');
+    assert.equal(globalThis.__mockSpawnCalls, before, 'the status route spawned something while the lab is in Mock');
   });
 } finally {
   delete globalThis.__mockSpawnCalls;

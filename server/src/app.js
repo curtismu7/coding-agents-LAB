@@ -34,7 +34,8 @@ import { RunObsError } from './runObservability.js';
 import { RUN_ID, createRunLog, runRecord } from './runObs.js';
 import { createClaudeRunner } from './realAgent/claudeRunner.js';
 import { REAL_SCENARIO_IDS } from './realAgent/scenarios.js';
-import { SESSION_ID, SIZE_LIMITS, createTerminalManager } from './realAgent/terminalSession.js';
+import { SESSION_ID, SIZE_LIMITS, createTerminalManager, inDocker } from './realAgent/terminalSession.js';
+import { boundedWait } from './realAgent/wait.js';
 import { createClaudeChat } from './claudeChat.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -59,9 +60,12 @@ const MOCK_SOURCE_NOTE = 'The lab is in Mock mode, and Mock never starts an agen
 const fail = (res, status, code, headers = {}) => res.set(headers).status(status).json({ error: code });
 const CONFIG = process.env.CUSTOMER_CONFIG || path.resolve(HERE, '../../customer.config.json');
 
-export function createApp({ source = defaultMode(), health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), claudeChat = createClaudeChat({ env }), realAgent = createClaudeRunner({ env, workspaces, runLog, aiGuard: () => aiGuardConfig(env) }), realTerminals = realAgent.gate ? createTerminalManager({ runner: realAgent }) : null } = {}) {
+export function createApp({ source = defaultMode(), health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), claudeChat = createClaudeChat({ env }), realAgent = null, realTerminals = undefined } = {}) {
   // The runtime server-side mode (rule 19): the source the toggle switches. It starts at the configured default.
   let currentSource = () => source; // `source` is where the lab opens (CODING_AGENTS_LAB_MODE); the header's toggle switches it
+  // The real-agent runner is made here (not in the parameter list) so it can ask THIS app's current source right before it spawns anything: Mock never starts an agent.
+  if (!realAgent) realAgent = createClaudeRunner({ env, workspaces, runLog, aiGuard: () => aiGuardConfig(env), allowStart: () => currentSource() !== 'mock' });
+  if (realTerminals === undefined) realTerminals = realAgent.gate ? createTerminalManager({ runner: realAgent }) : null;
   const app = express();
   app.locals.realAgent = realAgent; // the process entry point kills any running agent on exit
   app.locals.realTerminals = realTerminals; // tests reach the terminal sessions through this
@@ -126,7 +130,7 @@ export function createApp({ source = defaultMode(), health = createHealth(), con
       if (b.source === 'real' && !aiGuardConfig().configured) return res.status(409).json({ error: 'real_not_available', message: realNotConfiguredReason() });
       currentSource = () => b.source; // runtime server-side state: every later read sees the switched mode
       // Mock never runs an agent: a switch to Mock stops every real agent now (all workspaces share the server's source), on the server, whatever page asked.
-      if (b.source === 'mock') await Promise.race([realAgent.shutdown?.(), new Promise((r) => setTimeout(r, 5000))]);
+      if (b.source === 'mock') await boundedWait(realAgent.shutdown?.(), 5000);
       return res.json(rule19View());
     } catch (e) { return next(e); }
   });
@@ -176,6 +180,8 @@ export function createApp({ source = defaultMode(), health = createHealth(), con
   // free-typed command, path or prompt: only the seven scripted scenarios. GET says whether the program is installed here and at which version.
   api.get('/real-agent/status', async (_req, res, next) => {
     noStore(res); res.locals.labOwned = true; // the lab's own data: ids, names and fixed hints; nothing a visitor typed
+    // In Mock nothing is probed: no claude --version, no python probe, no run directory. A fixed answer; the page asks again when the header leaves Mock.
+    if (currentSource() === 'mock') return res.json({ agents: [{ agent: 'claude-code', available: false, reason: 'mock', docker: inDocker(env), terminal: false }], scenarios: REAL_SCENARIO_IDS, simulated: AGENT_IDS.filter((a) => a !== 'claude-code') });
     try { return res.json({ agents: [await (realTerminals ? realTerminals.availability() : realAgent.status())], scenarios: REAL_SCENARIO_IDS, simulated: AGENT_IDS.filter((a) => a !== 'claude-code') }); } catch (e) { return next(e); }
   });
   const REAL_RUN_FIELDS = new Set(['agent', 'scenario', 'mode', 'config', 'down', 'vertical']);
@@ -258,7 +264,7 @@ export function createApp({ source = defaultMode(), health = createHealth(), con
     if (!objectBody(req) || Object.keys(req.body).some((k) => k !== 'id')) return fail(res, 400, 'bad_request');
     const s = sessionOf(req, res, id, req.body); if (!s) return;
     // Answer only when the agent is gone, its folder removed and its run slot given back (bounded to 5 s), so a Run sent right after a Stop or a Reset never meets a false 409.
-    await Promise.race([Promise.resolve(s.stop?.()).catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
+    await boundedWait(Promise.resolve(s.stop?.()).catch(() => {}), 5000);
     return res.json({ stopped: true });
   });
 

@@ -13,6 +13,7 @@ import { createDecisionGateway } from './decide.js';
 import { AGENT_HOOK_TIMEOUT_S, DUMMY_API_KEY, HOOK_TIMEOUT_MS } from './constants.js';
 import { scrubDeep } from './scrub.js';
 import { shQuote } from './shell.js';
+import { listenAll } from './wait.js';
 import { createRunDir } from './runDir.js';
 import { DECIDING_EVENT, buildScenario } from './scenarios.js';
 import { FINAL_SENTENCE, createStubModel } from './stubModel.js';
@@ -88,7 +89,7 @@ const versionCache = new Map(); // bin -> { promise, value, failedAt, sig }
 export const VERSION_FAIL_TTL_MS = 5000;
 // The program's own identity (size and modification time): a success is trusted only while the file is the one that was probed, so an upgrade or a swap is noticed.
 const fileSig = (bin) => { try { const st = fs.statSync(bin); return `${st.size}:${Math.floor(st.mtimeMs / 1000)}`; } catch { return 'missing'; } };
-export function claudeVersion(bin) {
+export function claudeVersion(bin, { timeoutMs = 15_000 } = {}) {
   const sig = fileSig(bin);
   const hit = versionCache.get(bin);
   if (hit && hit.sig === sig) {
@@ -101,7 +102,7 @@ export function claudeVersion(bin) {
     let rd = null;
     try {
       rd = createRunDir(); // the version check runs with a throwaway HOME too, so it can touch nothing of the person's
-      const r = await runToEnd(bin, ['--version'], { env: { PATH: childPath(bin), HOME: rd.dir, CLAUDE_CONFIG_DIR: rd.dir, TMPDIR: rd.tmp, DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1' }, cwd: rd.project, ms: 15_000 });
+      const r = await runToEnd(bin, ['--version'], { env: { PATH: childPath(bin), HOME: rd.dir, CLAUDE_CONFIG_DIR: rd.dir, TMPDIR: rd.tmp, DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1' }, cwd: rd.project, ms: timeoutMs });
       const m = /(\d+\.\d+\.\d+)/.exec(r.out);
       entry.value = m ? m[1] : null;
     } catch { entry.value = null; } finally { rd?.remove(); }
@@ -156,11 +157,16 @@ export function capTranscript(list, cap = TRANSCRIPT_CAP) {
 }
 
 // ---- the runner ----------------------------------------------------------------------------------------------------------------
-export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGuard, fetchFn = fetch, gate = createRunGate(), limitMs = LIMIT_MS } = {}) {
+export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGuard, fetchFn = fetch, gate = createRunGate(), limitMs = LIMIT_MS, allowStart = () => true } = {}) {
   const active = new Set(); // child process groups, killed on shutdown
   const hooks = []; // other things that must stop with the server (the terminal sessions); each may return a promise that resolves when it is gone
   const syncHooks = []; // the same, for the moment the process is exiting and nothing can be awaited
-  const killGroups = () => { for (const pid of active) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } } active.clear(); };
+  // A shutdown (the process going down, or the lab switching to Mock) must stop STARTS that are still in their awaits (the version probe, the python probe, listen) as well as what already
+  // runs. `epoch` counts shutdowns: a start remembers the epoch it began in and checks it, and `allowStart()` (the server's Mock rule), immediately before it spawns.
+  let epoch = 0;
+  const shutdownKilled = new Set(); // pids killed by a shutdown: their run ends 'stopped', never 'agent_exited', and claims no decision
+  const startBlocked = (epoch0) => (!allowStart() ? 'mock_never_spawns' : epoch !== epoch0 ? 'stopped' : null);
+  const killGroups = () => { epoch += 1; for (const pid of active) { shutdownKilled.add(pid); try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } } active.clear(); };
   // Resolves when every agent is gone and every run folder removed, so a signal handler can wait for it before it exits.
   const inflight = new Set(); // headless runs that have not finished cleaning up: a shutdown waits for them too, or Ctrl-C leaves their folders behind
   const run = (args) => { const p = runInner(args); inflight.add(p); p.then(() => inflight.delete(p), () => inflight.delete(p)); return p; };
@@ -178,8 +184,10 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
 
   // Returns a result object. Throws nothing the route has to know except through the returned `refused`.
   async function runInner({ scenario, vertical, cast, mode, ws, config, down = false }) {
+    const epoch0 = epoch;
     const bin = resolveClaude(env);
     if (!bin) return { refused: { status: 409, error: 'agent_not_installed', hint: INSTALL_HINT } };
+    if (startBlocked(epoch0)) return { refused: { status: 409, error: startBlocked(epoch0) } };
     const refusal = gate.enter(ws);
     if (refusal) return { refused: { status: 409, error: refusal } };
     const startedAt = Date.now();
@@ -199,8 +207,7 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
       const failClosed = !!config.FailClosed;
       const stub = createStubModel({ toolUse: sc.toolUse });
       const decision = createDecisionGateway({ mode, cast, ws, workspaces, run: obs, failClosed, cfg: aiGuard?.(), fetchFn });
-      const listen = (srv) => new Promise((resolve, reject) => { srv.once('error', reject); srv.listen(0, '127.0.0.1', () => { servers.push(srv); resolve(srv.address().port); }); });
-      const [stubPort, gwPort, tripPort] = await Promise.all([listen(stub.server), listen(decision.server), listen(tripwire.server)]);
+      const [stubPort, gwPort, tripPort] = await listenAll(servers, [stub.server, decision.server, tripwire.server]); // all registered first: a failed listen leaks none of them
 
       const gateway = down ? DEAD_GATEWAY : `http://127.0.0.1:${gwPort}/`;
       const hookCmd = hookCommand({ gateway, failClosed });
@@ -216,6 +223,9 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
         args.push('--mcp-config', rd.inside('mcp.json'));
       }
       const childEnv = buildChildEnv({ runDir: rd.dir, stubPort, tripPort, workspace: ws, vertical, certSubject: mockCertSubject(cast), bin });
+      // The last look before the program starts, with nothing awaited between this check and the spawn: a shutdown or a switch to Mock during the awaits above ends the start here.
+      const blocked = startBlocked(epoch0);
+      if (blocked) { obs.abandon(blocked); return { refused: { status: 409, error: blocked } }; }
       child = spawn(bin, args, { cwd: rd.project, env: childEnv, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
       const started = Number.isInteger(child.pid); // a spawn that failed has no pid: never add or watch an undefined one
       if (started) { active.add(child.pid); tripwire.watch(child.pid); }
@@ -249,11 +259,14 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
         decisionEvents = hookResponses.map((e) => ({ hookEvent: e.hook_event ?? null, tool: String(e.hook_name || '').split(':')[1] ?? null, request: null, response: { ...response, hookOutput: trimText(e.output, 300) } }));
         key = decisionEvents.find((d) => d.hookEvent === deciding) ?? decisionEvents[0] ?? null; // a refusal at an earlier event ends the run before the deciding one
       }
-      if (timedOut) ended = 'timeout';
+      const stoppedByShutdown = started && shutdownKilled.has(child.pid);
+      if (stoppedByShutdown) shutdownKilled.delete(child.pid);
+      if (stoppedByShutdown) ended = 'stopped'; // killed by a shutdown or a switch to Mock: not the agent's doing, and no decision is claimed
+      else if (timedOut) ended = 'timeout';
       else if (!started || exit.sig === 'error') ended = 'agent_failed'; // it never started
       else if (exit.code !== 0 && !resultEvent) ended = 'agent_exited'; // it died without finishing
       else if (covered && hookFired === 0) ended = 'agent_incompatible'; // the agent never called the hook: version drift or a refused protocol
-      const row = key?.response;
+      const row = stoppedByShutdown ? undefined : key?.response;
       return {
         result: scrubDeep({
           agent: AGENT_ID, agentName: 'Claude Code', real: true, version, tested: true, mode, scenario, vertical, ended, covered, down: !!down, failClosed,
@@ -280,5 +293,5 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
       try { rd?.remove(); } finally { if (rd) liveDirs.delete(rd); gate.leave(ws); }
     }
   }
-  return { status, run, shutdown: killAll, shutdownSync: killAllSync, gate, onShutdown: (fn) => hooks.push(fn), onShutdownSync: (fn) => syncHooks.push(fn), env, workspaces, runLog, aiGuard, fetchFn };
+  return { status, run, epoch: () => epoch, startBlocked, shutdown: killAll, shutdownSync: killAllSync, gate, onShutdown: (fn) => hooks.push(fn), onShutdownSync: (fn) => syncHooks.push(fn), env, workspaces, runLog, aiGuard, fetchFn };
 }

@@ -33,3 +33,14 @@ test('the spike has its own script, the doctor header says so, and run.sh still 
   assert.match(doc, /wantSpike = process\.argv\.includes\('--real-agent-spike'\)/);
   assert.match(fs.readFileSync(path.join(root, 'scripts/run.sh'), 'utf8'), /npm run doctor\n/);
 });
+
+test('review 6.6: a claude whose --version hangs makes the default doctor say "no answer, skipped" as INFO within seconds, never FAIL and never a 15 s wait', async () => {
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'doctor-fake-'));
+  fs.writeFileSync(path.join(dir, 'claude'), "#!/usr/bin/env node\nsetTimeout(() => {}, 60000);\n", { mode: 0o755 }); // hangs on every call, --version included
+  try {
+    const r = await run({ PATH: process.env.PATH, CODING_AGENTS_LAB_CLAUDE_BIN: path.join(dir, 'claude'), STANDALONE_ENV: '/nonexistent/none.env', PORT: '7194' });
+    assert.ok(r.ms < 12000, `${r.ms} ms: the probe's own short limit was not used`);
+    assert.match(r.out, /INFO\s+real-agent: claude --version gave no answer within 3 s .*skipped/);
+    assert.doesNotMatch(r.out, /FAIL\s+real-agent/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

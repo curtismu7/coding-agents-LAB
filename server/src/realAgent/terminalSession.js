@@ -19,6 +19,7 @@ import { createRunDir } from './runDir.js';
 import { DECIDING_EVENT, buildScenario } from './scenarios.js';
 import { Screen } from './screen.js';
 import { scrubDeep } from './scrub.js';
+import { listenAll } from './wait.js';
 import { FINAL_SENTENCE, createStubModel } from './stubModel.js';
 import { createTripwire } from './tripwire.js';
 
@@ -92,7 +93,7 @@ export function resolvePython(env = process.env) {
 // at the first run). The answer is cached: for the life of the process when it works, for a few seconds when it does not.
 const pyProbe = new Map(); // path -> { promise, ok, failedAt }
 export const PY_FAIL_TTL_MS = 5000;
-export function pythonUsable(py) {
+export function pythonUsable(py, { timeoutMs = 5000 } = {}) {
   if (!py) return Promise.resolve(false);
   const hit = pyProbe.get(py);
   if (hit) { if (hit.promise) return hit.promise; if (hit.ok) return Promise.resolve(true); if (Date.now() - hit.failedAt < PY_FAIL_TTL_MS) return Promise.resolve(false); }
@@ -100,7 +101,7 @@ export function pythonUsable(py) {
   entry.promise = new Promise((resolve) => {
     let done = false; let child = null;
     const finish = (ok) => { if (done) return; done = true; clearTimeout(timer); entry.ok = ok; if (!ok) entry.failedAt = Date.now(); entry.promise = null; resolve(ok); };
-    const timer = setTimeout(() => { try { child?.kill('SIGKILL'); } catch { /* gone */ } finish(false); }, 5000);
+    const timer = setTimeout(() => { try { child?.kill('SIGKILL'); } catch { /* gone */ } finish(false); }, timeoutMs);
     try { child = spawn(py, ['-c', 'import pty, fcntl, termios, select, signal'], { stdio: 'ignore', env: { PATH: '/usr/bin:/bin' } }); } catch { finish(false); return; }
     child.on('error', () => finish(false)); child.on('close', (code) => finish(code === 0));
   });
@@ -123,9 +124,14 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
 
   const view = (s) => ({ id: s.id, scenario: s.scenario, mode: s.mode, state: s.state, source: s.source, version: s.version, rows: s.rows, cols: s.cols, startedAt: s.startedAt });
 
-  async function start({ scenario, vertical, cast, mode, ws, config, cols = COLS, rows = ROWS }) {
+  const starts = new Set(); // terminal starts still in their awaits: a shutdown waits for them (and they refuse to spawn once it has begun)
+  const start = (args) => { const p = startInner(args); starts.add(p); p.then(() => starts.delete(p), () => starts.delete(p)); return p; };
+
+  async function startInner({ scenario, vertical, cast, mode, ws, config, cols = COLS, rows = ROWS }) {
+    const epoch0 = runner.epoch();
     const bin = resolveClaude(env); const python = resolvePython(env);
     if (!bin) return { refused: { status: 409, error: 'agent_not_installed', hint: INSTALL_HINT } };
+    if (runner.startBlocked(epoch0)) return { refused: { status: 409, error: runner.startBlocked(epoch0) } };
     if (!python || !(await pythonUsable(python))) return { refused: { status: 409, error: 'no_python3', hint: 'The real terminal needs a working python3 on the host.' } };
     const refusal = gate.enter(ws);
     if (refusal) return { refused: { status: 409, error: refusal } };
@@ -168,8 +174,7 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
         mode, cast, ws, workspaces, run: obs, failClosed: !!config.FailClosed, cfg: aiGuard?.(), fetchFn, ...(gatewayTimeoutMs ? { gatewayTimeoutMs } : {}),
         onEvent: (ev) => { s.decisions.push(ev); emit('hook', scrubDeep(maskDeep({ hookEvent: ev.hookEvent, tool: ev.tool, request: ev.request, response: ev.response }), rd.dir)); },
       });
-      const listen = (srv) => new Promise((resolve, reject) => { srv.once('error', reject); srv.listen(0, '127.0.0.1', () => { servers.push(srv); resolve(srv.address().port); }); });
-      const [stubPort, gwPort, tripPort] = await Promise.all([listen(stub.server), listen(decision.server), listen(tripwire.server)]);
+      const [stubPort, gwPort, tripPort] = await listenAll(servers, [stub.server, decision.server, tripwire.server]); // all registered first: a failed listen leaks none of them
 
       const hookCmd = hookCommand({ gateway: `http://127.0.0.1:${gwPort}/`, failClosed: !!config.FailClosed, hook: HOOK });
       const hook = { type: 'command', command: hookCmd, timeout: AGENT_HOOK_TIMEOUT_S };
@@ -186,6 +191,9 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
       const args = ['--settings', rd.inside('settings.json'), '--setting-sources', 'project', '--strict-mcp-config', '--disable-slash-commands', '--model', 'claude-sonnet-4-5', '--tools', 'Bash,Read'];
       if (sc.mcp) { rd.put('mcp.json', JSON.stringify({ mcpServers: { [sc.mcp.server]: { command: process.execPath, args: [MCP_SCRIPT, '--tool', sc.mcp.tool, '--text', sc.mcp.text] } } })); args.push('--mcp-config', rd.inside('mcp.json')); }
       const childEnv = { ...buildChildEnv({ runDir: rd.dir, stubPort, tripPort, workspace: ws, vertical, certSubject: mockCertSubject(cast), term: 'xterm-256color', bin }) };
+      // The last look before anything starts, with nothing awaited between this check and the spawn (a shutdown or a switch to Mock during the awaits above ends the start here).
+      const blocked = runner.startBlocked(epoch0);
+      if (blocked) { obs.abandon(blocked); await cleanup(); return { refused: { status: 409, error: blocked } }; }
       bridge = spawn(python, [BRIDGE, String(rows), String(cols), bin, ...args], { cwd: rd.project, env: childEnv, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
       bridge.on('error', () => { bridgeGone = true; finishFn?.('agent_exited').catch(() => {}); }); // a failed or lost bridge ends the run; it is never left running with no one to answer
       if (!bridge.pid) { const err = new Error('the terminal bridge did not start'); err.code = 'BRIDGE_FAILED'; throw err; }
@@ -253,13 +261,14 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
         const seen = DIALOG.test(text);
         if (!seen) dialogSince = 0; else if (!dialogSince) dialogSince = Date.now();
         const dialog = seen && Date.now() - dialogSince > 400;
-        if (dialog !== s.asking) { s.asking = dialog; s.state = dialog ? 'asking' : 'running'; if (!dialog) s.pending = null; emit('state', { state: s.state, asking: dialog }); }
+        if (dialog !== s.asking) { s.asking = dialog; s.state = dialog ? 'asking' : (typed ? 'running' : 'starting'); // readiness is the `typed` flag, never the state: a start-up dialog must not hide the prompt from the conductor
+          if (!dialog) s.pending = null; emit('state', { state: s.state, asking: dialog }); }
         // A key that was sent but left the dialog on screen was not taken: send it again (at most twice), so an answer is never silently lost.
         const sig = dialogSignature(text); s.dialogSig = sig;
         if (s.pending && (!s.asking || s.pending.sig !== sig || s.pending.decisions !== s.decisions.length)) s.pending = null; // that dialog is gone or replaced: its answer is spent
         if (mayResend(s.pending, { asking: s.asking, sig, decisions: s.decisions.length })) { s.pending.tries += 1; s.pending.at = Date.now(); send(s.pending.data); }
-        if (!typed && s.state === 'starting' && !READY.test(text) && Date.now() - s.startedAt > readyCeilingMs) { finish('agent_not_ready').catch(() => {}); return; }
-        if (!typed && s.state === 'starting' && READY.test(text)) {
+        if (!typed && !READY.test(text) && Date.now() - s.startedAt > readyCeilingMs) { finish('agent_not_ready').catch(() => {}); return; }
+        if (!typed && !s.asking && READY.test(text)) {
           typed = true; s.state = 'running'; emit('state', { state: 'running', asking: false });
           setTimeout(() => send(sc.prompt), 500); setTimeout(() => send('\r'), 900); lastChange = Date.now() + 1500;
         }
@@ -308,7 +317,7 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
   }
 
   // Stops every session and resolves when each one's agent is gone and its folder is removed (a signal handler awaits this before it exits).
-  const shutdown = () => Promise.all([...sessions.values()].map((s) => Promise.resolve().then(() => s.stop?.()).catch(() => {})));
+  const shutdown = () => Promise.allSettled([...[...sessions.values()].map((s) => Promise.resolve().then(() => s.stop?.())), ...starts]);
   // At process exit nothing can be awaited: kill the bridges (a bridge whose parent is gone also kills its agent) and remove the folders at once.
   const shutdownSync = () => { for (const s of sessions.values()) { if (s.state !== 'ended') s.killNow?.(); } };
   runner.onShutdown(shutdown); runner.onShutdownSync?.(shutdownSync);

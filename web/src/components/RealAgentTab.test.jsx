@@ -58,11 +58,40 @@ describe("real agent tab: where a real agent cannot run", () => {
   });
 });
 
+describe("real agent tab: the Mock status answer (review 6)", () => {
+  it("the server's fixed Mock answer is a Mock notice, never an 'agent not installed' panel, and the page asks again when the header leaves Mock", async () => {
+    handlers["/api/real-agent/status"] = () => json({ agents: [{ agent: "claude-code", available: false, reason: "mock", docker: false, terminal: false }], scenarios: [], simulated: ["cursor", "codex"] });
+    const { rerender } = render(<RealAgentTab {...props} mode="mock" />);
+    expect(await screen.findByTestId("mock-notice")).toBeInTheDocument();
+    expect(screen.queryByTestId("needs-host-run")).toBeNull(); expect(screen.queryByTestId("no-python")).toBeNull(); expect(screen.queryByTestId("agent-missing")).toBeNull();
+    const asked = calls.filter((c) => c.u.startsWith("/api/real-agent/status")).length;
+    status(AVAILABLE);
+    rerender(<RealAgentTab {...props} mode="live" />);
+    await waitFor(() => expect(calls.filter((c) => c.u.startsWith("/api/real-agent/status")).length).toBeGreaterThan(asked));
+    await waitFor(() => expect(screen.queryByTestId("mock-notice")).toBeNull());
+    expect(await screen.findByTestId("ra-run")).not.toBeDisabled();
+  });
+  it("a wait for a stop in flight leaves no timer behind once it is over", async () => {
+    vi.useFakeTimers();
+    try {
+      let answer; handlers["/api/real-agent/stop"] = () => new Promise((r) => { answer = r; });
+      const { stopTerminal } = await import("../realAgentApi");
+      stopTerminal("x");
+      const waiting = whenStopped(60000);
+      await vi.advanceTimersByTimeAsync(10);
+      answer(json({ ok: true }));
+      await vi.advanceTimersByTimeAsync(10);
+      await waiting;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+});
+
 describe("real agent tab: ready", () => {
   it("shows the real agent with its version, a simulated label on every other agent, the empty state, and Real off with its reason", async () => {
     status(AVAILABLE);
     render(<RealAgentTab {...props} />);
-    expect(await screen.findByTestId("real-agent-name")).toHaveTextContent("Claude Code 2.1.319");
+    await waitFor(() => expect(screen.getByTestId("real-agent-name")).toHaveTextContent("Claude Code 2.1.319")); // the name shows at once; the version comes with the status answer (a loaded machine showed the name alone)
     expect(screen.getByTestId("real-tag")).toHaveTextContent("real agent");
     for (const id of ["cursor", "codex"]) expect(screen.getByTestId(`sim-${id}`)).toHaveTextContent(/simulated/i);
     expect(screen.queryByTestId("sim-claude-code")).toBeNull();
