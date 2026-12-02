@@ -6,7 +6,7 @@ Tier: Demo
 Repo: https://github.com/curtismu7/coding-agents-LAB
 Catalog: D102
 
-**Tier: Demo.** Source: the Ping ID4AI Workforce H2 2026 deck, slide 49 (release 2026-11-02). Broader product claims remain **Ping release claims, UNVERIFIED on our tenant**. Mock and Live are fully local. Optional owner-run Real mode calls the one configured gateway; a sanitized 2026-11-30 sweep of 42 synthetic combinations observed six recognizable policy blocks, one locally uncovered channel and 35 inconclusive replies. No installed coding agent or original tool action was tested, and the lab never writes agent configuration. Two rules are narrowed by the **Real agent** tab (below): in Real mode the lab's server makes the one AI Gateway call, and a real agent run writes only inside a throwaway folder under the OS temp directory (`coding-agents-lab-run-*`), deleted after the run. See [live gateway evidence](docs/live-evidence.md).
+**Tier: Demo.** Source: the Ping ID4AI Workforce H2 2026 deck, slide 49 (release 2026-11-02). Broader product claims remain **Ping release claims, UNVERIFIED on our tenant**. Mock and Live are fully local. Optional owner-run Real mode calls the one configured gateway; a sanitized 2026-11-30 sweep of 42 synthetic combinations observed six recognizable policy blocks, one locally uncovered channel and 35 inconclusive replies. No installed coding agent or original tool action was tested, and agent configuration is written only inside a real-agent run's throwaway folder, never in a person's own agent configuration. Two rules are narrowed by the **Real agent** tab (below): in Real mode the lab's server makes the one AI Gateway call, and a real agent run writes only inside a throwaway folder under the OS temp directory (`coding-agents-lab-run-*`), deleted after the run. See [live gateway evidence](docs/live-evidence.md).
 
 ## What is simulated
 
@@ -191,7 +191,7 @@ npm test    # server (node --test), web (vitest, drives the UI against the real 
 
 The shared checks are run by hand, because the scripts are not shipped into this repo's CI: `bash <AI-DEMO-Standalone>/scripts/check-drift.sh .`, `bash <AI-DEMO-Standalone>/scripts/check-css.sh .` and `node <demo-kit-base>/scripts/conformance.mjs . --new`. Conformance reports two rule-18 FAILs on purpose: the deferred SE k8s manifests, and a heuristic that greps for `process.env.MODE` (this lab reads `CODING_AGENTS_LAB_MODE` instead, because the shared settings file is read by every app).
 
-On Node 26: 535 tests pass (296 server, 209 web, 30 scripts), plus 17 real-program tests in `npm run test:real-agents` (needs claude). The server count includes the shared corpus tests (6 tests over 3754 leak probes and 1926 ordinary strings, run in `corpus.test.js`) and the corpus sweep (`corpus-sweep.test.js`, about two minutes: 15124 requests to a real server process).
+On Node 26: 544 tests pass (303 server, 211 web, 30 scripts), plus 17 real-program tests in `npm run test:real-agents` (needs claude). The server count includes the shared corpus tests (6 tests over 3754 leak probes and 1926 ordinary strings, run in `corpus.test.js`) and the corpus sweep (`corpus-sweep.test.js`, about two minutes: 15124 requests to a real server process).
 
 ## Troubleshooting
 

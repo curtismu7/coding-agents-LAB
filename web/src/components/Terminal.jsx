@@ -8,6 +8,10 @@ import "@xterm/xterm/css/xterm.css";
 
 const KEY_NAMES = { "1": "1", "2": "2", "3": "3", Enter: "enter", Escape: "esc", ArrowUp: "up", ArrowDown: "down" };
 const FONT = 14;
+// Copy to the clipboard; a refusal (no permission, no focus, an insecure context) must never become an unhandled rejection: the selection simply stays selected.
+export function copySelection(text) {
+  try { return navigator.clipboard?.writeText(text)?.catch(() => {}); } catch { return undefined; }
+}
 // What a key press does here. Ctrl+C copies when text is selected (and sends nothing); with no selection it is the agent's own Ctrl-C (the Stop button still works either way).
 // The only other keys that go out are the ones that answer the agent's dialog. Everything else is dropped.
 export function keyAction(ev, hasSelection) {
@@ -33,7 +37,7 @@ const Terminal = forwardRef(function Terminal({ onKey, label }, ref) {
     t.attachCustomKeyEventHandler((ev) => {
       const sel = t.hasSelection();
       const act = keyAction(ev, sel);
-      if (act.copy) { try { navigator.clipboard?.writeText(t.getSelection()); } catch { /* no clipboard: the selection stays selected */ } }
+      if (act.copy) copySelection(t.getSelection());
       if (act.send) keyRef.current?.(act.send);
       return false; // xterm never turns a key into typed input
     });

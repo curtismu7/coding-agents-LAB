@@ -14,7 +14,7 @@ A coding agent reads the repository, follows instructions in files, calls intern
 
 ## Nothing for a developer to install
 
-Each agent reads a machine-level managed configuration, so the control travels with the laptop and stays in force however the developer opens their editor. The Config tab generates that text for each agent and only shows it. The lab never writes a configuration file anywhere. One honest catch: the Agents tab says which paths and shapes are in the vendor's documentation and which are illustrative.
+Each agent reads a machine-level managed configuration, so the control travels with the laptop and stays in force however the developer opens their editor. The Config tab generates that text for each agent and only shows it. The lab never writes your own agent configuration (a real-agent run writes only its own, in a throwaway folder that is deleted afterwards). One honest catch: the Agents tab says which paths and shapes are in the vendor's documentation and which are illustrative.
 
 ## Answers in the agent's own language
 

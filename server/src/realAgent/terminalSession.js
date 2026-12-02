@@ -12,7 +12,7 @@ import { isCovered } from '../codingConfig.js';
 import { maskDeep } from '../mask.js';
 import { safely } from '../runObs.js';
 import { mockCertSubject } from '../evaluation.js';
-import { TESTED_RANGE, buildChildEnv, claudeVersion, resolveClaude, INSTALL_HINT, AGENT_ID } from './claudeRunner.js';
+import { TESTED_RANGE, buildChildEnv, claudeVersion, hookCommand, resolveClaude, INSTALL_HINT, AGENT_ID } from './claudeRunner.js';
 import { createDecisionGateway } from './decide.js';
 import { createRunDir } from './runDir.js';
 import { DECIDING_EVENT, buildScenario } from './scenarios.js';
@@ -39,6 +39,20 @@ const DIALOG_KEYS = new Set(['1', '2', '3', 'yes', 'no', 'esc', 'enter', 'up', '
 export const RETRYABLE = new Set(['1', '2', '3', 'yes', 'no', 'esc', 'enter']);
 export const SESSION_ID = /^rt-[0-9a-f]{16}$/;
 const DIALOG = /Do you want to (?:proceed|run|make|allow)|❯ ?1\. Yes/i;
+// Which dialog is on screen: a hash of the lines around its question (the title, the command and the options), not of the whole screen (a spinner changes that).
+export function dialogSignature(text) {
+  const lines = String(text).split('\n');
+  const i = lines.findIndex((l) => DIALOG.test(l));
+  if (i < 0) return null;
+  let end = lines.findIndex((l, k) => k > i && /^\s*Esc to cancel/i.test(l)); // the dialog's own footer ends it; without one, a few lines after the question
+  end = end < 0 ? i + 6 : end;
+  return crypto.createHash('sha1').update(lines.slice(Math.max(0, i - 6), end + 1).map((l) => l.trimEnd()).filter(Boolean).join('\n')).digest('hex').slice(0, 16);
+}
+// A pending answer (1, yes, esc, ...) is sent again only while the SAME dialog it answered is provably still showing: the same signature, and no new hook event since (a second
+// dialog is always a new hook ask). A different dialog, even one drawn right after, is never answered by a replay: one click answers one dialog.
+export function mayResend(pending, current, now = Date.now()) {
+  return Boolean(pending && current.asking && current.sig && pending.sig === current.sig && pending.decisions === current.decisions && pending.tries < 3 && now - pending.at > 1500);
+}
 const READY = /\? for shortcuts|shift\+tab to cycle|mode on\b/; // the footer of the input line; its wording follows the permission mode (and the dialog or a refusal can change it)
 
 // Keep the last BUFFER_CAP bytes of the agent's output for a page that joins late. Whole chunks are dropped from the front, and once any was, `trimmed` is set: the kept
@@ -123,7 +137,7 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
       const listen = (srv) => new Promise((resolve, reject) => { srv.once('error', reject); srv.listen(0, '127.0.0.1', () => { servers.push(srv); resolve(srv.address().port); }); });
       const [stubPort, gwPort, tripPort] = await Promise.all([listen(stub.server), listen(decision.server), listen(tripwire.server)]);
 
-      const hookCmd = `${JSON.stringify(process.execPath)} ${JSON.stringify(HOOK)} --agent ${AGENT_ID} --gateway http://127.0.0.1:${gwPort}/ --timeout 5000${config.FailClosed ? ' --fail-closed' : ''}`;
+      const hookCmd = hookCommand({ gateway: `http://127.0.0.1:${gwPort}/`, failClosed: !!config.FailClosed, hook: HOOK });
       const hook = { type: 'command', command: hookCmd, timeout: 10 };
       rd.put('settings.json', JSON.stringify({
         ...(covered ? { hooks: { UserPromptSubmit: [{ hooks: [hook] }], PreToolUse: [{ matcher: '*', hooks: [hook] }], PostToolUse: [{ matcher: 'mcp__.*', hooks: [hook] }] } } : {}),
@@ -202,7 +216,9 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
         const dialog = seen && Date.now() - dialogSince > 400;
         if (dialog !== s.asking) { s.asking = dialog; s.state = dialog ? 'asking' : 'running'; if (!dialog) s.pending = null; emit('state', { state: s.state, asking: dialog }); }
         // A key that was sent but left the dialog on screen was not taken: send it again (at most twice), so an answer is never silently lost.
-        if (s.asking && s.pending && Date.now() - s.pending.at > 1500 && s.pending.tries < 3) { s.pending.tries += 1; s.pending.at = Date.now(); send(s.pending.data); }
+        const sig = dialogSignature(text); s.dialogSig = sig;
+        if (s.pending && (!s.asking || s.pending.sig !== sig || s.pending.decisions !== s.decisions.length)) s.pending = null; // that dialog is gone or replaced: its answer is spent
+        if (mayResend(s.pending, { asking: s.asking, sig, decisions: s.decisions.length })) { s.pending.tries += 1; s.pending.at = Date.now(); send(s.pending.data); }
         if (!typed && s.state === 'starting' && !READY.test(text) && Date.now() - s.startedAt > readyCeilingMs) { finish('agent_not_ready').catch(() => {}); return; }
         if (!typed && s.state === 'starting' && READY.test(text)) {
           typed = true; s.state = 'running'; emit('state', { state: 'running', asking: false });
@@ -245,7 +261,7 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
     if (!Object.hasOwn(KEYS, name)) return { status: 400, error: 'unknown_key' };
     if (name !== 'ctrl-c' && !(DIALOG_KEYS.has(name) && s.asking)) return { status: 409, error: 'no_dialog' }; // keys only answer the agent's own dialog
     s.send(KEYS[name]);
-    s.pending = RETRYABLE.has(name) ? { data: KEYS[name], at: Date.now(), tries: 1 } : null;
+    s.pending = RETRYABLE.has(name) && s.dialogSig ? { data: KEYS[name], at: Date.now(), tries: 1, sig: s.dialogSig, decisions: s.decisions?.length ?? 0 } : null;
     return { status: 200 };
   }
 

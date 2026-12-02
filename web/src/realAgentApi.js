@@ -5,7 +5,15 @@ import { workspaceFetch } from "./workspace";
 
 export const startTerminal = (body) => postJson("/api/real-agent/terminal", body);
 export const sendKey = (id, key) => postJson("/api/real-agent/keys", { id, key });
-export const stopTerminal = (id) => postJson("/api/real-agent/stop", { id });
+// A stop is answered by the server only when the agent is gone and its run slot is free. The stops in flight are remembered here (outside any component, so a remounted tab sees
+// them too) and a new run waits for them, so Reset or a vertical change followed at once by Run never meets a false 409 run_in_progress.
+const stopping = new Set();
+export function stopTerminal(id) {
+  const p = postJson("/api/real-agent/stop", { id }).catch(() => ({ ok: false }));
+  stopping.add(p); p.finally(() => stopping.delete(p));
+  return p;
+}
+export const whenStopped = () => Promise.allSettled([...stopping]);
 
 // Reads one text/event-stream to its end. onEvent(name, data) is called per event; returns when the stream ends or `signal` aborts.
 export async function readStream(id, onEvent, signal) {

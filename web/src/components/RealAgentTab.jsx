@@ -3,7 +3,7 @@
 // from (the lab's rules in Live, the AI Gateway in Real), the native answer, the audit trail and the run's record. Mock never starts an agent.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson } from "../api";
-import { bytesOf, readStream, sendKey, startTerminal, stopTerminal } from "../realAgentApi";
+import { bytesOf, readStream, sendKey, startTerminal, stopTerminal, whenStopped } from "../realAgentApi";
 import { visible } from "../safeText";
 import { AuditTable, ClaimTag, Findings, HOT_ANSWER, HOT_REQUEST, Json, Verdict } from "./Bits";
 import RunObs from "./RunObs";
@@ -80,6 +80,8 @@ export default function RealAgentTab({ story, mode, config, realAvailable, reset
     stopWanted.current = false; sess.current = null;
     setError(null); setHooks([]); setResult(null); setPick(0); setAudit([]); term.current?.reset(); setPhase("starting");
     const size = term.current?.fit();
+    await whenStopped(); // a Stop or Reset a moment ago is still freeing the run slot on the server
+    if (mine !== seq.current) return;
     const { ok, body } = await startTerminal({ agent: "claude-code", scenario, mode: source, vertical: story.vertical, config, ...(size ? { cols: Math.min(160, Math.max(60, size.cols)), rows: Math.min(50, Math.max(20, size.rows)) } : {}) });
     if (mine !== seq.current) { if (ok && body.id) stopTerminal(body.id); return; } // Reset or leaving happened while the start was in flight: that session is not wanted
     if (!ok) { setPhase("idle"); setError(REFUSAL[body.error] || `${body.error}${body.detail ? `: ${body.detail}` : ""}`); loadStatus(); return; }

@@ -85,7 +85,7 @@ export default function ConfigTab({ story, config, setConfig, resetSignal }) {
 
       <section className="panel">
         <h2 className="panel__title">Generated managed configuration (text only)</h2>
-        <p className="muted" data-testid="text-only">This is TEXT. The lab never writes a configuration or settings file anywhere: not in your home directory, not under /Library or /etc. Copy it or download it; installing it is up to whoever owns the machine.</p>
+        <p className="muted" data-testid="text-only">This is TEXT. The lab never writes your own agent configuration or settings: not in your home directory, not under /Library or /etc. (The only configuration it writes is a real-agent run's own, in a throwaway folder that is deleted afterwards.) Copy it or download it; installing it is up to whoever owns the machine.</p>
         {check.generated.length === 0 && <p className="muted" data-testid="nothing-generated">{config.Enabled ? "No agent is covered, so there is nothing to generate." : "Enabled is false: no hook is installed on any agent, so nothing is generated."}</p>}
         {check.generated.map((g) => (
           <article key={g.agent} className="gen" data-testid={`gen-${g.agent}`}>

@@ -845,7 +845,7 @@ describe("config tab", () => {
     await mount();
     await tab("Config");
     expect(screen.getByTestId("config-source")).toHaveTextContent(/console swagger name, 2026-10-31 \(schema only; behaviour not tested on our tenant\)/);
-    expect(screen.getByTestId("text-only")).toHaveTextContent(/never writes a configuration or settings file/);
+    expect(screen.getByTestId("text-only")).toHaveTextContent(/never writes your own agent configuration or settings/);
     await waitFor(() => expect(screen.getByTestId("gen-claude-code")).toBeInTheDocument(), T);
     expect(screen.getByTestId("dl-claude-code").getAttribute("href")).toMatch(/^data:text\/plain/);
     expect(screen.getByTestId("dl-claude-code")).toHaveAttribute("download", "claude-code-managed-config.txt");

@@ -18,11 +18,12 @@ import { CHILD_ENV_KEYS, buildChildEnv, capTranscript, createClaudeRunner, creat
 import { REAL_SCENARIO_IDS, buildScenario } from '../src/realAgent/scenarios.js';
 import { RUN_PREFIX, createRunDir, sweepRunDirs } from '../src/realAgent/runDir.js';
 import { createDecisionGateway } from '../src/realAgent/decide.js';
-import { BRIDGE, BUFFER_CAP, KEYS, RETRYABLE, SESSION_ID, createTerminalManager, inDocker, pushChunk, replayBytes, resolvePython } from '../src/realAgent/terminalSession.js';
+import { BRIDGE, BUFFER_CAP, KEYS, RETRYABLE, SESSION_ID, createTerminalManager, dialogSignature, inDocker, mayResend, pushChunk, replayBytes, resolvePython } from '../src/realAgent/terminalSession.js';
+import { createStubModel } from '../src/realAgent/stubModel.js';
 import { Screen } from '../src/realAgent/screen.js';
 import net from 'node:net';
 import { createTripwire, parsePs, watchedPids } from '../src/realAgent/tripwire.js';
-import { childPath, claudeVersion } from '../src/realAgent/claudeRunner.js';
+import { childPath, claudeVersion, hookCommand } from '../src/realAgent/claudeRunner.js';
 import { spawn, execFile } from 'node:child_process';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -321,7 +322,7 @@ test('review 2: only an answer that dismisses the dialog is remembered for a res
   assert.deepEqual([...RETRYABLE].sort(), ['1', '2', '3', 'enter', 'esc', 'no', 'yes']);
   const workspaces = createWorkspaces();
   const tm = createTerminalManager({ runner: createClaudeRunner({ env: { PATH: '/nonexistent', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) }) });
-  const sent = []; const s = { id: 'rt-0123456789abcdef', ws: 'default', state: 'asking', asking: true, send: (k) => sent.push(k) };
+  const sent = []; const s = { id: 'rt-0123456789abcdef', ws: 'default', state: 'asking', asking: true, dialogSig: 'abc123', decisions: [], send: (k) => sent.push(k) };
   for (const k of ['up', 'down']) { assert.equal(tm.sendKey(s, k).status, 200); assert.equal(s.pending, null, `${k} must not be replayed`); }
   for (const k of ['1', '2', '3', 'yes', 'no', 'esc', 'enter']) { assert.equal(tm.sendKey(s, k).status, 200); assert.equal(s.pending.data, KEYS[k], k); }
   tm.sendKey(s, 'down'); assert.equal(s.pending, null, 'a movement key clears a pending answer too');
@@ -533,4 +534,141 @@ test('Real mode: an unrecognized JSON-RPC error and a task that is not completed
       } finally { gw.server.close(); }
     }
   } finally { fake.close(); }
+});
+
+// ---- Third review (2026-12-01) -------------------------------------------------------------------------------------------------------------------------
+const DLG = (cmd) => `Bash command\n${cmd}\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel`;
+test('review 3.1: one click answers one dialog: a pending answer is tied to the dialog it answered (unit)', () => {
+  const a = dialogSignature(DLG('echo AAAA')); const b = dialogSignature(DLG('echo BBBB'));
+  assert.ok(a && b && a !== b); assert.equal(dialogSignature('no dialog here'), null);
+  assert.equal(dialogSignature(`${DLG('echo AAAA')}\n\n\n\n\n\n\n\n\n\n✢ Twisting… (3s)`), a, 'a spinner far below does not change which dialog it is');
+  const pending = { data: '1', at: 0, tries: 1, sig: a, decisions: 1 };
+  const now = { asking: true, sig: a, decisions: 1 };
+  assert.equal(mayResend(pending, now, 2000), true, 'the same dialog still showing: resend');
+  assert.equal(mayResend(pending, now, 1000), false, 'not before 1.5 s');
+  assert.equal(mayResend(pending, { ...now, sig: b }, 2000), false, 'a different dialog drawn right after: never');
+  assert.equal(mayResend(pending, { ...now, decisions: 2 }, 2000), false, 'a new hook ask since: a new dialog');
+  assert.equal(mayResend(pending, { ...now, asking: false }, 2000), false); assert.equal(mayResend({ ...pending, tries: 3 }, now, 2000), false); assert.equal(mayResend(null, now, 2000), false);
+});
+
+// A fake interactive claude: prints the input footer, then dialog A after the prompt, and on the first "1" draws dialog B at once (no gap between them). It logs every key it gets.
+function fakeInteractiveClaude() {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-claude-'));
+  const bin = path.join(dir, 'claude');
+  fs.writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('fs'), path = require('path');
+const log = path.join(__dirname, 'received.log');
+if (process.argv.includes('--version')) { console.log('2.1.777 (Claude Code)'); process.exit(0); }
+process.stdin.setRawMode?.(true); process.stdin.resume();
+const out = (t) => process.stdout.write(t);
+const dialog = (cmd) => out('\\x1b[2J\\x1b[H' + 'Bash command\\r\\n' + cmd + '\\r\\n\\r\\nDo you want to proceed?\\r\\n❯ 1. Yes\\r\\n  2. No\\r\\n\\r\\nEsc to cancel\\r\\n');
+out('  ? for shortcuts\\r\\n');
+let stage = 0;
+process.stdin.on('data', (d) => {
+  const s = d.toString(); fs.appendFileSync(log, JSON.stringify(s) + '\\n');
+  if (stage === 0 && s.includes('\\r')) { stage = 1; setTimeout(() => dialog('echo AAAA'), 200); }
+  else if (stage === 1 && s === '1') { stage = 2; dialog('echo BBBB'); }
+});
+setTimeout(() => process.exit(0), 12000);
+`, { mode: 0o755 });
+  return { dir, bin, received: () => { try { return fs.readFileSync(path.join(dir, 'received.log'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } } };
+}
+const CFG = { Enabled: true, Agents: { 'claude-code': true } };
+async function waitUntil(fn, ms = 30000) { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await sleep(100); } return false; }
+
+test('review 3.1: a second dialog drawn right after the one that was clicked is NOT answered by a replay (a fake interactive claude counts the keys it receives)', { skip: resolvePython() ? false : 'no python3', timeout: 60000 }, async () => {
+  const f = fakeInteractiveClaude();
+  const workspaces = createWorkspaces();
+  const runner = createClaudeRunner({ env: { CODING_AGENTS_LAB_CLAUDE_BIN: f.bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
+  const tm = createTerminalManager({ runner });
+  try {
+    const { session } = await tm.start({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: CFG });
+    assert.ok(await waitUntil(() => session.asking), 'dialog A showed');
+    assert.equal(tm.sendKey(session, 'yes').status, 200); // ONE click
+    assert.ok(await waitUntil(() => f.received().includes('1'), 5000), 'the click reached the agent');
+    await sleep(4500); // long enough for two replays (1.5 s each) of the old code, while dialog B is on screen
+    assert.equal(session.asking, true, 'dialog B is showing');
+    assert.equal(f.received().filter((k) => k === '1').length, 1, `exactly one "1" reached the agent: ${JSON.stringify(f.received())}`);
+  } finally { await tm.shutdown(); fs.rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test('review 3.2: a Stop answered only when the agent is gone and the slot free: a Run right after it is never a false 409', { skip: resolvePython() ? false : 'no python3', timeout: 60000 }, async () => {
+  const f = fakeInteractiveClaude();
+  const workspaces = createWorkspaces();
+  const env = { CODING_AGENTS_LAB_CLAUDE_BIN: f.bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' };
+  const runner = createClaudeRunner({ env, workspaces, runLog: silentRunLog(workspaces) });
+  const health = createHealth({ intervalMs: 3_600_000 }); await health.ready;
+  const { server, url } = await startHttpServer({ port: 0, host: '127.0.0.1', app: createApp({ health, configFile: '/nonexistent/customer.config.json', env, workspaces, runLog: silentRunLog(workspaces), realAgent: runner }) });
+  const base = url.replace(/\/$/, '');
+  try {
+    const start = () => post(base, '/api/real-agent/terminal', { agent: 'claude-code', scenario: 'benign', mode: 'live' }, { 'x-workspace': 'w-stop-run' });
+    const a = await start(); assert.equal(a.status, 200); const { id } = await a.json();
+    await sleep(800);
+    const stop = await post(base, '/api/real-agent/stop', { id }, { 'x-workspace': 'w-stop-run' });
+    assert.equal(stop.status, 200);
+    assert.equal(runner.gate.active(), 0, 'the slot was already free when the Stop was answered');
+    const b = await start(); // at once
+    assert.equal(b.status, 200, `a Run right after a Stop: ${JSON.stringify(await b.clone().json())}`);
+  } finally { await runner.shutdown(); health.stop(); await new Promise((r) => server.close(r)); fs.rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test('review 3.3: a claude that cannot start, or dies without finishing, is not "completed"', async () => {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-claude-'));
+  const bin = path.join(dir, 'claude');
+  fs.writeFileSync(bin, "#!/usr/bin/env node\nif (process.argv.includes('--version')) console.log('2.1.777 (Claude Code)'); else process.exit(3);\n", { mode: 0o755 });
+  const workspaces = createWorkspaces();
+  const runner = createClaudeRunner({ env: { CODING_AGENTS_LAB_CLAUDE_BIN: bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
+  const args = { scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: CFG };
+  try {
+    const died = await runner.run(args);
+    assert.equal(died.result.ended, 'agent_exited'); assert.equal(died.result.agentResult.exitCode, 3);
+    // cached version, then the program cannot be started (its interpreter is gone): no pid
+    fs.writeFileSync(bin, '#!/nonexistent/interpreter\n', { mode: 0o755 });
+    const failed = await runner.run(args);
+    assert.equal(failed.result.ended, 'agent_failed'); assert.deepEqual(failed.result.tripwire.proxyHits, []);
+    assert.equal(runner.gate.active(), 0); assert.deepEqual(runDirsOfThisProcess(), []);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('review 3.4: the hook command single-quotes every part, so a path with $(...), backticks, $VAR, spaces or a quote is data and is never expanded', async () => {
+  const marker = path.join(tmpRoot, `hook-marker-${process.pid}`);
+  fs.rmSync(marker, { force: true });
+  const evil = [`/tmp/a$(touch ${marker})b/hook.mjs`, `/tmp/a\`touch ${marker}\`b/hook.mjs`, `/tmp/a'; touch ${marker}; echo 'b/hook.mjs`, '/tmp/a $HOME "q"/hook.mjs'];
+  for (const hook of evil) {
+    const cmd = hookCommand({ gateway: 'http://127.0.0.1:1/', failClosed: false, node: process.execPath, hook });
+    const r = await new Promise((resolve) => execFile('/bin/sh', ['-c', cmd], (e, so, se) => resolve({ code: e?.code, se: String(se) })));
+    assert.ok(!fs.existsSync(marker), `an expansion ran for ${hook}`);
+    assert.notEqual(r.code, 0); // node cannot find that file: the point is that it was asked for the literal path
+    assert.ok(r.se.includes(hook) || r.se.includes('Cannot find module'), r.se.slice(0, 200));
+  }
+  const okCmd = hookCommand({ gateway: 'http://127.0.0.1:1/', failClosed: true });
+  assert.match(okCmd, /^'[^']+' '[^']+hooks\/lab-hook\.mjs' --agent claude-code --gateway 'http:\/\/127\.0\.0\.1:1\/' --timeout 5000 --fail-closed$/);
+});
+
+test('review 3.9: the version probe shares one in-flight probe, and remembers a failure for a few seconds, so /status cannot spawn a process per request', async () => {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-claude-'));
+  const count = () => { try { return fs.readFileSync(path.join(dir, 'count'), 'utf8').length; } catch { return 0; } };
+  const ok = path.join(dir, 'ok'); const bad = path.join(dir, 'bad');
+  fs.writeFileSync(ok, "#!/usr/bin/env node\nrequire('fs').appendFileSync(__dirname + '/count', 'x'); setTimeout(() => console.log('2.1.777 (Claude Code)'), 300);\n", { mode: 0o755 });
+  fs.writeFileSync(bad, "#!/usr/bin/env node\nrequire('fs').appendFileSync(__dirname + '/count', 'y'); process.exit(1);\n", { mode: 0o755 });
+  try {
+    const many = await Promise.all(Array.from({ length: 8 }, () => claudeVersion(ok)));
+    assert.deepEqual([...new Set(many)], ['2.1.777']); assert.equal(count(), 1, 'eight concurrent calls, one process');
+    await claudeVersion(ok); assert.equal(count(), 1, 'a success is remembered');
+    assert.equal(await claudeVersion(bad), null); assert.equal(await claudeVersion(bad), null); await Promise.all([claudeVersion(bad), claudeVersion(bad)]);
+    assert.equal(count(), 2, 'a failure is remembered too: one more process, not four');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('review 3.10: the stub model gives the scripted tool call to every request of a conversation that has no tool result yet (a retried first request still gets it), and the sentence only after one', async () => {
+  const stub = createStubModel({ toolUse: { name: 'Bash', input: { command: 'echo hi' } } });
+  await new Promise((r) => stub.server.listen(0, '127.0.0.1', r));
+  const ask = async (messages) => (await fetch(`http://127.0.0.1:${stub.server.address().port}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: 'm', stream: false, tools: [{ name: 'Bash' }], messages }) })).json();
+  try {
+    const first = [{ role: 'user', content: 'go' }];
+    for (let i = 0; i < 3; i += 1) { const r = await ask(first); assert.equal(r.stop_reason, 'tool_use', `request ${i + 1}`); assert.equal(r.content[0].name, 'Bash'); }
+    const after = [...first, { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_lab_0001', name: 'Bash', input: {} }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_lab_0001', content: 'ok' }] }];
+    const done = await ask(after); assert.equal(done.stop_reason, 'end_turn'); assert.match(done.content[0].text, /scripted run is complete/);
+    assert.equal((await ask(after)).stop_reason, 'end_turn');
+  } finally { stub.server.close(); }
 });

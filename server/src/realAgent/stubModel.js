@@ -36,7 +36,6 @@ const readBody = (req) => new Promise((resolve) => { const c = []; let n = 0; re
 // toolUse: { name, input } | null. Returns { server, requests }: requests is the list of what the agent sent (path, model, stream, counts), never message text.
 export function createStubModel({ toolUse }) {
   const requests = [];
-  let toolSent = false;
   const server = http.createServer(async (req, res) => {
     const raw = await readBody(req);
     let body = {}; try { body = raw ? JSON.parse(raw) : {}; } catch { /* not json */ }
@@ -44,6 +43,9 @@ export function createStubModel({ toolUse }) {
     const msgs = Array.isArray(body.messages) ? body.messages : [];
     const last = msgs[msgs.length - 1];
     const hasToolResult = Array.isArray(last?.content) && last.content.some((b) => b?.type === 'tool_result');
+    // The one scripted tool call is keyed on the CONVERSATION, not on a flag set when it was sent: a first request the agent retries (a dropped connection) must get
+    // the tool call again, and only a conversation that already holds a tool result gets the fixed sentence.
+    const hadToolResult = msgs.some((m) => Array.isArray(m?.content) && m.content.some((b) => b?.type === 'tool_result'));
     const toolNames = Array.isArray(body.tools) ? body.tools.map((t) => t.name) : [];
     requests.push({ method: req.method, path: u.pathname + u.search, model: body.model, stream: body.stream === true, tools: toolNames.length, messages: msgs.length, toolResult: hasToolResult });
     try {
@@ -52,8 +54,8 @@ export function createStubModel({ toolUse }) {
         const model = body.model || 'claude-stub';
         const isMain = toolNames.includes('Bash');
         let blocks; let stop = 'end_turn';
-        if (isMain && toolUse && !toolSent && !hasToolResult) {
-          toolSent = true; stop = 'tool_use';
+        if (isMain && toolUse && !hadToolResult && !hasToolResult) {
+          stop = 'tool_use';
           blocks = [{ type: 'tool_use', id: 'toolu_lab_0001', name: toolUse.name, input: toolUse.input }];
         } else if (isMain) blocks = [{ type: 'text', text: FINAL_SENTENCE }];
         else blocks = [{ type: 'text', text: '{"title":"Scripted run"}' }];

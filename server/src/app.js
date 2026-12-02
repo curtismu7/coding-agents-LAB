@@ -243,12 +243,13 @@ export function createApp({ health = createHealth(), configFile = CONFIG, worksp
     const r = realTerminals.sendKey(s, req.body.key);
     return r.status === 200 ? res.json({ sent: true }) : fail(res, r.status, r.error);
   });
-  api.post('/real-agent/stop', (req, res) => {
+  api.post('/real-agent/stop', async (req, res) => {
     const id = ws(req, res); if (!id) return;
     noStore(res);
     if (!objectBody(req) || Object.keys(req.body).some((k) => k !== 'id')) return fail(res, 400, 'bad_request');
     const s = sessionOf(req, res, id, req.body); if (!s) return;
-    Promise.resolve(s.stop?.()).catch(() => {}); // the stop itself is the answer; its cleanup finishes on its own
+    // Answer only when the agent is gone, its folder removed and its run slot given back (bounded to 5 s), so a Run sent right after a Stop or a Reset never meets a false 409.
+    await Promise.race([Promise.resolve(s.stop?.()).catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
     return res.json({ stopped: true });
   });
 

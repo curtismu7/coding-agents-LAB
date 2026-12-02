@@ -78,17 +78,39 @@ function runToEnd(cmd, args, { env, cwd, ms }) {
     child.on('close', (code) => { clearTimeout(t); resolve({ code, out, err }); });
   });
 }
-const versionCache = new Map();
-export async function claudeVersion(bin) {
-  if (versionCache.has(bin)) return versionCache.get(bin);
-  const rd = createRunDir(); // the version check runs with a throwaway HOME too, so it can touch nothing of the person's
-  try {
-    const r = await runToEnd(bin, ['--version'], { env: { PATH: childPath(bin), HOME: rd.dir, CLAUDE_CONFIG_DIR: rd.dir, TMPDIR: rd.tmp, DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1' }, cwd: rd.project, ms: 15_000 });
-    const m = /(\d+\.\d+\.\d+)/.exec(r.out);
-    const v = m ? m[1] : null;
-    if (v) versionCache.set(bin, v);
-    return v;
-  } finally { rd.remove(); }
+// The version probe. A success is kept for the life of the process; a failure for FAIL_TTL_MS; and a probe in flight is SHARED, so GET /api/real-agent/status (called by the page,
+// by every reload and by anything that polls) can never start a process per request.
+const versionCache = new Map(); // bin -> { promise, value, failedAt }
+export const VERSION_FAIL_TTL_MS = 5000;
+export function claudeVersion(bin) {
+  const hit = versionCache.get(bin);
+  if (hit) {
+    if (hit.promise) return hit.promise;
+    if (hit.value) return Promise.resolve(hit.value);
+    if (Date.now() - hit.failedAt < VERSION_FAIL_TTL_MS) return Promise.resolve(null);
+  }
+  const entry = { promise: null, value: null, failedAt: 0 };
+  entry.promise = (async () => {
+    let rd = null;
+    try {
+      rd = createRunDir(); // the version check runs with a throwaway HOME too, so it can touch nothing of the person's
+      const r = await runToEnd(bin, ['--version'], { env: { PATH: childPath(bin), HOME: rd.dir, CLAUDE_CONFIG_DIR: rd.dir, TMPDIR: rd.tmp, DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1' }, cwd: rd.project, ms: 15_000 });
+      const m = /(\d+\.\d+\.\d+)/.exec(r.out);
+      entry.value = m ? m[1] : null;
+    } catch { entry.value = null; } finally { rd?.remove(); }
+    if (!entry.value) entry.failedAt = Date.now();
+    entry.promise = null;
+    return entry.value;
+  })();
+  versionCache.set(bin, entry);
+  return entry.promise;
+}
+
+// The hook command Claude Code runs through a shell. Every part is single-quoted ('\'' for a quote inside), so a path with $(...), backticks, $VAR, spaces or quotes is data and
+// never expanded; a double-quoted JSON string would expand them. The gateway URL and flags are the lab's own, quoted as well.
+export const shQuote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
+export function hookCommand({ gateway, failClosed, node = process.execPath, hook = HOOK }) {
+  return `${shQuote(node)} ${shQuote(hook)} --agent ${AGENT_ID} --gateway ${shQuote(gateway)} --timeout 5000${failClosed ? ' --fail-closed' : ''}`;
 }
 
 // ---- how many runs may be going ------------------------------------------------------------------------------------------------
@@ -170,7 +192,7 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
       const [stubPort, gwPort, tripPort] = await Promise.all([listen(stub.server), listen(decision.server), listen(tripwire.server)]);
 
       const gateway = down ? DEAD_GATEWAY : `http://127.0.0.1:${gwPort}/`;
-      const hookCmd = `${JSON.stringify(process.execPath)} ${JSON.stringify(HOOK)} --agent ${AGENT_ID} --gateway ${gateway} --timeout 5000${failClosed ? ' --fail-closed' : ''}`;
+      const hookCmd = hookCommand({ gateway, failClosed });
       const hook = { type: 'command', command: hookCmd, timeout: 10 };
       rd.put('settings.json', JSON.stringify({
         ...(covered ? { hooks: { UserPromptSubmit: [{ hooks: [hook] }], PreToolUse: [{ matcher: '*', hooks: [hook] }], PostToolUse: [{ matcher: 'mcp__.*', hooks: [hook] }] } } : {}),
@@ -184,8 +206,8 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
       }
       const childEnv = buildChildEnv({ runDir: rd.dir, stubPort, tripPort, workspace: ws, vertical, certSubject: mockCertSubject(cast), bin });
       child = spawn(bin, args, { cwd: rd.project, env: childEnv, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-      active.add(child.pid);
-      tripwire.watch(child.pid);
+      const started = Number.isInteger(child.pid); // a spawn that failed has no pid: never add or watch an undefined one
+      if (started) { active.add(child.pid); tripwire.watch(child.pid); }
       let outBuf = ''; let errBuf = '';
       child.stdout.on('data', (d) => { if (outBuf.length < 4_000_000) outBuf += d; });
       child.stderr.on('data', (d) => { if (errBuf.length < 20_000) errBuf += d; });
@@ -217,6 +239,8 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
         key = decisionEvents.find((d) => d.hookEvent === deciding) ?? decisionEvents[0] ?? null; // a refusal at an earlier event ends the run before the deciding one
       }
       if (timedOut) ended = 'timeout';
+      else if (!started || exit.sig === 'error') ended = 'agent_failed'; // it never started
+      else if (exit.code !== 0 && !resultEvent) ended = 'agent_exited'; // it died without finishing
       else if (covered && hookFired === 0) ended = 'agent_incompatible'; // the agent never called the hook: version drift or a refused protocol
       const row = key?.response;
       return {
