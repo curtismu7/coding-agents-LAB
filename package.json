@@ -22,7 +22,8 @@
     "talk-track": "node scripts/build-talk-track.mjs",
     "mock-table": "node scripts/build-mock-table.mjs",
     "content-pack": "node scripts/build-content-pack.mjs && node scripts/validate-content-pack.mjs",
-    "test:real-agents": "node --test --test-timeout=300000 server/test/real-agents/*.spec.js"
+    "test:real-agents": "node --test --test-timeout=300000 server/test/real-agents/*.spec.js",
+    "doctor:real-agent": "node scripts/doctor.mjs --real-agent-spike"
   },
   "devDependencies": {
     "ajv": "^8.20.0"

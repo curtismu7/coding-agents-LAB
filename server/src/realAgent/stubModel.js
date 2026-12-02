@@ -39,7 +39,7 @@ export function createStubModel({ toolUse }) {
   const server = http.createServer(async (req, res) => {
     const raw = await readBody(req);
     let body = {}; try { body = raw ? JSON.parse(raw) : {}; } catch { /* not json */ }
-    const u = new URL(req.url, 'http://x');
+    const u = new URL(req.url, 'http://127.0.0.1');
     const msgs = Array.isArray(body.messages) ? body.messages : [];
     const last = msgs[msgs.length - 1];
     const hasToolResult = Array.isArray(last?.content) && last.content.some((b) => b?.type === 'tool_result');

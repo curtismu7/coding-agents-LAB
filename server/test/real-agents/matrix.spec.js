@@ -42,7 +42,7 @@ async function withRealServer(fn, { env = BASE_ENV, limitMs, gate } = {}) {
   const { aiGuardConfig } = await import('../../src/aiguard.js');
   const realAgent = createClaudeRunner({ env, workspaces, runLog, aiGuard: () => aiGuardConfig(env), ...(limitMs ? { limitMs } : {}), ...(gate ? { gate } : {}) });
   const health = createHealth({ intervalMs: 3_600_000 }); await health.ready;
-  const app = createApp({ health, configFile: '/nonexistent/customer.config.json', env, workspaces, runLog, realAgent });
+  const app = createApp({ source: 'live', health, configFile: '/nonexistent/customer.config.json', env, workspaces, runLog, realAgent });
   const { server, url } = await startHttpServer({ port: 0, host: '127.0.0.1', app });
   try { await fn(url.replace(/\/$/, ''), { realAgent, workspaces, terminals: app.locals.realTerminals }); } finally { await realAgent.shutdown(); health.stop(); await new Promise((r) => server.close(r)); }
 }
@@ -400,4 +400,23 @@ test('review 8: the terminal stream is exempt from masking on purpose, because e
     assert.deepEqual([...new Set(writes)].sort(), ["'\\r'", 'KEYS[name]', 'r', 'sc.prompt', 's.pending.data'].sort());
     assert.ok(seen.find(([n]) => n === 'end')[1].decision.decision === 'deny');
   });
+});
+
+test('review 5.6: a run directory with a SPACE in its path (a TMPDIR with a space): the scripted cd is quoted, so the denied command is still denied and the chained command still runs', { skip: SKIP, timeout: 120_000 }, async () => {
+  const spaced = fs.mkdtempSync(path.join(TMP, 'tmp with space-'));
+  const saved = process.env.TMPDIR;
+  try {
+    process.env.TMPDIR = spaced; // os.tmpdir() reads it at call time: the run directory is made inside it
+    await withRealServer(async (url) => {
+      const chain = await run(url, { scenario: 'shell-chain' });
+      assert.equal(chain.status, 200); assert.equal(chain.json.ended, 'completed');
+      assert.equal(chain.json.agentResult.toolResultErrors, 0, 'the alerted command ran: its cd worked in a path with a space');
+      assert.equal(chain.json.decision.decision, 'alert');
+      const toolText = JSON.stringify(chain.json.transcript.filter((e) => e.type === 'user'));
+      assert.ok(!/cd:|too many arguments|no such file|not a directory/i.test(toolText), `the cd failed in a path with a space: ${toolText.slice(0, 300)}`);
+      const rm = await run(url, { scenario: 'destructive-shell' });
+      assert.equal(rm.json.decision.decision, 'deny'); assert.ok(rm.json.sandboxEntriesAfter.includes('notes.txt'), 'denied: nothing was removed');
+      assert.deepEqual(fs.readdirSync(spaced), [], 'the run directory was removed');
+    });
+  } finally { if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved; fs.rmSync(spaced, { recursive: true, force: true }); }
 });

@@ -12,6 +12,7 @@ import { identityFrom, mockCertSubject, summarize } from '../evaluation.js';
 import { createDecisionGateway } from './decide.js';
 import { AGENT_HOOK_TIMEOUT_S, DUMMY_API_KEY, HOOK_TIMEOUT_MS } from './constants.js';
 import { scrubDeep } from './scrub.js';
+import { shQuote } from './shell.js';
 import { createRunDir } from './runDir.js';
 import { DECIDING_EVENT, buildScenario } from './scenarios.js';
 import { FINAL_SENTENCE, createStubModel } from './stubModel.js';
@@ -23,10 +24,11 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HOOK = path.resolve(HERE, '../../../hooks/lab-hook.mjs');
 const MCP_SCRIPT = path.join(HERE, 'mcp-scripted.mjs');
 export const LIMIT_MS = 60_000;
+export const NO_VERSION_HINT = 'Claude Code did not report a version (claude --version printed nothing the lab can read), so the lab will not run it.';
 export const TESTED_RANGE = /^2\.1\.\d+$/; // the claude versions this stand-in model and hook wiring were proven on
 export const TRANSCRIPT_CAP = 200 * 1024;
 export const AGENT_ID = 'claude-code';
-export const INSTALL_HINT = 'Install Claude Code (https://code.claude.com/docs) and put claude on your PATH, or set CODING_AGENTS_LAB_CLAUDE_BIN to its full path, then restart the lab.';
+export const INSTALL_HINT = 'Install Claude Code (see the vendor documentation for how) and put claude on your PATH, or set CODING_AGENTS_LAB_CLAUDE_BIN to its full path, then restart the lab.';
 
 // The environment the child gets: exactly these names, built from the run directory and the run's own loopback ports. Nothing is inherited.
 export const CHILD_ENV_KEYS = Object.freeze([
@@ -82,16 +84,19 @@ function runToEnd(cmd, args, { env, cwd, ms }) {
 }
 // The version probe. A success is kept for the life of the process; a failure for FAIL_TTL_MS; and a probe in flight is SHARED, so GET /api/real-agent/status (called by the page,
 // by every reload and by anything that polls) can never start a process per request.
-const versionCache = new Map(); // bin -> { promise, value, failedAt }
+const versionCache = new Map(); // bin -> { promise, value, failedAt, sig }
 export const VERSION_FAIL_TTL_MS = 5000;
+// The program's own identity (size and modification time): a success is trusted only while the file is the one that was probed, so an upgrade or a swap is noticed.
+const fileSig = (bin) => { try { const st = fs.statSync(bin); return `${st.size}:${Math.floor(st.mtimeMs / 1000)}`; } catch { return 'missing'; } };
 export function claudeVersion(bin) {
+  const sig = fileSig(bin);
   const hit = versionCache.get(bin);
-  if (hit) {
+  if (hit && hit.sig === sig) {
     if (hit.promise) return hit.promise;
     if (hit.value) return Promise.resolve(hit.value);
     if (Date.now() - hit.failedAt < VERSION_FAIL_TTL_MS) return Promise.resolve(null);
   }
-  const entry = { promise: null, value: null, failedAt: 0 };
+  const entry = { promise: null, value: null, failedAt: 0, sig };
   entry.promise = (async () => {
     let rd = null;
     try {
@@ -110,7 +115,7 @@ export function claudeVersion(bin) {
 
 // The hook command Claude Code runs through a shell. Every part is single-quoted ('\'' for a quote inside), so a path with $(...), backticks, $VAR, spaces or quotes is data and
 // never expanded; a double-quoted JSON string would expand them. The gateway URL and flags are the lab's own, quoted as well.
-export const shQuote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
+export { shQuote };
 export function hookCommand({ gateway, failClosed, node = process.execPath, hook = HOOK }) {
   return `${shQuote(node)} ${shQuote(hook)} --agent ${AGENT_ID} --gateway ${shQuote(gateway)} --timeout ${HOOK_TIMEOUT_MS}${failClosed ? ' --fail-closed' : ''}`;
 }
@@ -160,13 +165,14 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
   const inflight = new Set(); // headless runs that have not finished cleaning up: a shutdown waits for them too, or Ctrl-C leaves their folders behind
   const run = (args) => { const p = runInner(args); inflight.add(p); p.then(() => inflight.delete(p), () => inflight.delete(p)); return p; };
   const killAll = async () => { killGroups(); await Promise.allSettled([...hooks.map((h) => Promise.resolve().then(h)), ...inflight]); };
-  const killAllSync = () => { killGroups(); for (const h of syncHooks) { try { h(); } catch { /* best effort */ } } };
+  const liveDirs = new Set(); // the run directories of headless runs in flight: removed at once when the process is exiting and nothing can be awaited
+  const killAllSync = () => { killGroups(); for (const rd of liveDirs) { try { rd.remove(); } catch { /* best effort */ } } for (const h of syncHooks) { try { h(); } catch { /* best effort */ } } };
 
   async function status() {
     const bin = resolveClaude(env);
     if (!bin) return { agent: AGENT_ID, available: false, reason: 'not_installed', hint: INSTALL_HINT };
     const version = await claudeVersion(bin);
-    if (!version) return { agent: AGENT_ID, available: false, reason: 'no_version', hint: INSTALL_HINT };
+    if (!version) return { agent: AGENT_ID, available: false, reason: 'no_version', hint: NO_VERSION_HINT };
     return { agent: AGENT_ID, available: true, version, tested: TESTED_RANGE.test(version), testedRange: '2.1.x' };
   }
 
@@ -181,11 +187,12 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
     const servers = [];
     let child = null; let timedOut = false; let ended = 'completed';
     try {
-      rd = createRunDir();
+      rd = createRunDir(); liveDirs.add(rd);
       obs = safely('open', () => runLog.open({ ws, mode })) ?? { event() {}, reply() {}, noReply() {}, abandon() {}, close: () => ({ runId: null, began: true, mode }) };
       tripwire = createTripwire();
       const version = await claudeVersion(bin);
-      if (!version || !TESTED_RANGE.test(version)) { obs.abandon('agent_incompatible'); return { result: { ended: 'agent_incompatible', version, testedRange: '2.1.x', agent: AGENT_ID, scenario, mode, durationMs: Date.now() - startedAt } }; }
+      if (!version) { obs.abandon('no_version'); return { refused: { status: 409, error: 'no_version', hint: NO_VERSION_HINT } }; } // could not read it at all: not the same as out of range
+      if (!TESTED_RANGE.test(version)) { obs.abandon('agent_incompatible'); return { result: { ended: 'agent_incompatible', version, testedRange: '2.1.x', agent: AGENT_ID, scenario, mode, durationMs: Date.now() - startedAt } }; }
       const sc = buildScenario(scenario, { runDir: rd.dir, cast });
       for (const [rel, text] of Object.entries(sc.files)) rd.put(rel, text);
       const covered = isCovered(config, AGENT_ID);
@@ -270,7 +277,7 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
       tripwire?.stop();
       if (child?.pid) { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } active.delete(child.pid); }
       for (const s of servers) { try { s.closeAllConnections?.(); s.close(); } catch { /* closed */ } }
-      try { rd?.remove(); } finally { gate.leave(ws); }
+      try { rd?.remove(); } finally { if (rd) liveDirs.delete(rd); gate.leave(ws); }
     }
   }
   return { status, run, shutdown: killAll, shutdownSync: killAllSync, gate, onShutdown: (fn) => hooks.push(fn), onShutdownSync: (fn) => syncHooks.push(fn), env, workspaces, runLog, aiGuard, fetchFn };

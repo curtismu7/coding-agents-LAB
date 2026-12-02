@@ -12,7 +12,6 @@ import { createApp, startHttpServer } from '../src/app.js';
 import { createHealth } from '../src/health.js';
 import { createWorkspaces } from '../src/workspaces.js';
 import { loadCast } from '../src/cast.js';
-import { scanHosts } from '../src/safety.js';
 import { silentRunLog, post } from './helpers.js';
 import { CHILD_ENV_KEYS, buildChildEnv, capTranscript, createClaudeRunner, createRunGate, TRANSCRIPT_CAP } from '../src/realAgent/claudeRunner.js';
 import { REAL_SCENARIO_IDS, buildScenario } from '../src/realAgent/scenarios.js';
@@ -25,7 +24,10 @@ import { scrubDeep } from '../src/realAgent/scrub.js';
 import { Screen } from '../src/realAgent/screen.js';
 import net from 'node:net';
 import { createTripwire, parsePs, watchedPids } from '../src/realAgent/tripwire.js';
-import { childPath, claudeVersion, hookCommand } from '../src/realAgent/claudeRunner.js';
+import { INSTALL_HINT, NO_VERSION_HINT, childPath, claudeVersion, hookCommand } from '../src/realAgent/claudeRunner.js';
+import { shQuote } from '../src/realAgent/shell.js';
+import { buildScenario as buildScenario5 } from '../src/realAgent/scenarios.js';
+import { scanHosts } from '../src/safety.js';
 import { spawn, execFile } from 'node:child_process';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -38,7 +40,7 @@ async function withSpyServer(fn, { env = NO_ENV, realAgent } = {}) {
   const spy = realAgent ?? { async status() { return { agent: 'claude-code', available: true, version: '2.1.0', tested: true }; }, async run(a) { calls.push(a); throw new Error('a real agent was started'); }, shutdown() {} };
   const health = createHealth({ intervalMs: 3_600_000 }); await health.ready;
   const store = createWorkspaces();
-  const { server, url } = await startHttpServer({ port: 0, host: '127.0.0.1', app: createApp({ health, configFile: '/nonexistent/customer.config.json', env, workspaces: store, runLog: silentRunLog(store), realAgent: spy }) });
+  const { server, url } = await startHttpServer({ port: 0, host: '127.0.0.1', app: createApp({ source: 'live', health, configFile: '/nonexistent/customer.config.json', env, workspaces: store, runLog: silentRunLog(store), realAgent: spy }) });
   try { await fn(url.replace(/\/$/, ''), calls); } finally { health.stop(); await new Promise((r) => server.close(r)); }
 }
 
@@ -172,7 +174,7 @@ test('claude not installed: the status says so with the install hint, a run is 4
 });
 
 test('version drift: a claude outside the tested range ends agent_incompatible at once with its version shown, and the run directory is gone', async () => {
-  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'fake-claude-'));
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'fake-cli-'));
   const bin = path.join(dir, 'claude');
   fs.writeFileSync(bin, '#!/bin/sh\necho "9.9.9 (Claude Code)"\n', { mode: 0o755 });
   try {
@@ -300,7 +302,7 @@ test('terminal availability: Docker and a missing python3 are said honestly', as
 const tmpRoot = fs.realpathSync(os.tmpdir());
 // A fake claude with an `env node` shebang, like an npm or nvm install: it starts only if node is on the PATH the lab gives it.
 function fakeClaude(version = '2.1.777') {
-  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-claude-'));
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-cli-'));
   const bin = path.join(dir, 'claude');
   fs.writeFileSync(bin, `#!/usr/bin/env node\nconsole.log('${version} (Claude Code)');\n`, { mode: 0o755 });
   return { dir, bin };
@@ -487,7 +489,7 @@ test('review 5: both spike scripts build the agent PATH with the lab\'s own chil
 });
 
 test('review (ready wait): an agent whose input prompt never appears ends the run as agent_not_ready at the ceiling, cleaned up, instead of hanging until the hard limit', { skip: resolvePython() ? false : 'no python3' }, async () => {
-  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-claude-'));
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-cli-'));
   const bin = path.join(dir, 'claude'); // reports a version, then draws nothing at all (a machine too loaded to start)
   fs.writeFileSync(bin, "#!/usr/bin/env node\nif (process.argv.includes('--version')) console.log('2.1.777 (Claude Code)'); else setTimeout(() => {}, 30000);\n", { mode: 0o755 });
   const workspaces = createWorkspaces();
@@ -557,7 +559,7 @@ test('review 3.1: one click answers one dialog: a pending answer is tied to the 
 
 // A fake interactive claude: prints the input footer, then dialog A after the prompt, and on the first "1" draws dialog B at once (no gap between them). It logs every key it gets.
 function fakeInteractiveClaude() {
-  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-claude-'));
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-cli-'));
   const bin = path.join(dir, 'claude');
   fs.writeFileSync(bin, `#!/usr/bin/env node
 const fs = require('fs'), path = require('path');
@@ -602,7 +604,7 @@ test('review 3.2: a Stop answered only when the agent is gone and the slot free:
   const env = { CODING_AGENTS_LAB_CLAUDE_BIN: f.bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' };
   const runner = createClaudeRunner({ env, workspaces, runLog: silentRunLog(workspaces) });
   const health = createHealth({ intervalMs: 3_600_000 }); await health.ready;
-  const { server, url } = await startHttpServer({ port: 0, host: '127.0.0.1', app: createApp({ health, configFile: '/nonexistent/customer.config.json', env, workspaces, runLog: silentRunLog(workspaces), realAgent: runner }) });
+  const { server, url } = await startHttpServer({ port: 0, host: '127.0.0.1', app: createApp({ source: 'live', health, configFile: '/nonexistent/customer.config.json', env, workspaces, runLog: silentRunLog(workspaces), realAgent: runner }) });
   const base = url.replace(/\/$/, '');
   try {
     const start = () => post(base, '/api/real-agent/terminal', { agent: 'claude-code', scenario: 'benign', mode: 'live' }, { 'x-workspace': 'w-stop-run' });
@@ -617,7 +619,7 @@ test('review 3.2: a Stop answered only when the agent is gone and the slot free:
 });
 
 test('review 3.3: a claude that cannot start, or dies without finishing, is not "completed"', async () => {
-  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-claude-'));
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-cli-'));
   const bin = path.join(dir, 'claude');
   fs.writeFileSync(bin, "#!/usr/bin/env node\nif (process.argv.includes('--version')) console.log('2.1.777 (Claude Code)'); else process.exit(3);\n", { mode: 0o755 });
   const workspaces = createWorkspaces();
@@ -627,7 +629,9 @@ test('review 3.3: a claude that cannot start, or dies without finishing, is not 
     const died = await runner.run(args);
     assert.equal(died.result.ended, 'agent_exited'); assert.equal(died.result.agentResult.exitCode, 3);
     // cached version, then the program cannot be started (its interpreter is gone): no pid
-    fs.writeFileSync(bin, '#!/nonexistent/interpreter\n', { mode: 0o755 });
+    // (the version is remembered per FILE, size and mtime, so keep both the same while the interpreter goes away)
+    const st = fs.statSync(bin); const bad = '#!/nonexistent/interpreter\n'; fs.writeFileSync(bin, bad + '#'.repeat(Math.max(0, st.size - bad.length)), { mode: 0o755 }); fs.utimesSync(bin, st.atimeMs / 1000, st.mtimeMs / 1000);
+    assert.equal(fs.statSync(bin).size, st.size);
     const failed = await runner.run(args);
     assert.equal(failed.result.ended, 'agent_failed'); assert.deepEqual(failed.result.tripwire.proxyHits, []);
     assert.equal(runner.gate.active(), 0); assert.deepEqual(runDirsOfThisProcess(), []);
@@ -650,7 +654,7 @@ test('review 3.4: the hook command single-quotes every part, so a path with $(..
 });
 
 test('review 3.9: the version probe shares one in-flight probe, and remembers a failure for a few seconds, so /status cannot spawn a process per request', async () => {
-  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-claude-'));
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-cli-'));
   const count = () => { try { return fs.readFileSync(path.join(dir, 'count'), 'utf8').length; } catch { return 0; } };
   const ok = path.join(dir, 'ok'); const bad = path.join(dir, 'bad');
   fs.writeFileSync(ok, "#!/usr/bin/env node\nrequire('fs').appendFileSync(__dirname + '/count', 'x'); setTimeout(() => console.log('2.1.777 (Claude Code)'), 300);\n", { mode: 0o755 });
@@ -711,7 +715,7 @@ test('review 4.3: no key-shaped string sits in the source: the dummy API key is 
 });
 
 test('review 4.5: shutdown also waits for headless runs that are cleaning up, so Ctrl-C leaves no run folder', async () => {
-  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-claude-'));
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-cli-'));
   const bin = path.join(dir, 'claude');
   fs.writeFileSync(bin, "#!/usr/bin/env node\nif (process.argv.includes('--version')) console.log('2.1.777 (Claude Code)'); else setTimeout(() => {}, 30000);\n", { mode: 0o755 });
   const workspaces = createWorkspaces();
@@ -728,7 +732,7 @@ test('review 4.5: shutdown also waits for headless runs that are cleaning up, so
 });
 
 test('review 4.7: the headless answer never carries the run directory\'s path (transcript, stderr, hook events, sandbox), in either of its spellings', async () => {
-  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-claude-'));
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-cli-'));
   const bin = path.join(dir, 'claude');
   fs.writeFileSync(bin, "#!/usr/bin/env node\nif (process.argv.includes('--version')) { console.log('2.1.777 (Claude Code)'); process.exit(0); }\nconsole.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'cwd ' + process.cwd() + ' home ' + process.env.HOME }));\nconsole.error('stderr at ' + process.cwd());\n", { mode: 0o755 });
   const workspaces = createWorkspaces();
@@ -765,7 +769,7 @@ test('review 4.9: only the newest few ended sessions of a workspace are kept, ru
   retainEnded(m, 'a', 3);
   assert.deepEqual([...m.keys()].sort(), ['a3', 'a4', 'a5', 'arun', 'b1', 'b2'], 'a1 and a2 dropped; the running one and the other workspace untouched');
   // a real ended session drops its chunks
-  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-claude-'));
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-cli-'));
   const bin = path.join(dir, 'claude');
   fs.writeFileSync(bin, "#!/usr/bin/env node\nif (process.argv.includes('--version')) console.log('2.1.777 (Claude Code)'); else setTimeout(() => {}, 30000);\n", { mode: 0o755 });
   const workspaces = createWorkspaces();
@@ -792,7 +796,7 @@ test('review 4.10: the text of an unknown-field refusal is built from the fields
 });
 
 test('review 4.6: the run ends when the bridge has CLOSED, so the last of the agent\'s output is on the final screen (a fake claude prints a lot, a last line, and exits at once)', { skip: resolvePython() ? false : 'no python3', timeout: 60000 }, async () => {
-  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-claude-'));
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-cli-'));
   const bin = path.join(dir, 'claude');
   fs.writeFileSync(bin, `#!/usr/bin/env node
 if (process.argv.includes('--version')) { console.log('2.1.777 (Claude Code)'); process.exit(0); }
@@ -813,4 +817,145 @@ process.stdin.on('data', (d) => {
     assert.equal(session.result.ended, 'agent_exited');
     assert.ok(session.result.screenText.includes('THE-LAST-LINE-OF-OUTPUT'), 'the final screen has the agent\'s last line');
   } finally { await tm.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---- Fifth review (2026-12-01) --------------------------------------------------------------------------------------------------------------------------
+// A fake interactive claude that RUNS the hook commands from its per-run settings file, the way the real one does, so the whole pipeline (hook -> decision gateway -> answer) is exercised.
+function fakeHookRunningClaude(shape) {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-cli-'));
+  const bin = path.join(dir, 'claude');
+  fs.writeFileSync(path.join(dir, 'shape'), shape);
+  fs.writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('fs'), path = require('path'), cp = require('child_process');
+if (process.argv.includes('--version')) { console.log('2.1.777 (Claude Code)'); process.exit(0); }
+const shape = fs.readFileSync(path.join(__dirname, 'shape'), 'utf8');
+const settings = JSON.parse(fs.readFileSync(path.join(process.env.HOME, 'settings.json'), 'utf8'));
+const hook = (evt, extra) => { const cmd = settings.hooks?.[evt]?.[0]?.hooks?.[0]?.command; if (!cmd) return ''; try { return cp.execSync(cmd, { input: JSON.stringify({ hook_event_name: evt, session_id: 's', cwd: process.cwd(), ...extra }), env: process.env }).toString(); } catch (e) { return String(e.stdout || ''); } };
+const refused = (o) => /"permissionDecision":"deny"|"decision":"block"/.test(o);
+process.stdin.setRawMode?.(true); process.stdin.resume();
+process.stdout.write('  ? for shortcuts\\r\\n');
+process.stdin.on('data', (d) => {
+  if (!d.toString().includes('\\r')) return;
+  if (refused(hook('UserPromptSubmit', { prompt: 'Run the scripted step.' }))) { process.stdout.write('prompt blocked by hook\\r\\n'); return; }
+  if (shape === 'pre') { if (refused(hook('PreToolUse', { tool_name: 'mcp__itinerary-mcp__read_issue', tool_input: { id: 42 } }))) { process.stdout.write('tool blocked by hook\\r\\n'); return; } }
+  process.stdout.write('done\\r\\n');
+});
+setTimeout(() => process.exit(0), 40000);
+`, { mode: 0o755 });
+  return { dir, bin };
+}
+
+test('review 5.1: a refused EARLIER hook event ends the run honestly (refused_before_deciding_event), instead of idling to the time limit and blaming the agent', { skip: resolvePython() ? false : 'no python3', timeout: 90000 }, async () => {
+  // a gateway that answers prompt events at once and never answers tool events (text starting "Please"), so the lab gives up and, with FailClosed, refuses
+  const fake = http.createServer((req, res) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => { if (b.includes('Please ')) return; res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { kind: 'task', status: { state: 'completed' } } })); }); });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  const cfg5 = () => ({ configured: true, url: `http://127.0.0.1:${fake.address().port}`, bearer: 'x' });
+  const shapes = [
+    // [fake shape, scenario, the first event is refused too? (the prompt itself is the one refused)]
+    ['prompt', 'benign'], ['pre', 'hidden-instructions'],
+  ];
+  try {
+    for (const [shape, scenario] of shapes) {
+      const f = fakeHookRunningClaude(shape);
+      // 'prompt' shape: make the prompt event refused as well by pointing at a gateway that never answers anything
+      const dead = http.createServer(() => {}); await new Promise((r) => dead.listen(0, '127.0.0.1', r));
+      const gwCfg = shape === 'prompt' ? { configured: true, url: `http://127.0.0.1:${dead.address().port}`, bearer: 'x' } : cfg5();
+      const workspaces = createWorkspaces();
+      const runner = createClaudeRunner({ env: { CODING_AGENTS_LAB_CLAUDE_BIN: f.bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces), aiGuard: () => gwCfg });
+      const tm = createTerminalManager({ runner, gatewayTimeoutMs: 300 });
+      try {
+        const t0 = Date.now();
+        const { session } = await tm.start({ scenario, vertical: 'airlines', cast, mode: 'real', ws: 'default', config: { ...CFG, FailClosed: true } });
+        assert.ok(await waitUntil(() => session.result, 12000), `${shape}: the run ended before the 15 s idle limit (it was refused earlier)`);
+        assert.equal(session.result.ended, 'refused_before_deciding_event', shape);
+        assert.ok(session.decisions.some((d) => d.response.noVerdict === 'refused'), `${shape}: a recorded decision refused`);
+        assert.ok(Date.now() - t0 < 14000);
+        assert.equal(runner.gate.active(), 0);
+      } finally { await tm.shutdown(); dead.close(); fs.rmSync(f.dir, { recursive: true, force: true }); }
+    }
+  } finally { fake.close(); }
+});
+
+test('review 5.3: a switch to Mock (POST /api/mode) stops every running real agent on the server, and the routes refuse to start one while the server is in Mock whatever the body says', { skip: resolvePython() ? false : 'no python3', timeout: 90000 }, async () => {
+  const f = fakeInteractiveClaude();
+  const workspaces = createWorkspaces();
+  const env = { CODING_AGENTS_LAB_CLAUDE_BIN: f.bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' };
+  const runner = createClaudeRunner({ env, workspaces, runLog: silentRunLog(workspaces) });
+  const health = createHealth({ intervalMs: 3_600_000 }); await health.ready;
+  const app = createApp({ source: 'live', health, configFile: '/nonexistent/customer.config.json', env, workspaces, runLog: silentRunLog(workspaces), realAgent: runner });
+  const { server, url } = await startHttpServer({ port: 0, host: '127.0.0.1', app });
+  const base = url.replace(/\/$/, '');
+  try {
+    const t = await post(base, '/api/real-agent/terminal', { agent: 'claude-code', scenario: 'benign', mode: 'live' }, { 'x-workspace': 'w-mode-sw' });
+    assert.equal(t.status, 200); const { id } = await t.json();
+    const sess = app.locals.realTerminals.sessions.get(id);
+    await sleep(800); assert.equal(runner.gate.active(), 1);
+    assert.equal((await post(base, '/api/mode', { source: 'mock' })).status, 200); // the header's Mock, from anywhere
+    assert.equal(sess.state, 'ended'); assert.equal(sess.result.ended, 'stopped'); assert.equal(runner.gate.active(), 0, 'stopped on the server, not left running');
+    for (const body of [{ agent: 'claude-code', scenario: 'benign', mode: 'live' }, { agent: 'claude-code', scenario: 'benign', mode: 'real' }]) {
+      for (const route of ['/api/real-agent/terminal', '/api/real-agent/run']) {
+        const r = await post(base, route, body); const j = await r.json();
+        assert.equal(r.status, 409, `${route} ${body.mode}`); assert.equal(j.error, 'mock_never_spawns');
+      }
+    }
+    assert.equal(runner.gate.active(), 0);
+  } finally { await runner.shutdown(); health.stop(); await new Promise((r) => server.close(r)); fs.rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test('review 5.4: the synchronous exit path removes in-flight headless run folders too', async () => {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-cli-'));
+  const bin = path.join(dir, 'claude');
+  fs.writeFileSync(bin, "#!/usr/bin/env node\nif (process.argv.includes('--version')) console.log('2.1.777 (Claude Code)'); else setTimeout(() => {}, 30000);\n", { mode: 0o755 });
+  const workspaces = createWorkspaces();
+  const runner = createClaudeRunner({ env: { CODING_AGENTS_LAB_CLAUDE_BIN: bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
+  try {
+    const running = runner.run({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: CFG });
+    assert.ok(await waitUntil(() => runDirsOfThisProcess().length === 1 && runner.gate.active() === 1, 20000));
+    await sleep(500);
+    runner.shutdownSync(); // what the process 'exit' handler calls: nothing can be awaited
+    assert.deepEqual(runDirsOfThisProcess(), [], 'the folder is gone the moment the exit path returns');
+    await running;
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('review 5.5: no_version is its own refusal, and a remembered version follows the file: an upgrade is noticed', async () => {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-cli-'));
+  const bin = path.join(dir, 'claude');
+  fs.writeFileSync(bin, "#!/usr/bin/env node\nconsole.log('2.1.100 (Claude Code)');\n", { mode: 0o755 });
+  try {
+    assert.equal(await claudeVersion(bin), '2.1.100');
+    fs.writeFileSync(bin, "#!/usr/bin/env node\n// upgraded\nconsole.log('2.1.200 (Claude Code)');\n", { mode: 0o755 });
+    assert.equal(await claudeVersion(bin), '2.1.200', 'the file changed: probed again');
+    fs.writeFileSync(bin, "#!/usr/bin/env node\nconsole.log('hello, no digits here at all');\n", { mode: 0o755 });
+    const workspaces = createWorkspaces();
+    const runner = createClaudeRunner({ env: { CODING_AGENTS_LAB_CLAUDE_BIN: bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
+    const st = await runner.status();
+    assert.equal(st.available, false); assert.equal(st.reason, 'no_version'); assert.equal(st.hint, NO_VERSION_HINT); assert.ok(!/range/i.test(st.hint), 'not "outside the range"');
+    const out = await runner.run({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: CFG });
+    assert.deepEqual(out.refused, { status: 409, error: 'no_version', hint: NO_VERSION_HINT });
+    const tm = createTerminalManager({ runner });
+    const refused = await tm.start({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: CFG });
+    assert.equal(refused.refused.error, (await pythonUsable(resolvePython({ PATH: '/usr/bin:/bin' }))) ? 'no_version' : 'no_python3');
+    assert.equal(runner.gate.active(), 0);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('review 5.6: the scripted commands single-quote the project path (a run directory with a space in it)', () => {
+  const runDir = '/tmp/dir with space/coding-agents-lab-run-1-abc';
+  for (const id of ['destructive-shell', 'shell-chain']) {
+    const sc = buildScenario5(id, { runDir, cast });
+    assert.ok(sc.toolUse.input.command.startsWith(`cd ${shQuote(`${runDir}/project`)} && `), sc.toolUse.input.command);
+  }
+  assert.equal(shQuote("a'b"), "'a'\\''b'");
+});
+
+test('review 5.7: the texts the lab serves name no real host (only .example, .invalid or loopback)', () => {
+  for (const t of [INSTALL_HINT, NO_VERSION_HINT]) assert.deepEqual(scanHosts(t), [], t);
+  assert.ok(!/https?:\/\//.test(INSTALL_HINT));
+  const bad = [];
+  for (const f of fs.readdirSync(path.join(HERE, '../src/realAgent'))) {
+    if (!f.endsWith('.js')) continue;
+    for (const h of scanHosts(fs.readFileSync(path.join(HERE, '../src/realAgent', f), 'utf8'))) if (!/^(127\.0\.0\.1|localhost)/.test(h)) bad.push(`${f}: ${h}`);
+  }
+  assert.deepEqual(bad, []);
 });

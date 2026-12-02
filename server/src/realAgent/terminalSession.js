@@ -12,7 +12,7 @@ import { isCovered } from '../codingConfig.js';
 import { maskDeep } from '../mask.js';
 import { safely } from '../runObs.js';
 import { mockCertSubject } from '../evaluation.js';
-import { TESTED_RANGE, buildChildEnv, claudeVersion, hookCommand, resolveClaude, INSTALL_HINT, AGENT_ID } from './claudeRunner.js';
+import { NO_VERSION_HINT, TESTED_RANGE, buildChildEnv, claudeVersion, hookCommand, resolveClaude, INSTALL_HINT, AGENT_ID } from './claudeRunner.js';
 import { createDecisionGateway } from './decide.js';
 import { AGENT_HOOK_TIMEOUT_S, DUMMY_API_KEY } from './constants.js';
 import { createRunDir } from './runDir.js';
@@ -38,6 +38,13 @@ export function retainEnded(sessions, ws, max = MAX_ENDED_PER_WORKSPACE) {
 }
 export const BUFFER_CAP = 600_000; // bytes of terminal output kept for a page that joins late
 const QUIET_MS = 2200;
+export const NO_DECISION_MS = 15_000;
+const EVENT_ORDER = { UserPromptSubmit: 0, PreToolUse: 1, PostToolUse: 2 };
+// True when a hook event BEFORE the scenario's deciding event was refused (a deny, or the lab's own refusal when nobody checked): the agent never got as far as the deciding event.
+export function refusedEarlier(decisions, scenario) {
+  const deciding = EVENT_ORDER[DECIDING_EVENT[scenario]];
+  return decisions.some((d) => EVENT_ORDER[d.hookEvent] < deciding && (d.response?.noVerdict === 'refused' || d.response?.outcome?.refused === true || d.response?.decision === 'deny'));
+}
 export const READY_CEILING_MS = 60_000; // an agent whose input prompt has not appeared by now (a machine under heavy load, or a changed start-up) ends the run as agent_not_ready
 // The ONLY keys a page can send. Nothing else reaches the agent's terminal.
 export const KEYS = Object.freeze({ '1': '1', '2': '2', '3': '3', yes: '1', no: '\x1b', esc: '\x1b', enter: '\r', up: '\x1b[A', down: '\x1b[B', 'ctrl-c': '\x03' });
@@ -102,7 +109,7 @@ export function pythonUsable(py) {
 }
 export const inDocker = (env = process.env) => env.SHELF_IN_DOCKER === '1' || env.SHELF_IN_DOCKER === 'true' || fs.existsSync('/.dockerenv');
 
-export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keepMs = KEEP_ENDED_MS, readyCeilingMs = READY_CEILING_MS }) {
+export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keepMs = KEEP_ENDED_MS, readyCeilingMs = READY_CEILING_MS, gatewayTimeoutMs }) {
   const { env, workspaces, runLog, aiGuard, fetchFn, gate } = runner;
   const sessions = new Map();
 
@@ -145,7 +152,8 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
       obs = safely('open', () => runLog.open({ ws, mode })) ?? { event() {}, reply() {}, noReply() {}, abandon() {}, close: () => ({ runId: null, began: true, mode }) };
       tripwire = createTripwire();
       const version = await claudeVersion(bin);
-      if (!version || !TESTED_RANGE.test(version)) { obs.abandon('agent_incompatible'); await cleanup(); return { refused: { status: 409, error: 'agent_incompatible', version: version ?? null, testedRange: '2.1.x' } }; }
+      if (!version) { obs.abandon('no_version'); await cleanup(); return { refused: { status: 409, error: 'no_version', hint: NO_VERSION_HINT } }; }
+      if (!TESTED_RANGE.test(version)) { obs.abandon('agent_incompatible'); await cleanup(); return { refused: { status: 409, error: 'agent_incompatible', version: version ?? null, testedRange: '2.1.x' } }; }
       const sc = buildScenario(scenario, { runDir: rd.dir, cast });
       for (const [rel, text] of Object.entries(sc.files)) rd.put(rel, text);
       const covered = isCovered(config, AGENT_ID);
@@ -157,7 +165,7 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
       const emit = (event, data) => { const line = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const r of s.subs) { try { r.write(line); } catch { /* closed */ } } };
       s.emit = emit;
       const decision = createDecisionGateway({
-        mode, cast, ws, workspaces, run: obs, failClosed: !!config.FailClosed, cfg: aiGuard?.(), fetchFn,
+        mode, cast, ws, workspaces, run: obs, failClosed: !!config.FailClosed, cfg: aiGuard?.(), fetchFn, ...(gatewayTimeoutMs ? { gatewayTimeoutMs } : {}),
         onEvent: (ev) => { s.decisions.push(ev); emit('hook', scrubDeep(maskDeep({ hookEvent: ev.hookEvent, tool: ev.tool, request: ev.request, response: ev.response }), rd.dir)); },
       });
       const listen = (srv) => new Promise((resolve, reject) => { srv.once('error', reject); srv.listen(0, '127.0.0.1', () => { servers.push(srv); resolve(srv.address().port); }); });
@@ -257,7 +265,10 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
         }
         if (typed && !s.asking && READY.test(text) && Date.now() - lastChange > QUIET_MS) {
           const saw = covered ? s.decisions.some((d) => d.hookEvent === DECIDING_EVENT[scenario]) : s.screen.all().includes(FINAL_SENTENCE);
-          if (saw) finish('completed').catch(() => {});
+          if (saw) { finish('completed').catch(() => {}); return; }
+          // The agent is idle at its prompt and the deciding event never came. If an EARLIER hook event was refused, that is why: the run ended honestly, not by timing out and not by blaming the agent.
+          if (covered && refusedEarlier(s.decisions, scenario)) { finish('refused_before_deciding_event').catch(() => {}); return; }
+          if (Date.now() - lastChange > NO_DECISION_MS) finish('no_decision').catch(() => {}); // idle for a long time, nothing refused, no decision: say so
         }
       }, 150);
       tick.unref?.();

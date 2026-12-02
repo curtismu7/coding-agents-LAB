@@ -38,6 +38,14 @@ try {
     assert.equal(body.detail, 'the hook script failed (exit 42)', 'the sentinel child ran; the real hook did not answer');
     assert.equal(globalThis.__mockSpawnCalls, 1, 'the seam observes the Live hook spawn, so a Mock spawn would also be seen');
     console.log('observed spawn call for the live sentinel');
+    // The SERVER enforces the rule, not the page: while the lab is in Mock, a direct POST that says live or real starts no agent and spawns nothing at all (not even claude --version)
+    // (this server opened in Mock; the real-agent routes sit behind the same source the header's toggle switches)
+    const before = globalThis.__mockSpawnCalls;
+    for (const route of ['/api/real-agent/run', '/api/real-agent/terminal']) for (const mode of ['live', 'real']) {
+      const rr = await post(url, route, { agent: 'claude-code', scenario: 'benign', mode }); const bb = await rr.json();
+      assert.equal(rr.status, 409, `${route} ${mode}`); assert.equal(bb.error, 'mock_never_spawns');
+    }
+    assert.equal(globalThis.__mockSpawnCalls, before, 'no real-agent request may spawn anything while the lab is in Mock');
   });
 } finally {
   delete globalThis.__mockSpawnCalls;

@@ -53,12 +53,15 @@ const METHODS = buildMethodTable(ROUTES);
 // A fixed answer: a status and a code the lab wrote. Never anything the visitor sent.
 // "a, b and c" from a set of field names, so the text of a refusal can never drift from the fields the route really takes.
 const fieldList = (set) => { const a = [...set]; return a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a.at(-1)}`; };
+// The rule, in one line: a real agent starts only while the SERVER's current source (the header's toggle, rule 19) is not mock; the body's own mode then picks who decides (live = this lab's
+// rules, real = the AI Gateway), so a request that says live or real cannot start an agent while the lab is in Mock.
+const MOCK_SOURCE_NOTE = 'The lab is in Mock mode, and Mock never starts an agent: switch the header to Real first.';
 const fail = (res, status, code, headers = {}) => res.set(headers).status(status).json({ error: code });
 const CONFIG = process.env.CUSTOMER_CONFIG || path.resolve(HERE, '../../customer.config.json');
 
-export function createApp({ health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), claudeChat = createClaudeChat({ env }), realAgent = createClaudeRunner({ env, workspaces, runLog, aiGuard: () => aiGuardConfig(env) }), realTerminals = realAgent.gate ? createTerminalManager({ runner: realAgent }) : null } = {}) {
+export function createApp({ source = defaultMode(), health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), claudeChat = createClaudeChat({ env }), realAgent = createClaudeRunner({ env, workspaces, runLog, aiGuard: () => aiGuardConfig(env) }), realTerminals = realAgent.gate ? createTerminalManager({ runner: realAgent }) : null } = {}) {
   // The runtime server-side mode (rule 19): the source the toggle switches. It starts at the configured default.
-  let currentSource = () => defaultMode();
+  let currentSource = () => source; // `source` is where the lab opens (CODING_AGENTS_LAB_MODE); the header's toggle switches it
   const app = express();
   app.locals.realAgent = realAgent; // the process entry point kills any running agent on exit
   app.locals.realTerminals = realTerminals; // tests reach the terminal sessions through this
@@ -115,13 +118,15 @@ export function createApp({ health = createHealth(), configFile = CONFIG, worksp
   // settings are incomplete; "mock" and "live" (the local engine, loopback-only) always switch.
   const rule19View = () => ({ source: currentSource(), realAvailable: aiGuardConfig().configured, realReason: realNotConfiguredReason() });
   api.get('/mode', (_req, res) => { labData(res); res.json(rule19View()); });
-  api.post('/mode', (req, res, next) => {
+  api.post('/mode', async (req, res, next) => {
     try {
       labData(res);
       const b = req.body !== null && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
       if (Object.keys(b).length !== 1 || !['mock', 'real'].includes(b.source)) return fail(res, 400, 'bad_mode');
       if (b.source === 'real' && !aiGuardConfig().configured) return res.status(409).json({ error: 'real_not_available', message: realNotConfiguredReason() });
       currentSource = () => b.source; // runtime server-side state: every later read sees the switched mode
+      // Mock never runs an agent: a switch to Mock stops every real agent now (all workspaces share the server's source), on the server, whatever page asked.
+      if (b.source === 'mock') await Promise.race([realAgent.shutdown?.(), new Promise((r) => setTimeout(r, 5000))]);
       return res.json(rule19View());
     } catch (e) { return next(e); }
   });
@@ -187,6 +192,7 @@ export function createApp({ health = createHealth(), configFile = CONFIG, worksp
       if (!v.ok) return turnAway(400, 'bad_config', v.errors.map((e) => `${e.field}: ${e.message}`).join('; '));
       const mode = modeOf(req.body.mode);
       if (mode === 'mock') return turnAway(400, 'mock_never_spawns', 'Mock mode never starts an agent: use Live or Real');
+      if (currentSource() === 'mock') return turnAway(409, 'mock_never_spawns', MOCK_SOURCE_NOTE); // the SERVER's rule, whatever the body says
       if (!mode) return turnAway(400, 'bad_mode', 'mode must be live or real');
       if (req.body.down !== undefined && typeof req.body.down !== 'boolean') return turnAway(400, 'bad_request', 'down must be true or false');
       if (mode === 'real' && !aiGuardConfig(env).configured) return turnAway(409, 'real_not_available', realNotConfiguredReason());
@@ -216,6 +222,7 @@ export function createApp({ health = createHealth(), configFile = CONFIG, worksp
       if (!v.ok) return turnAway(400, 'bad_config', v.errors.map((e) => `${e.field}: ${e.message}`).join('; '));
       const mode = modeOf(req.body.mode);
       if (mode === 'mock') return turnAway(400, 'mock_never_spawns', 'Mock mode never starts an agent: use Live or Real');
+      if (currentSource() === 'mock') return turnAway(409, 'mock_never_spawns', MOCK_SOURCE_NOTE);
       if (!mode) return turnAway(400, 'bad_mode', 'mode must be live or real');
       if (mode === 'real' && !aiGuardConfig(env).configured) return turnAway(409, 'real_not_available', realNotConfiguredReason());
       if ((req.body.cols !== undefined && !inRange(req.body.cols, SIZE_LIMITS.cols)) || (req.body.rows !== undefined && !inRange(req.body.rows, SIZE_LIMITS.rows))) return turnAway(400, 'bad_size', 'cols must be 60 to 160 and rows 20 to 50');

@@ -20,7 +20,7 @@ In Live and Real mode the page runs the **actual** `claude` (and then `codex`) p
 
 ## Unhappy paths (each has a check)
 - **`claude` or `codex` not installed or not on PATH:** that agent's button is disabled with the install hint; the other agent and all simulated paths work.
-- **Version drift:** the CLI is outside the tested range, or the stub's protocol is refused: the run ends `agent_incompatible` within 15 s with the version shown; `npm run doctor` runs the spike and fails loudly.
+- **Version drift:** the CLI is outside the tested range, or the stub's protocol is refused: the run ends `agent_incompatible` within 15 s with the version shown; `npm run doctor` warns loudly about an out-of-range version and `npm run doctor:real-agent` runs the spike (owner review 2026-12-01: the default doctor must stay cheap, it runs before every start).
 - **Gateway down or slow (Live and Real):** the hook's existing rules apply. FailClosed off: the real agent proceeds and a gap is recorded; on: refused in the agent's shape. Check with the gateway-down toggle, for both agents. A Real-mode AI Gateway timeout is a gap, never a silent allow.
 - **Agent hangs on a dialog or never calls the hook:** hard 60 s limit, kill the whole process group, `timeout` recorded, run directory removed.
 - **Two runs at once in one workspace:** second gets `409 run_in_progress`; a global cap of 2 runs.

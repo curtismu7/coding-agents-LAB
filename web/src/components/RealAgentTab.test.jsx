@@ -290,5 +290,21 @@ describe("real agent tab: ready", () => {
     await whenStopped(300);
     expect(Date.now() - t0).toBeGreaterThanOrEqual(250); expect(Date.now() - t0).toBeLessThan(2000);
   });
+
+  it("says in words that the version could not be read (not 'outside the range'), and what an earlier refusal means for the end of a run", async () => {
+    status(AVAILABLE);
+    handlers["/api/real-agent/terminal"] = () => json({ error: "no_version" }, 409);
+    render(<RealAgentTab {...props} />);
+    await userEvent.click(await screen.findByTestId("ra-run"));
+    expect(await screen.findByTestId("ra-error")).toHaveTextContent("did not report a version");
+    expect(screen.getByTestId("ra-error")).not.toHaveTextContent(/range/i);
+    cleanup();
+    status(AVAILABLE); started();
+    handlers["/api/real-agent/stream"] = () => new Response(sse([["end", { ended: "refused_before_deciding_event", mode: "real", decision: null, tripwire: { nonLoopback: 0, sampler: "ok", gatewayCallsFromServer: 0 }, stubRequests: 0, obs: { began: false } }]]));
+    handlers["/api/audit"] = () => json({ audit: [] });
+    render(<RealAgentTab {...props} mode="real" realAvailable />);
+    await userEvent.click(await screen.findByTestId("ra-run"));
+    expect(await screen.findByTestId("rt-ended")).toHaveTextContent("an earlier hook event was refused");
+  });
 });
 

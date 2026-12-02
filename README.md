@@ -172,7 +172,7 @@ The **Real agent** tab runs the actual `claude` program on your machine, in a te
 - **Who decides.** Live: the lab's own rules, through the unchanged hook. Real: the hook decision is the one AI Gateway call, made by the lab's server through `aiguard.js`, never by the agent. The page labels the source of every decision.
 - **What is isolated.** Each run gets a mode-700 folder as HOME and Claude's config folder, an explicit environment (nothing is inherited, no gateway bearer), the lab hook in a per-run settings file only, a loopback tripwire proxy and a socket sampler (the page reports how many connections left the machine: 0), a hard time limit that kills the whole process group, one run per workspace and two overall. A sweep removes leftover folders at start.
 - **Transport.** The terminal's bytes come over Server-Sent Events read with `fetch` (so `X-Workspace` rides on it); keys go back as POSTs. Both go through the lab's normal Host, same-origin and workspace rules; a session is visible only to the workspace that started it and its id is unguessable.
-- **Tests.** `npm run test:real-agents` runs the real program (this Mac, not CI): the 7 scenarios against the Mock table, the leave-no-trace check, the terminal dialog with Yes and No. `npm run doctor` runs the headless spike (skipped when `claude` is absent).
+- **Tests.** `npm run test:real-agents` runs the real program (this Mac, not CI): the 7 scenarios against the Mock table, the leave-no-trace check, the terminal dialog with Yes and No. `npm run doctor` (run before every start by `./scripts/run.sh`) stays cheap: ps and lsof, claude's version and python3's pty; `npm run doctor:real-agent` runs the whole headless spike (up to 90 s, skipped when `claude` is absent).
 - **Headless asks are refusals.** In the test path (`claude -p`) a hook ask becomes a refusal with no prompt; the page's interactive terminal shows the real dialog.
 
 ## Docker (optional)
@@ -191,7 +191,7 @@ npm test    # server (node --test), web (vitest, drives the UI against the real 
 
 The shared checks are run by hand, because the scripts are not shipped into this repo's CI: `bash <AI-DEMO-Standalone>/scripts/check-drift.sh .`, `bash <AI-DEMO-Standalone>/scripts/check-css.sh .` and `node <demo-kit-base>/scripts/conformance.mjs . --new`. Conformance reports two rule-18 FAILs on purpose: the deferred SE k8s manifests, and a heuristic that greps for `process.env.MODE` (this lab reads `CODING_AGENTS_LAB_MODE` instead, because the shared settings file is read by every app).
 
-On Node 26: 556 tests pass (312 server, 214 web, 30 scripts), plus 17 real-program tests in `npm run test:real-agents` (needs claude). The server count includes the shared corpus tests (6 tests over 3754 leak probes and 1926 ordinary strings, run in `corpus.test.js`) and the corpus sweep (`corpus-sweep.test.js`, about two minutes: 15124 requests to a real server process).
+On Node 26: 565 tests pass (318 server, 215 web, 32 scripts), plus 18 real-program tests in `npm run test:real-agents` (needs claude). The server count includes the shared corpus tests (6 tests over 3754 leak probes and 1926 ordinary strings, run in `corpus.test.js`) and the corpus sweep (`corpus-sweep.test.js`, about two minutes: 15124 requests to a real server process).
 
 ## Troubleshooting
 

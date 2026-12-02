@@ -12,12 +12,25 @@ import Terminal from "./Terminal";
 const REFUSAL = {
   agent_not_installed: "Claude Code is not installed on this machine, or is not on the PATH the lab was started with.",
   agent_incompatible: "This Claude Code version is outside the range the lab was proven on (2.1.x).",
+  no_version: "Claude Code did not report a version, so the lab will not run it.",
   no_python3: "The real terminal needs python3 on the host.",
   run_in_progress: "A real agent is already running for this workspace. Stop it, or wait for it to end.",
   run_cap_reached: "Two real agents are already running on this machine. Wait for one to end.",
   real_not_available: "Real mode is not configured here (the AI Gateway settings are incomplete).",
   unknown_scenario: "That scenario is not one of the seven scripted ones.",
   mock_never_spawns: "Mock mode never starts an agent.",
+};
+// What a run's end means, in words (the server's ended states).
+const ENDED_WORDS = {
+  completed: "completed",
+  stopped: "stopped",
+  timeout: "stopped at the time limit",
+  refused_before_deciding_event: "an earlier hook event was refused (the lab's failure policy or a deny), so the agent never reached the event this scenario is about",
+  no_decision: "the agent went idle and no hook decided anything",
+  agent_not_ready: "the agent never showed its input prompt",
+  agent_exited: "the agent exited on its own",
+  agent_failed: "the agent could not be started",
+  internal_error: "the lab could not build the answer for this run",
 };
 const DECISION_WORD = { allow: "ALLOW", alert: "ALERT (proceeds)", ask: "ASK", deny: "DENY" };
 
@@ -225,7 +238,7 @@ export default function RealAgentTab({ story, mode, config, realAvailable, reset
       {result && (
         <section className="panel" aria-label="How the run ended" data-testid="rt-result">
           <h3 className="panel__sub">How it ended</h3>
-          <p data-testid="rt-ended">Ended: <b>{result.ended}</b>. {result.decision ? <>The deciding hook event was <code>{result.decision.hookEvent}</code>: <b>{DECISION_WORD[result.decision.decision] || result.decision.decision}</b>, decided by {visible(result.decision.decidedBy)}.</> : "No hook event decided this run."}</p>
+          <p data-testid="rt-ended">Ended: <b>{result.ended}</b>{ENDED_WORDS[result.ended] && ENDED_WORDS[result.ended] !== result.ended ? ` (${ENDED_WORDS[result.ended]})` : ""}. {result.decision ? <>The deciding hook event was <code>{result.decision.hookEvent}</code>: <b>{DECISION_WORD[result.decision.decision] || result.decision.decision}</b>, decided by {visible(result.decision.decidedBy)}.</> : "No hook event decided this run."}</p>
           <p className="muted" data-testid="rt-proof">{result.tripwire.sampler === "unavailable"
             ? `Socket check unavailable: only the proxy was checked (${result.tripwire.proxyHits?.length ?? 0} connection(s) through it left this machine). The tool that lists the agent's sockets did not run here.`
             : `Tripwire: ${result.tripwire.nonLoopback} connections left this machine from the agent`}{result.tripwire.sampler === "unavailable" ? "" : "."}{result.mode === "real" ? ` In Real the lab's server made ${result.tripwire.gatewayCallsFromServer} call(s) to the AI Gateway.` : ""} The stand-in model received {result.stubRequests} request(s).</p>

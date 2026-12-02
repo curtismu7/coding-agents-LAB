@@ -1,6 +1,6 @@
 # Vetting note: the real terminal for real agents (pty library and terminal widget), 2026-11-30
 
-For the owner. Global rule 10: nothing below is installed in the lab. Every test ran in a scratch project outside any repo (deleted afterwards), on this Mac (macOS arm64, Node v26.8.2, npm 11.19.1). **Nothing is added until you say yes.**
+For the owner. Global rule 10. This note was written on 2026-11-30 as the vetting step **before** anything was added; every candidate below was tested in a scratch project outside any repo (deleted afterwards), on this Mac (macOS arm64, Node v26.8.2, npm 11.19.1). **The owner has since decided (see "Decision" at the end): two of these packages are now in the lab's web package and lockfile, and the rest were not added.** The sections in between are the original analysis and are kept as written.
 
 ## Why these are needed
 Headless `claude -p` turns a hook "ask" into a refusal (spike result), so the page must show the agent's own interactive terminal. That needs three parts: (1) a **pty** so interactive `claude` believes it has a terminal; (2) a **transport** from the server to the page; (3) a **terminal widget** in the browser that draws the escape codes.
@@ -60,3 +60,12 @@ My recommendation: **start with option 2 for the host and Docker alike, keep opt
 3. Choosing the transport: SSE+POST (no dependency) or `ws@8.23.1` (MIT, audit-clean at that version only; never a lower one).
 4. Whether the image may contain `@anthropic-ai/claude-code` (all rights reserved; about 0.4 GB), at which pin (2.1.319 tested, 2.1.333 latest), and that the image must then **not be published or shared**.
 5. Adding python3 (option 2) or python3, make and g++ (option 1) to the image.
+
+## Decision (owner, answered 2026-11-30 and 2026-12-01; this note's recommendation was taken)
+- **Terminal route:** the python3 stdlib `pty` bridge (`server/src/realAgent/pty-bridge.py`), option 2 above. No `node-pty`, no native module.
+- **Transport:** Server-Sent Events for the output plus POST for the answer keys. No `ws`. The existing Host, Origin and workspace checks cover both.
+- **Packages added, pinned exactly, in `web/package.json` and `package-lock.json`:** `@xterm/xterm` 6.0.0 and `@xterm/addon-fit` 0.11.0 (both MIT, build-time). **Nothing else was added**, in the web package or the server.
+- **Docker:** host-run only. The image gets neither the Claude Code CLI (its licence is "All rights reserved", no redistribution grant found) nor python3, and the Dockerfile is untouched; the page says plainly that real agents need a host run.
+- **Tripwire:** the proxy plus the 250 ms socket sampler is accepted as the proof for criterion 5 (and, since the review rounds, walks the agent's process tree and reports `sampler: unavailable` rather than claiming 0 when it cannot run).
+- **Still open:** Real mode against the live AI Gateway needs the owner's go; it has only been exercised against a fake gateway.
+
