@@ -465,6 +465,19 @@ describe("real agent tab: second review", () => {
     const ended = await run({ ended: "refused_before_deciding_event", label: "No verdict from your AI Gateway: the failure policy answered" }, [{ hookEvent: "UserPromptSubmit", response: { decision: "deny", noVerdict: "refused", decidedBy: "the hook's failure policy (the AI Guard service did not answer)" } }]);
     expect(ended).toHaveTextContent("UserPromptSubmit, decided: NOT CHECKED: REFUSED");
   });
+  for (const [name, ended, hooks] of [
+    ["stopped, after an allow", "stopped", [{ hookEvent: "UserPromptSubmit", response: { decision: "allow", decidedBy: "your AI Guard (real gateway)" } }]],
+    ["stopped, after a refusal", "stopped", [{ hookEvent: "UserPromptSubmit", response: { decision: "deny", decidedBy: "your AI Guard (real gateway)" } }]],
+    ["timed out, after an allow", "timeout", [{ hookEvent: "UserPromptSubmit", response: { decision: "allow", decidedBy: "your AI Guard (real gateway)" } }]],
+    ["timed out, after a refusal", "timeout", [{ hookEvent: "UserPromptSubmit", response: { decision: "deny", decidedBy: "your AI Guard (real gateway)" } }]],
+    ["the agent exited, after an allow", "agent_exited", [{ hookEvent: "UserPromptSubmit", response: { decision: "allow", decidedBy: "your AI Guard (real gateway)" } }]],
+  ]) {
+    it(`third review: ${name}: no earlier event is said to have decided the run`, async () => {
+      const line = await run({ ended, label: "Decided by your AI Gateway" }, hooks);
+      expect(line).toHaveTextContent("No hook event decided this run.");
+      expect(line).not.toHaveTextContent("an earlier one");
+    });
+  }
   it("3: with no hook event at all it still says nothing decided", async () => {
     const ended = await run({ ended: "no_decision", label: "Your AI Gateway answers the hook; no hook decision in this run" }, []);
     expect(ended).toHaveTextContent("No hook event decided this run.");

@@ -86,7 +86,7 @@ test('sendToAiGuard: posts A2A message/send with the bearer, never in any return
   const seen = [];
   const fetchFn = async (url, init) => {
     seen.push({ url, headers: init.headers, body: JSON.parse(init.body) });
-    return { status: 200, text: async () => JSON.stringify(COMPLETED()) };
+    return new Response(JSON.stringify(COMPLETED()), { status: 200, headers: { 'content-type': 'application/json' } });
   };
   const r = await sendToAiGuard({ call: { kind: 'prompt', text: 'hello' }, cfg, fetchFn });
   assert.equal(seen[0].url, 'https://gw.example/a2a/jsonrpc');

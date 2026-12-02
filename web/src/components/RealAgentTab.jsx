@@ -148,8 +148,9 @@ export default function RealAgentTab({ story, mode, realState = null, realReason
   const decidedState = result?.realState ?? session?.realState ?? realState;
   // The decision panel shows ONE hook event, so it carries that event's own label (a failure-policy answer never borrows the run's); the run's label is on "How it ended".
   const panelLabel = shown ? shown.response.label ?? null : result ? null : session?.label ?? null;
-  // The scenario's own event may never have happened because an earlier one decided (the server labels the run from it): How it ended names it. Same choice as the server's.
-  const earlier = result && !result.decision ? (result.hookEvents || []).find((e) => e.response?.decision === "deny") ?? (result.hookEvents || []).at(-1) ?? null : null;
+  // The scenario's own event may never have happened because an earlier one refused: How it ended names it. "Decided" is said only of a refusal, and never of a run that was
+  // stopped or timed out, which ended for its own reason.
+  const earlier = result && !result.decision && !["stopped", "timeout"].includes(result.ended) ? (result.hookEvents || []).find((e) => e.response?.decision === "deny") ?? null : null;
   const wordOf = (r) => (r.noVerdict ? `NOT CHECKED: ${r.noVerdict.toUpperCase()}` : DECISION_WORD[r.decision] || r.decision);
 
   return (

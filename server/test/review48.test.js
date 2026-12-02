@@ -168,25 +168,88 @@ test('second review 2 and 6: a silent gateway leaves one note however many hook 
   } finally { await answering.close(); }
 });
 
-test('second review 4: what an error page says is shown without the gateway\'s address or the bearer, escaped or cut short', async () => {
-  const { sendToAiGuard } = await import('../src/aiguard.js');
-  const token = ['tok_Zx9+Qm4/ab', 'cdEF.gh-IJklmnop='].join('');
-  const cfg = { url: 'https://gw-internal.corp.example:8443/a2a/privilege', bearer: token, configured: true };
-  const pages = {
-    'names the address': `<html><h1>502</h1><p>upstream https://gw-internal.corp.example:8443/a2a/privilege/jsonrpc failed at GW-INTERNAL.corp.example:8443 (gw-internal.corp.example)</p></html>`,
-    'echoes the bearer as HTML entities': `<pre>authorization: Bearer ${token.replace(/\+/g, '&#43;').replace(/\//g, '&#x2F;').replace(/=/g, '&#61;')}</pre>`,
-    'echoes the bearer percent-encoded': `<pre>got=${encodeURIComponent(token)}</pre>`,
-    'echoes the bearer with JSON escapes': `{"oops":"${token.replace(/\//g, '\\/').replace(/\+/g, '\\u002b')}"}x`,
-    'echoes a cut-off bearer': `<pre>token ${token.slice(0, 17)}...</pre>`,
-  };
-  for (const [name, page] of Object.entries(pages)) {
-    const sent = await sendToAiGuard({ call: { kind: 'prompt', text: 'hi' }, cfg, agent: 'claude-code', identity: {}, fetchFn: async () => new Response(page, { status: 502 }) });
-    const decoded = sent.raw.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n)).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16))).replace(/\\u([0-9a-f]{4})/gi, (_, n) => String.fromCharCode(parseInt(n, 16))).replace(/\\\//g, '/').replace(/%2B/gi, '+').replace(/%2F/gi, '/').replace(/%3D/gi, '=');
-    for (const secret of ['gw-internal', 'corp.example', ':8443', token, token.slice(0, 12), token.slice(-12)]) {
-      assert.ok(!sent.raw.toLowerCase().includes(secret.toLowerCase()) && !decoded.toLowerCase().includes(secret.toLowerCase()), `${name}: ${secret.slice(0, 8)} in ${sent.raw.slice(0, 200)}`);
-    }
-    assert.ok(sent.raw.length > 0, `${name}: something is still shown`);
+// Third review: a reply that is not a recognized verdict is never shown, not cleaned. Only the status, the media type (from a fixed list) and the size leave sendToAiGuard.
+const SENTINEL = { bearer: ['tok', 'Zq7Vx%2FkP9m%3DwL2nR8sT4uY6aB'].join('_'), host: 'qzhost-7731-vexil.zzcorp-4482', path: 'qzpath-5520-mirabo' };
+const pieces = (value) => Array.from({ length: Math.max(1, value.length - 7) }, (_, i) => value.slice(i, i + 8));
+const leaked = (text) => {
+  const hay = String(text).toLowerCase();
+  const found = [];
+  for (const [name, value] of Object.entries(SENTINEL)) for (const form of [value, decodeURIComponent(value), encodeURIComponent(value)]) if (pieces(form).some((p) => hay.includes(p.toLowerCase()))) { found.push(name); break; }
+  return found;
+};
+const echo = `Bearer ${SENTINEL.bearer} at https://${SENTINEL.host}/${SENTINEL.path} twice ${encodeURIComponent(encodeURIComponent(SENTINEL.bearer))} cut ${SENTINEL.bearer.slice(6)} ${SENTINEL.host.slice(3, 20)}`;
+const NON_VERDICTS = {
+  '401 plain text': [401, 'text/plain', echo, 'text/plain'],
+  '502 HTML, echoes in the media type parameters': [502, `text/html; boundary="${SENTINEL.bearer}"`, `<html>${echo}</html>`, 'text/html'],
+  '503 JSON': [503, 'application/json', JSON.stringify({ detail: echo }), 'application/json'],
+  '200 unknown shape, odd media type': [200, `application/x-${SENTINEL.path}`, JSON.stringify({ hello: echo }), 'other'],
+  '200 unrecognized JSON-RPC error': [200, 'application/json', JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32601, message: echo, data: echo } }), 'application/json'],
+  '200 task not completed': [200, 'application/json', JSON.stringify({ jsonrpc: '2.0', id: 1, result: { kind: 'task', status: { state: 'working' }, note: echo } }), 'application/json'],
+};
+const NOT_SHOWN = /not shown, because an error page can echo your token or your gateway's host/;
+
+test('third review: nothing of a reply that is not a verdict reaches the answer, the record or a log, on Evaluate, Gateway down and the real agent\'s decision path', async () => {
+  const { createDecisionGateway } = await import('../src/realAgent/decide.js');
+  const { loadCast } = await import('../src/cast.js');
+  const { runRecord } = await import('../src/runObs.js');
+  const cast = loadCast('/nonexistent/customer.config.json', 'airlines');
+  assert.deepEqual(leaked(echo).sort(), ['bearer', 'host', 'path'], 'the probe sees what the pages echo');
+  const written = []; const realErr = process.stderr.write.bind(process.stderr); const realOut = console.log; const realError = console.error;
+  for (const [name, [status, type, body, media]] of Object.entries(NON_VERDICTS)) {
+    const g = await rawGateway((_req, res) => { res.writeHead(status, { 'content-type': type, 'x-echo': SENTINEL.bearer, 'www-authenticate': `Bearer realm="${SENTINEL.host}"`, location: `https://${SENTINEL.host}/${SENTINEL.path}` }); res.end(body); });
+    const url = `${g.url}/${SENTINEL.path}`;
+    const settings = `CODING_AGENTS_LAB_AIGATEWAY_URL=${url}\nCODING_AGENTS_LAB_AIGATEWAY_BEARER=${SENTINEL.bearer}\n`;
+    process.stderr.write = (c) => { written.push(String(c)); return true; }; console.log = (...a) => written.push(a.join(' ')); console.error = console.log;
+    try {
+      const lines = [];
+      await lab(async (l) => {
+        for (const FailClosed of [false, true]) {
+          const r = await l.send('/api/evaluate', { mode: 'real', agent: 'claude-code', scenario: 'destructive-shell', config: { Enabled: true, FailClosed } });
+          assert.equal(r.status, 200, name);
+          assert.deepEqual(leaked(JSON.stringify(r.body)), [], `${name}: the API answer`);
+          const reply = r.body.hops.find((h) => h.to === 'aiguard').response;
+          assert.match(reply, new RegExp(`^HTTP ${status}\\nmedia type: ${media.replace(/\//g, '\\/')}\\nsize: ${Buffer.byteLength(body)} bytes\\n`), `${name}: ${reply}`);
+          assert.match(reply, NOT_SHOWN, name);
+          assert.deepEqual(leaked(JSON.stringify(await l.get(`/api/run-observability?mode=real&runId=${r.body.obs.runId}`))), [], `${name}: the run record`);
+        }
+        const down = await l.send('/api/evaluate', { mode: 'real', agent: 'claude-code', scenario: 'destructive-shell', down: true });
+        assert.deepEqual(leaked(JSON.stringify([down.body, await l.get('/api/audit'), await l.get('/api/gaps')])), [], `${name}: Gateway down, audit and gaps`);
+      }, { settings, source: 'real' });
+      // the real agent's own hook: what it is answered, the events kept for the page's terminal and headless results, the record and the lines
+      const workspaces = createWorkspaces(); const seen = [];
+      const run = createRunLog({ workspaces, write: (line) => lines.push(line) }).open({ ws: 'w-r48', mode: 'real' });
+      const gw = createDecisionGateway({ offline: false, cast, ws: 'w-r48', workspaces, run, failClosed: true, cfg: { configured: true, url, bearer: SENTINEL.bearer }, fetchFn: fetch, onEvent: (ev) => seen.push(ev) });
+      await new Promise((r) => gw.server.listen(0, '127.0.0.1', r));
+      try {
+        const a = await (await fetch(`http://127.0.0.1:${gw.server.address().port}/api/hook`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: 'claude-code', payload: { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } } }) })).text();
+        const out = run.close();
+        assert.deepEqual(leaked(JSON.stringify([a, seen, gw.events, await runRecord(workspaces.run('w-r48', out.runId)), lines, workspaces.gaps('w-r48'), workspaces.audit('w-r48')])), [], `${name}: the decision path`);
+      } finally { gw.server.closeAllConnections(); await new Promise((r) => gw.server.close(r)); }
+    } finally { process.stderr.write = realErr; console.log = realOut; console.error = realError; await g.close(); }
   }
+  assert.deepEqual(leaked(written.join('\n')), [], 'nothing on the process output');
+});
+
+test('third review: a recognized verdict is still shown (with the exact bearer cut), and sendToAiGuard keeps no text of anything else', async () => {
+  const { sendToAiGuard } = await import('../src/aiguard.js');
+  const cfg = { url: 'https://gw.example/a2a', bearer: SENTINEL.bearer, configured: true };
+  const ask = (body, status = 200) => sendToAiGuard({ call: { kind: 'prompt', text: 'hi' }, cfg, agent: 'claude-code', identity: {}, fetchFn: async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }) });
+  const allow = await ask({ jsonrpc: '2.0', id: 1, result: { kind: 'task', status: { state: 'completed' }, artifacts: [{ parts: [{ kind: 'text', text: `Done. ${SENTINEL.bearer}` }] }] } });
+  assert.equal(allow.mapped.decision, 'allow'); assert.match(allow.raw, /Done\./); assert.ok(!allow.raw.includes(SENTINEL.bearer));
+  const blocked = await ask({ jsonrpc: '2.0', id: 1, error: { code: -32600, message: 'request blocked by security policy' } });
+  assert.equal(blocked.mapped.decision, 'deny'); assert.match(blocked.raw, /request blocked by security policy/);
+  for (const [body, status] of [[{ detail: echo }, 401], [{ hello: echo }, 200], [{ jsonrpc: '2.0', id: 1, error: { code: 1, message: echo } }, 200], [{ jsonrpc: '2.0', id: 1, result: { status: { state: 'submitted' }, x: echo } }, 200]]) {
+    const sent = await ask(body, status);
+    assert.equal(sent.raw, null, `HTTP ${status}`);
+    assert.deepEqual(leaked(JSON.stringify(sent)), [], `HTTP ${status}: ${JSON.stringify(sent).slice(0, 200)}`);
+  }
+});
+
+test('third review: the mapping hop says the server did the mapping', async () => {
+  const { buildGatewayHops } = await import('../src/evaluation.js');
+  const { newTrace } = await import('../src/trace.js');
+  const hops = buildGatewayHops({ trace: newTrace(), agent: 'claude-code', hookRequest: {}, native: {}, sent: { status: 200, raw: '{}' }, evaluation: { decision: 'allow', reasonCode: 'X', decidedBy: 'd' } });
+  assert.deepEqual(hops.map((h) => `${h.from}>${h.to}`), ['agent>server', 'server>aiguard', 'server>rules', 'server>agent']);
 });
 
 test('second review 5: the raw hops are what the server did; only Mock\'s table is an illustration, and every one of its hops says so', async () => {

@@ -8,6 +8,7 @@ import { SCENARIOS, materialize, mcpAllowFor } from './data.js';
 import { VERTICALS, fillDeep } from './cast.js';
 import { identityFrom, mockCertSubject } from './identity.js';
 import { formatTraceparent } from './trace.js';
+import { NOT_SHOWN_NOTE } from './aiguard.js';
 
 export const ctxFor = (cast) => ({ sessionId: 'sess-mock-0001', cwd: `/work/${cast.castRepo}`, email: `${cast.castAgentId}@${cast.castHost}.example`, device: cast.castDevice });
 export const policyFor = (cast) => ({ mcpAllow: mcpAllowFor(cast) });
@@ -121,14 +122,21 @@ export function buildServerHops({ trace, agent, hookRequest, native, evaluation,
   return hops;
 }
 
+// What came back: a recognized verdict's own text, else only the status, the media type and the size (aiguard.js keeps nothing else).
+function replyText(sent) {
+  if (!sent) return 'no reply (it did not connect, it timed out or the connection dropped)';
+  if (typeof sent.raw === 'string') return `HTTP ${sent.status}\n${sent.raw.slice(0, 800) || '(empty)'}`;
+  return `HTTP ${sent.status}\nmedia type: ${sent.mediaType}\nsize: ${sent.bytes} bytes\n${NOT_SHOWN_NOTE}`;
+}
+
 // Real with a gateway: this server calls your AI Gateway itself. The request shows the A2A JSON-RPC body (the bearer is never in any hop). `sent` comes from
 // aiguard.sendToAiGuard, or is null when no reply came.
 export function buildGatewayHops({ trace, agent, hookRequest, native, sent, evaluation }) {
   const a = agentById(agent); const { hops, add } = hopList(trace);
   add('agent', 'server', `The lab reads ${a.name}'s event in the server's own process: no hook script ran and nothing was posted to the lab`, `EVENT (real, in process)\n${JSON.stringify(hookRequest, null, 2)}`, '(read by the server)');
   const body = JSON.stringify({ jsonrpc: '2.0', method: 'message/send', params: { metadata: { codingAgent: agent, developer: '<the device certificate subject>', device: '<the device id>' }, message: { role: 'user', parts: [{ kind: 'text', text: '<the event text>' }] } } }, null, 2);
-  add('server', 'aiguard', "The lab's server sends the event to your AI Gateway (Bearer auth, key never shown)", `POST <AIGATEWAY>/message/send\nauthorization: Bearer <write-only>\n\n${body}`, sent ? `HTTP ${sent.status}\n${sent.raw ? sent.raw.slice(0, 800) : '(empty)'}` : 'no reply (it did not connect, it timed out or the connection dropped)');
-  if (sent) add('gateway', 'rules', evaluation?.noVerdict ? 'The answer holds no verdict' : 'The answer is mapped to a decision', 'MAPPING (lab-invented, in process)', evaluation ? `${evaluation.noVerdict ? `no decision: the gateway gave no verdict\nfailure policy: ${evaluation.noVerdict}` : `decision: ${evaluation.decision}`}\nreason code: ${evaluation.reasonCode}\ndecided by: ${evaluation.decidedBy}` : '(no mapping)');
+  add('server', 'aiguard', "The lab's server sends the event to your AI Gateway (Bearer auth, key never shown)", `POST <AIGATEWAY>/message/send\nauthorization: Bearer <write-only>\n\n${body}`, replyText(sent));
+  if (sent) add('server', 'rules', evaluation?.noVerdict ? 'The answer holds no verdict' : 'The answer is mapped to a decision', 'MAPPING (lab-invented, in process)', evaluation ? `${evaluation.noVerdict ? `no decision: the gateway gave no verdict\nfailure policy: ${evaluation.noVerdict}` : `decision: ${evaluation.decision}`}\nreason code: ${evaluation.reasonCode}\ndecided by: ${evaluation.decidedBy}` : '(no mapping)');
   add('server', 'agent', evaluation?.noVerdict ? "The failure policy's answer, written by the lab in the agent's own shape" : "The answer, written by the lab in the agent's own shape", 'ANSWER (real, in process)', answerText(native));
   return hops;
 }
