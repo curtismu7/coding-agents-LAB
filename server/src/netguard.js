@@ -1,7 +1,7 @@
-// Runtime netguard: zero real outbound EXCEPT the one host on the allowlist (Real mode's AI Gateway hostname,
-// owner-set in the shared settings file; never a visitor value). Every other non-loopback socket, DNS lookup,
-// fetch and UDP send is refused and recorded. Mock and live still make zero outbound calls: the allowlist is
-// empty unless Real mode is configured.
+// Runtime netguard: zero real outbound EXCEPT hosts on the narrow allowlist (Real mode's AI Gateway hostname and,
+// with its owner-set key, api.anthropic.com for the separately confirmed API chat; never a visitor value). Every other non-loopback socket, DNS lookup,
+// fetch and UDP send is refused and recorded. Mock and live hook evaluation still makes zero outbound calls;
+// the optional API chat is the one additional confirmed send.
 import dns from 'node:dns';
 import net from 'node:net';
 import dgram from 'node:dgram';

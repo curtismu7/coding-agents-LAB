@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
 
-export const SETTINGS_KEYS = ['CODING_AGENTS_LAB_MODE'];
+export const SETTINGS_KEYS = ['CODING_AGENTS_LAB_MODE', 'CODING_AGENTS_LAB_CLAUDE_API_KEY', 'CODING_AGENTS_LAB_CLAUDE_MODEL'];
 export const settingsPath = (env = process.env) => env.STANDALONE_ENV || path.join(os.homedir(), 'Development', '.env');
 
 export function readSharedSettings(file) {
