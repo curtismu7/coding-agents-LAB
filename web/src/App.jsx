@@ -75,9 +75,11 @@ export default function App() {
   useEffect(() => {
     const open = (i) => {
       const saved = savedMode();
-      const want = saved === "live" || (saved === "real" && !i?.realAvailable) ? "mock" : saved || i?.mode || "mock";
+      // On a lab started in Live the page follows the server's source whatever was saved, so the header never says another mode than the server is in.
+      const want = i?.liveAvailable ? i.mode : saved === "live" || (saved === "real" && !i?.realAvailable) ? "mock" : saved || i?.mode || "mock";
       setModeState((m) => m || want);
-      if (saved === "live") setModeNote("This browser had the old Live mode saved. The page opened in Mock.");
+      if (i?.liveAvailable) { /* nothing saved was used */ }
+      else if (saved === "live") setModeNote("This browser had the old Live mode saved. The page opened in Mock.");
       else if (saved === "real" && want === "mock") setModeNote("Real is not configured on this server (or the server did not answer), so the page opened in Mock.");
       setRealAvailable(i?.realAvailable === true);
       setLiveAvailable(i?.liveAvailable === true);
@@ -101,7 +103,7 @@ export default function App() {
   const switchSource = useCallback(async (source) => {
     if (source === mode) return;
     const r = await setMode(source);
-    if (!r.ok) { setError(r.body?.message || r.body?.detail || `Could not switch to ${source}.`); return; }
+    if (!r.ok) { setModeNote(r.body?.message || r.body?.detail || `Could not switch to ${source}.`); return; } // a note, not the load error: the page stays
     applyMode(source); // the header's word is the engine's word: Real is the AI Gateway, never the local engine ("live")
     setRealAvailable(r.body?.realAvailable === true);
   }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -25,7 +25,7 @@ export const HELP_SECTIONS = [
   },
   {
     heading: "Mode honesty",
-    body: "The header badge shows the mode: Mock (tables), Live (local engine, loopback) or Real (live AI Guard, owner-only). Until the server answers, the banner honestly says 'SIMULATED, MOCK, LIVE or REAL mode'. The header switches between Mock and Real; a server started with CODING_AGENTS_LAB_MODE=live opens the page in Live and its header offers Mock, Live and Real. An action you type yourself in Mock runs the same local engine. Switching to Real needs the AI Gateway settings; if they are missing the button is disabled with the server's reason, and a refused switch stays in the old mode and says why."
+    body: "The header badge shows the mode: Mock (tables), Live (local engine, loopback) or Real (live AI Guard, owner-only). Until the server answers, the banner honestly says 'SIMULATED, MOCK, LIVE or REAL mode'. The header switches between Mock and Real; a server started with CODING_AGENTS_LAB_MODE=live opens the page in Live and its header offers Mock, Live and Real, and the page follows the server's mode whatever the browser saved. An action you type yourself in Mock runs the same local engine. Switching to Real needs the AI Gateway settings; if they are missing the button is disabled with the server's reason, and a refused switch stays in the old mode and says why."
   },
   {
     heading: "Masking, and what to type",

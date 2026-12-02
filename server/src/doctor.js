@@ -24,7 +24,10 @@ export async function runChecks({ env = process.env, cast = DEFAULT_CAST } = {})
   const major = Number(process.versions.node.split('.')[0]);
   add('node', major >= 26 ? 'pass' : 'fail', `v${process.versions.node} (need >= 26)`);
 
-  try { add('mode', 'pass', `${modeFrom(env)} is the opening mode (mock is the default); the header toggle switches between mock and live, both loopback-only`); }
+  try {
+    const mode = modeFrom(env);
+    add('mode', 'pass', `${mode} is the opening mode (mock is the default); the header offers ${mode === 'live' ? 'Mock, Live and Real' : 'Mock and Real'} (Real needs the AI Gateway settings)`);
+  }
   catch (e) { add('mode', 'fail', e.message); }
 
   try { add('bind', 'pass', `${assertBindAllowed(bindHost(env), env)}${env.CALAB_BIND ? ' (CALAB_BIND opt-in)' : ' (loopback)'}`); }

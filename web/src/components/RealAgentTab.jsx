@@ -73,7 +73,16 @@ export default function RealAgentTab({ story, mode, config, realAvailable, reset
 
   const loadStatus = useCallback(() => getJson("/api/real-agent/status").then((j) => setStatus(j), () => setStatus({ agents: [{ available: false, reason: "not_installed", hint: "" }], simulated: [] })), []);
   useEffect(() => { loadStatus(); }, [loadStatus, mode]); // in Mock the server answers without probing anything: ask again when the header leaves Mock
-  useEffect(() => { if (mode === "real") setSource("real"); }, [mode]);
+  // The header picks who decides and the tab follows every switch (Real: the AI Gateway; Live: this lab's rules), so a Real choice never lingers under a Live header.
+  // A Real run still going when the header leaves Real for Live is stopped: it would go on calling the gateway under a Live header.
+  const runSource = useRef(null);
+  useEffect(() => {
+    if (mode !== "real" && mode !== "live") return;
+    setSource(mode);
+    if (mode !== "live" || runSource.current !== "real" || !["starting", "running", "asking"].includes(phaseRef.current)) return;
+    endRun(); setHooks([]); setResult(null); setSession(null); setPhase("idle");
+    setError("The header was switched to Live, so the Real run was stopped.");
+  }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
   // Leaving the tab (or the vertical changing, which remounts it) ends the run: the stream is dropped AND the server session stopped, so no run slot is left held.
   useEffect(() => () => { seq.current += 1; abort.current?.abort(); const id = sess.current; sess.current = null; if (id) stopTerminal(id); else stopWanted.current = true; }, []);
   // Reset (the header) clears this tab too: the old run's events are ignored, its stream is dropped and the server session stopped.
@@ -88,7 +97,7 @@ export default function RealAgentTab({ story, mode, config, realAvailable, reset
   function endRun() { seq.current += 1; abort.current?.abort(); const id = sess.current; sess.current = null; if (id) stopTerminal(id); else if (phaseRef.current === "starting") stopWanted.current = true; }
 
   const run = async () => {
-    const mine = ++seq.current;
+    const mine = ++seq.current; runSource.current = source;
     abort.current?.abort(); const ac = new AbortController(); abort.current = ac;
     stopWanted.current = false; sess.current = null;
     setError(null); setHooks([]); setResult(null); setPick(0); setAudit([]); term.current?.reset(); setPhase("starting");

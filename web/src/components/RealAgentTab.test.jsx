@@ -267,6 +267,30 @@ describe("real agent tab: ready", () => {
     expect(screen.queryByText(/\(Live\)/)).toBeNull();
   });
 
+  it("a Real choice never lingers under a Live header: Real, then Live (also by way of Mock) picks this lab's rules again", async () => {
+    status(AVAILABLE);
+    const { rerender } = render(<RealAgentTab {...props} mode="real" realAvailable liveAvailable />);
+    expect(await screen.findByTestId("ra-src-real")).toHaveAttribute("aria-pressed", "true");
+    rerender(<RealAgentTab {...props} mode="live" realAvailable liveAvailable />);
+    expect(screen.getByTestId("ra-src-live")).toHaveAttribute("aria-pressed", "true");
+    rerender(<RealAgentTab {...props} mode="real" realAvailable liveAvailable />);
+    rerender(<RealAgentTab {...props} mode="mock" realAvailable liveAvailable />);
+    rerender(<RealAgentTab {...props} mode="live" realAvailable liveAvailable />);
+    expect(await screen.findByTestId("ra-src-live")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("ra-src-real")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("switching the header from Real to Live while a Real run is going stops that run and says so", async () => {
+    status(AVAILABLE); const release = asking();
+    const { rerender } = render(<RealAgentTab {...props} mode="real" realAvailable liveAvailable />);
+    await userEvent.click(await screen.findByTestId("ra-run"));
+    await waitFor(() => expect(screen.getByTestId("rt-phase")).toHaveTextContent("running"));
+    rerender(<RealAgentTab {...props} mode="live" realAvailable liveAvailable />);
+    await waitFor(() => expect(stops()).toEqual(["rt-0123456789abcdef"]));
+    expect(screen.getByTestId("ra-error")).toHaveTextContent("The header was switched to Live, so the Real run was stopped.");
+    release();
+  });
+
   it("a Run right after a Reset waits for the Stop to be answered, so the run slot is free (no false 409)", async () => {
     status(AVAILABLE);
     handlers["/api/real-agent/terminal"] = () => json({ id: "rt-0123456789abcdef", scenario: "secret-prompt", mode: "live", state: "starting", source: "lab rules", version: "2.1.319", cols: 100, rows: 30 });

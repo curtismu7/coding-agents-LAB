@@ -56,7 +56,7 @@ const METHODS = buildMethodTable(ROUTES);
 const fieldList = (set) => { const a = [...set]; return a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a.at(-1)}`; };
 // The rule, in one line: a real agent starts only while the SERVER's current source (the header's toggle, rule 19) is not mock; the body's own mode then picks who decides (live = this lab's
 // rules, real = the AI Gateway), so a request that says live or real cannot start an agent while the lab is in Mock.
-const MOCK_SOURCE_NOTE = 'The lab is in Mock mode, and Mock never starts an agent: switch the header to Real first.';
+const mockSourceNote = (liveAvailable) => `The lab is in Mock mode, and Mock never starts an agent: switch the header to ${liveAvailable ? 'Live or Real' : 'Real'} first.`;
 const fail = (res, status, code, headers = {}) => res.set(headers).status(status).json({ error: code });
 const CONFIG = process.env.CUSTOMER_CONFIG || path.resolve(HERE, '../../customer.config.json');
 
@@ -200,7 +200,7 @@ export function createApp({ source = defaultMode(), health = createHealth(), con
       if (!v.ok) return turnAway(400, 'bad_config', v.errors.map((e) => `${e.field}: ${e.message}`).join('; '));
       const mode = modeOf(req.body.mode);
       if (mode === 'mock') return turnAway(400, 'mock_never_spawns', 'Mock mode never starts an agent: use Live or Real');
-      if (currentSource() === 'mock') return turnAway(409, 'mock_never_spawns', MOCK_SOURCE_NOTE); // the SERVER's rule, whatever the body says
+      if (currentSource() === 'mock') return turnAway(409, 'mock_never_spawns', mockSourceNote(liveAvailable)); // the SERVER's rule, whatever the body says
       if (!mode) return turnAway(400, 'bad_mode', 'mode must be live or real');
       if (req.body.down !== undefined && typeof req.body.down !== 'boolean') return turnAway(400, 'bad_request', 'down must be true or false');
       if (mode === 'real' && !aiGuardConfig(env).configured) return turnAway(409, 'real_not_available', realNotConfiguredReason());
@@ -230,7 +230,7 @@ export function createApp({ source = defaultMode(), health = createHealth(), con
       if (!v.ok) return turnAway(400, 'bad_config', v.errors.map((e) => `${e.field}: ${e.message}`).join('; '));
       const mode = modeOf(req.body.mode);
       if (mode === 'mock') return turnAway(400, 'mock_never_spawns', 'Mock mode never starts an agent: use Live or Real');
-      if (currentSource() === 'mock') return turnAway(409, 'mock_never_spawns', MOCK_SOURCE_NOTE);
+      if (currentSource() === 'mock') return turnAway(409, 'mock_never_spawns', mockSourceNote(liveAvailable));
       if (!mode) return turnAway(400, 'bad_mode', 'mode must be live or real');
       if (mode === 'real' && !aiGuardConfig(env).configured) return turnAway(409, 'real_not_available', realNotConfiguredReason());
       if ((req.body.cols !== undefined && !inRange(req.body.cols, SIZE_LIMITS.cols)) || (req.body.rows !== undefined && !inRange(req.body.rows, SIZE_LIMITS.rows))) return turnAway(400, 'bad_size', 'cols must be 60 to 160 and rows 20 to 50');

@@ -33,3 +33,9 @@ test('the settings file: absent is fine, a world-readable one is flagged, its va
     assert.equal((await runChecks({ env: { STANDALONE_ENV: f } })).find((x) => x.id === 'settings-file').level, 'pass');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('doctor: the mode line names what the header really offers', async () => {
+  const line = async (env) => (await runChecks({ env: { HOME: '/nonexistent', ...env } })).find((c) => c.id === 'mode').detail;
+  assert.match(await line({}), /the header offers Mock and Real/);
+  assert.match(await line({ CODING_AGENTS_LAB_MODE: 'live' }), /the header offers Mock, Live and Real/);
+});

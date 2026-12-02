@@ -405,6 +405,10 @@ test('rule 19: POST /api/mode {source} switches the server-side mode at runtime;
 });
 
 test('mode: only a lab started in Live offers Live again after Mock; any other lab refuses it', async () => {
+  const saved = process.env.STANDALONE_ENV; // never the author's real settings file
+  process.env.STANDALONE_ENV = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cag-live-')), '.env');
+  fs.writeFileSync(process.env.STANDALONE_ENV, '');
+  try {
   for (const [source, status, offers] of [['live', 200, true], ['mock', 400, false]]) {
     const { server, url } = await startHttpServer({ port: 0, host: '127.0.0.1', app: createApp({ source, health: createHealth({ runChecks: async () => [], intervalMs: 3_600_000 }), configFile: '/nonexistent/customer.config.json' }) });
     const base = url.replace(/\/$/, '');
@@ -412,8 +416,12 @@ test('mode: only a lab started in Live offers Live again after Mock; any other l
     try {
       assert.equal((await (await fetch(`${base}/api/info`)).json()).liveAvailable, offers);
       assert.equal((await post('mock')).status, 200);
+      const refused = await fetch(`${base}/api/real-agent/terminal`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ agent: 'claude-code', scenario: 'benign', mode: 'live' }) });
+      assert.equal(refused.status, 409);
+      assert.match((await refused.json()).detail, offers ? /switch the header to Live or Real first/ : /switch the header to Real first/);
       assert.equal((await post('live')).status, status);
       assert.equal((await (await fetch(`${base}/api/mode`)).json()).source, offers ? 'live' : 'mock');
     } finally { await new Promise((r) => server.close(r)); }
   }
+  } finally { if (saved === undefined) delete process.env.STANDALONE_ENV; else process.env.STANDALONE_ENV = saved; }
 });

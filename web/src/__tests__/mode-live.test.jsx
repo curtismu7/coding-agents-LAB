@@ -58,4 +58,24 @@ describe("header mode control on a lab started in Live", () => {
     expect(select()).toHaveValue("live");
     expect(screen.queryByTestId("mode-note")).toBeNull();
   }, 60000);
+
+  it("follows the server over a saved word, so the header never says another mode than the server is in", async () => {
+    for (const saved of ["mock", "live", "real"]) {
+      cleanup(); window.localStorage.setItem("ca.mode", saved); await mount();
+      expect(screen.getByTestId("mode-select")).toHaveValue("live");
+      expect(screen.queryByTestId("mode-note")).toBeNull();
+    }
+  }, 60000);
+
+  it("a refused switch keeps the page, stays in the old mode and says why", async () => {
+    await mount();
+    const inner = globalThis.fetch;
+    globalThis.fetch = (u, init = {}) => (String(u).endsWith("/api/mode") && init.method === "POST" ? Promise.resolve(new Response(JSON.stringify({ error: "bad_mode" }), { status: 400, headers: { "content-type": "application/json" } })) : inner(u, init));
+    try {
+      await userEvent.selectOptions(screen.getByTestId("mode-select"), "mock");
+      expect(await screen.findByTestId("mode-note", {}, T)).toHaveTextContent("Could not switch to mock.");
+      expect(screen.getByTestId("matrix")).toBeInTheDocument();
+      expect(screen.getByTestId("mode-select")).toHaveValue("live");
+    } finally { globalThis.fetch = inner; }
+  }, 60000);
 });
