@@ -22,3 +22,8 @@ if (typeof globalThis.localStorage?.clear !== "function") {
 Element.prototype.scrollTo = Element.prototype.scrollTo || function scrollTo() {};
 Element.prototype.scrollIntoView = Element.prototype.scrollIntoView || function scrollIntoView() {};
 window.scrollTo = () => {};
+
+// xterm.js (the Real agent tab's terminal) paints colours through a 1x1 canvas; jsdom has no canvas, so give it a context that answers with one opaque pixel.
+HTMLCanvasElement.prototype.getContext = function getContext() {
+  return { fillStyle: "", fillRect() {}, clearRect() {}, getImageData: () => ({ data: [0, 0, 0, 255] }), measureText: () => ({ width: 8 }), canvas: this };
+};

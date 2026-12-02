@@ -1,6 +1,6 @@
 # Real coding agents in the Coding Agents LAB: spec
 
-**Status:** agreed 2026-11-30 (owner took every recommendation; D1 to D4 below are decided)   **Owner:** Curtis (gives the go before any deploy). Build handoff: `2026-11-30-real-agents-HANDOFF.md`.
+**Status:** built 2026-12-01 on `feat/real-agents-spike`, evidence in `2026-11-30-real-agents-EVIDENCE.md` (criterion 3 against the LIVE gateway NOT RUN; three independent reviews of PR #41 run and their findings fixed; the merge gate and the owner's go are still outstanding; not verified); agreed 2026-11-30 (owner took every recommendation; D1 to D4 below are decided)   **Owner:** Curtis (gives the go before any deploy). Build handoff: `2026-11-30-real-agents-HANDOFF.md`.
 
 ## Goal
 In Live and Real mode the page runs the **actual** `claude` (and then `codex`) program, so the hook, the tool call and the permission outcome are the agent's own, not the lab's drawing of them. The agent's model is a **scripted stand-in on loopback**, so no prompt reaches Anthropic or OpenAI (owner choice: keep it local). In Real mode only the **hook decision** comes from the real Privilege AI Gateway, through the lab server's existing `aiguard.js` call, so that one call is the only traffic that leaves the machine. Mock never starts an agent and stays byte-for-byte as it is.
@@ -20,7 +20,7 @@ In Live and Real mode the page runs the **actual** `claude` (and then `codex`) p
 
 ## Unhappy paths (each has a check)
 - **`claude` or `codex` not installed or not on PATH:** that agent's button is disabled with the install hint; the other agent and all simulated paths work.
-- **Version drift:** the CLI is outside the tested range, or the stub's protocol is refused: the run ends `agent_incompatible` within 15 s with the version shown; `npm run doctor` runs the spike and fails loudly.
+- **Version drift:** the CLI is outside the tested range, or the stub's protocol is refused: the run ends `agent_incompatible` within 15 s with the version shown; `npm run doctor` warns loudly about an out-of-range version and `npm run doctor:real-agent` runs the spike (owner review 2026-12-01: the default doctor must stay cheap, it runs before every start).
 - **Gateway down or slow (Live and Real):** the hook's existing rules apply. FailClosed off: the real agent proceeds and a gap is recorded; on: refused in the agent's shape. Check with the gateway-down toggle, for both agents. A Real-mode AI Gateway timeout is a gap, never a silent allow.
 - **Agent hangs on a dialog or never calls the hook:** hard 60 s limit, kill the whole process group, `timeout` recorded, run directory removed.
 - **Two runs at once in one workspace:** second gets `409 run_in_progress`; a global cap of 2 runs.

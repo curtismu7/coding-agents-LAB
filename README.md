@@ -6,7 +6,7 @@ Tier: Demo
 Repo: https://github.com/curtismu7/coding-agents-LAB
 Catalog: D102
 
-**Tier: Demo.** Source: the Ping ID4AI Workforce H2 2026 deck, slide 49 (release 2026-11-02). Broader product claims remain **Ping release claims, UNVERIFIED on our tenant**. Mock and Live are fully local. Optional owner-run Real mode calls the one configured gateway; a sanitized 2026-11-30 sweep of 42 synthetic combinations observed six recognizable policy blocks, one locally uncovered channel and 35 inconclusive replies. No installed coding agent or original tool action was tested, and the lab never writes agent configuration. See [live gateway evidence](docs/live-evidence.md).
+**Tier: Demo.** Source: the Ping ID4AI Workforce H2 2026 deck, slide 49 (release 2026-11-02). Broader product claims remain **Ping release claims, UNVERIFIED on our tenant**. Mock and Live are fully local. Optional owner-run Real mode calls the one configured gateway; a sanitized 2026-11-30 sweep of 42 synthetic combinations observed six recognizable policy blocks, one locally uncovered channel and 35 inconclusive replies. The gateway sweep tested no installed coding agent and no original tool action, and agent configuration is written only inside a real-agent run's throwaway folder, never in a person's own agent configuration. Two rules are narrowed by the **Real agent** tab (below): in Real mode the lab's server makes the one AI Gateway call, and a real agent run writes only inside a throwaway folder under the OS temp directory (`coding-agents-lab-run-*`), deleted after the run. See [live gateway evidence](docs/live-evidence.md).
 
 ## What is simulated
 
@@ -163,13 +163,25 @@ A Real record holds at most one row: the one reply the lab received, shown as `r
 
 **Follow-up (pre-existing, not fixed in this change).** `hooks/lab-hook.mjs`, the Live hook path: an HTTP 401 or 5xx from the lab's own `/api/hook` is thrown as a failed gateway hop, so the hook takes the no-reply outcome (`unreachableOutcome`) and words the answered gateway as unreachable. The Real path does not do this (see above). Tracked here; the hook is unchanged.
 
+## Real agent: the actual Claude Code in a terminal (host run only)
+
+The **Real agent** tab runs the actual `claude` program on your machine, in a terminal on the page (xterm.js), so the hook, the tool call and the permission dialog are the agent's own. Only `claude` is real; Cursor, Codex, Gemini CLI, GitHub Copilot and Antigravity stay simulated and are labelled so. The agent's model is a scripted stand-in on loopback: no prompt goes to Anthropic. There are only the seven scripted scenarios: nothing typed on the page reaches the agent, and the page can send only the keys that answer the agent's own dialog (1, 2, Esc, Enter, arrows) and Ctrl-C. Mock never starts an agent.
+
+- **Needs** `claude` 2.1.x on the PATH of the process that runs the lab (or `CODING_AGENTS_LAB_CLAUDE_BIN`), and `python3` (its standard library `pty` is the terminal bridge; no native Node module). Run from the clone: `./scripts/run.sh`.
+- **Docker: not supported.** The image has no Claude Code and no python3 on purpose (Claude Code's licence is "All rights reserved", no redistribution grant found). The Docker form shows "Real agents need a host run" on that tab.
+- **Who decides.** Live: the lab's own rules, through the unchanged hook. Real: the hook decision is the one AI Gateway call, made by the lab's server through `aiguard.js`, never by the agent. The page labels the source of every decision.
+- **What is isolated.** Each run gets a mode-700 folder as HOME and Claude's config folder, an explicit environment (nothing is inherited, no gateway bearer), the lab hook in a per-run settings file only, a loopback tripwire proxy and a socket sampler (the page reports how many connections left the machine: 0), a hard time limit that kills the whole process group, one run per workspace and two overall. A sweep removes leftover folders at start.
+- **Transport.** The terminal's bytes come over Server-Sent Events read with `fetch` (so `X-Workspace` rides on it); keys go back as POSTs. Both go through the lab's normal Host, same-origin and workspace rules; a session is visible only to the workspace that started it and its id is unguessable.
+- **Tests.** `npm run test:real-agents` runs the real program (this Mac, not CI): the 7 scenarios against the Mock table, the leave-no-trace check, the terminal dialog with Yes and No. `npm run doctor` (run before every start by `./scripts/run.sh`) stays cheap: ps and lsof, claude's version and python3's pty; `npm run doctor:real-agent` runs the whole headless spike (up to 90 s, skipped when `claude` is absent).
+- **Headless asks are refusals.** In the test path (`claude -p`) a hook ask becomes a refusal with no prompt; the page's interactive terminal shows the real dialog.
+
 ## Docker (optional)
 
 ```
 HOST_PORT=7150 docker compose up --build -d
 ```
 
-The container publishes to 127.0.0.1 only (a test pins it). Use OrbStack, not Docker Desktop. `CODING_AGENTS_LAB_MODE=live` opens the page in Live mode.
+The container publishes to 127.0.0.1 only (a test pins it). Use OrbStack, not Docker Desktop. `CODING_AGENTS_LAB_MODE=live` opens the page in Live mode. The image carries no Claude Code: the Real agent tab says so and asks for a host run.
 
 ## Tests
 
@@ -179,7 +191,7 @@ npm test    # server (node --test), web (vitest, drives the UI against the real 
 
 The shared checks are run by hand, because the scripts are not shipped into this repo's CI: `bash <AI-DEMO-Standalone>/scripts/check-drift.sh .`, `bash <AI-DEMO-Standalone>/scripts/check-css.sh .` and `node <demo-kit-base>/scripts/conformance.mjs . --new`. Conformance reports two rule-18 FAILs on purpose: the deferred SE k8s manifests, and a heuristic that greps for `process.env.MODE` (this lab reads `CODING_AGENTS_LAB_MODE` instead, because the shared settings file is read by every app).
 
-On Node 26: 427 tests pass (245 server, 155 web, 27 scripts; the earlier line said 364 and had gone stale: origin/main measured 415 on 2026-12-01). The server count includes the shared corpus tests (6 tests over 3754 leak probes and 1926 ordinary strings, run in `corpus.test.js`) and the corpus sweep (`corpus-sweep.test.js`, about two minutes: 15124 requests to a real server process).
+On Node 26: 577 tests pass (327 server, 217 web, 33 scripts), plus 18 real-program tests in `npm run test:real-agents` (needs claude). The server count includes the shared corpus tests (6 tests over 3754 leak probes and 1926 ordinary strings, run in `corpus.test.js`) and the corpus sweep (`corpus-sweep.test.js`, about two minutes: 15124 requests to a real server process).
 
 ## Troubleshooting
 

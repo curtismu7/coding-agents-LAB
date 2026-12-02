@@ -8,6 +8,7 @@ import GatewayTab from "./components/GatewayTab";
 import ProvenanceTab from "./components/ProvenanceTab";
 import ConfigTab from "./components/ConfigTab";
 import DiagramTab from "./components/DiagramTab";
+import RealAgentTab from "./components/RealAgentTab";
 import TalkTrack from "./components/TalkTrack";
 import HelpDialog from "./help-dialog/HelpDialog";
 import { HELP_SECTIONS } from "./helpContent";
@@ -16,6 +17,7 @@ import { getJson, resetWorkspace, setMode } from "./api";
 export const TABS = [
   { id: "agents", label: "Agents" },
   { id: "evaluate", label: "Evaluate" },
+  { id: "real-agent", label: "Real agent" },
   { id: "gateway", label: "Gateway down" },
   { id: "provenance", label: "Provenance" },
   { id: "config", label: "Config" },
@@ -23,9 +25,9 @@ export const TABS = [
   { id: "talk", label: "Talk track" },
 ];
 // The banner is never blank and never claims one mode before it knows: until the story answers it says both, honestly.
-const TAIL = "Broader product claims remain Ping release claims, UNVERIFIED on our tenant (release 2026-11-02). Vendor docs, lab simulation and six scoped gateway block observations are separate evidence. Agents, identity and original tool actions stay simulated; no agent configuration is written.";
+const TAIL = "Broader product claims remain Ping release claims, UNVERIFIED on our tenant (release 2026-11-02). Vendor docs, lab simulation and six scoped gateway block observations are separate evidence. On every tab except Real agent, agents, identity and original tool actions stay simulated, and no person's own agent configuration is written. One exception: on the Real agent tab Claude Code itself runs for real (the actual claude program, in a throwaway folder under the OS temp directory that is deleted afterwards, with a scripted local model, its scripted tool calls really running inside that folder when the hook lets them, nothing leaving this machine except, in Real mode, the one AI Gateway call the lab's server makes for its hook decisions). Everything else stays simulated.";
 export const BANNER_UNKNOWN = `SIMULATED, MOCK, LIVE or REAL mode. ${TAIL}`;
-const PRESENTER_TALK = { agents: ["say-first", "managed", "emulation"], evaluate: ["native", "secrets", "identity"], gateway: ["fail"], provenance: ["provenance"], config: ["managed", "triton"], diagram: ["why-hook"] };
+const PRESENTER_TALK = { agents: ["say-first", "managed", "emulation"], evaluate: ["native", "secrets", "identity"], "real-agent": ["native", "fail"], gateway: ["fail"], provenance: ["provenance"], config: ["managed", "triton"], diagram: ["why-hook"] };
 const MODE_KEY = "ca.mode";
 
 const tabFromHash = () => { const h = window.location.hash.replace("#", ""); return TABS.some((t) => t.id === h) ? h : "agents"; };
@@ -165,6 +167,7 @@ export default function App() {
               )}
               {tab === "agents" && <AgentsTab story={story} />}
               {tab === "evaluate" && <EvaluateTab key={vertical} story={story} mode={mode} config={config} resetSignal={resetSignal} onRun={setLastRun} />}
+              {tab === "real-agent" && <RealAgentTab key={vertical} story={story} mode={mode} config={config} realAvailable={realAvailable || mode === "real"} resetSignal={resetSignal} />}
               {tab === "gateway" && <GatewayTab key={vertical} story={story} mode={mode} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
               {tab === "provenance" && <ProvenanceTab key={vertical} story={story} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
               {tab === "config" && <ConfigTab story={story} config={config} setConfig={setConfig} resetSignal={resetSignal} />}

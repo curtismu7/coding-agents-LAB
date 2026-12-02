@@ -200,6 +200,24 @@ summary { cursor: pointer; font-weight: 700; font-size: 14px; }
 .obs { margin: 16px 0 0; }
 .obs > .ro-muted { margin: 12px 0 0; }
 
+/* Real agent tab: the agent's own terminal is the main view (xterm.js draws the pty's bytes). Tokens only. */
+.rt-who { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.rt-sim { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rt-sim__label { font-weight: 700; color: var(--status-warn); text-transform: uppercase; letter-spacing: 0.04em; font-size: 0.8125rem; }
+.rt-notice { overflow-wrap: anywhere; }
+.rt-notice p { margin: 4px 0; line-height: 1.5; }
+.rt-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.rt-term { border: 2px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--box-dark); min-width: 0; }
+.rt-term--asking { border-color: var(--status-warn); }
+.rt-term--ended { border-color: var(--status-ok); }
+.rt-term__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 12px; background: var(--skin-claude-bar); color: var(--on-box); font-weight: 700; }
+.rt-term__title { font-family: var(--font-mono); font-size: 0.8125rem; overflow-wrap: anywhere; }
+.rt-term__meta { margin-left: auto; font-size: 0.8125rem; font-weight: 500; overflow-wrap: anywhere; }
+.rt-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; background: var(--surface); color: var(--text); border-bottom: 2px solid var(--status-warn); }
+.rt-ask span { flex: 1 1 24ch; }
+.rt-term__stage { position: relative; padding: 8px; min-height: 22rem; overflow-x: auto; }
+.rt-xterm { min-height: 20rem; }
+.rt-empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 16px; text-align: center; color: var(--on-box); pointer-events: none; }
 /* The Provenance tab: the push and what the remote receives, and the five steps. Tokens only; long text wraps. */
 .push-pane { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font-family: var(--font-mono); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .prov-steps { margin: 0; padding-left: 22px; line-height: 1.5; overflow-wrap: anywhere; }

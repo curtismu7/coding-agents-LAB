@@ -6,7 +6,7 @@
 
 ## Say this first
 
-The agents, identities and original tool actions are simulated, and broader product claims remain Ping release claims unverified on our tenant. Vendor hook documentation, lab protocol rehearsal and live gateway observations are distinct: 42 synthetic combinations produced six recognizable policy-block replies, 35 inconclusive replies and one locally uncovered channel. No installed agent ran. The idea is the shape of the control: inspect at the agent hook and answer in its documented native shape, with per-channel limits visible.
+On every tab except Real agent, the agents, identities and original tool actions are simulated; on the Real agent tab (a host run) the actual Claude Code runs against a scripted local model and the other five agents stay simulated. Broader product claims remain Ping release claims unverified on our tenant. Vendor hook documentation, lab protocol rehearsal and live gateway observations are distinct: 42 synthetic combinations produced six recognizable policy-block replies, 35 inconclusive replies and one locally uncovered channel; that sweep ran no installed agent. The idea is the shape of the control: inspect at the agent hook and answer in its documented native shape, with per-channel limits visible.
 
 ## Why a hook
 
@@ -14,7 +14,7 @@ A coding agent reads the repository, follows instructions in files, calls intern
 
 ## Nothing for a developer to install
 
-Each agent reads a machine-level managed configuration, so the control travels with the laptop and stays in force however the developer opens their editor. The Config tab generates that text for each agent and only shows it. The lab never writes a configuration file anywhere. One honest catch: the Agents tab says which paths and shapes are in the vendor's documentation and which are illustrative.
+Each agent reads a machine-level managed configuration, so the control travels with the laptop and stays in force however the developer opens their editor. The Config tab generates that text for each agent and only shows it. The lab never writes your own agent configuration (a real-agent run writes only its own, in a throwaway folder that is deleted afterwards). One honest catch: the Agents tab says which paths and shapes are in the vendor's documentation and which are illustrative.
 
 ## Answers in the agent's own language
 
@@ -54,11 +54,11 @@ The console's Coding Agents page also carries an AIIntent signal: Privilege reso
 
 ## Protocol rehearsal (no client install)
 
-The lab constructs each hook shape, feeds it to the hook script and reads a lab-configured answer. Its tests cover that round trip only. Public documentation says which fields and decisions exist; neither documentation nor this simulation proves installed-client interoperability. Coverage stays per channel: Copilot cannot refuse prompts, Cursor only observes MCP results, and Antigravity has a prompt hook but no tool-result text. Post-tool output replacement never undoes the completed action.
+The lab constructs each hook shape, feeds it to the hook script and reads a lab-configured answer. Its tests cover that round trip only. Public documentation says which fields and decisions exist; neither documentation nor this simulation proves interoperability with a managed installed client (the Real agent tab does run the actual Claude Code with a per-run settings file, which shows how that one client behaves with the lab's hook). Coverage stays per channel: Copilot cannot refuse prompts, Cursor only observes MCP results, and Antigravity has a prompt hook but no tool-result text. Post-tool output replacement never undoes the completed action.
 
 ## What is not proven
 
-Six gateway policy-block replies do not prove the release's broader Coding Agents behavior, managed deployment, verified identity or native-client enforcement. Enabled, FailClosed, Agents and Gateways come from the console schema of 2026-10-31, schema only. Detection rules and mock certificate format are lab-invented. Documentation supports no Antigravity machine-managed hook path, which does not match the deck: confirm with Ping before presenting it.
+Six gateway policy-block replies do not prove the release's broader Coding Agents behavior, managed deployment, verified identity or native-client enforcement. Enabled, FailClosed, Agents and Gateways come from the console schema of 2026-10-31, schema only. Detection rules and mock certificate format are lab-invented. The Real agent tab shows one real client, Claude Code, using its own hook mechanism with the lab's per-run settings: it does not show a managed deployment of the product. Documentation supports no Antigravity machine-managed hook path, which does not match the deck: confirm with Ping before presenting it.
 
 ## The seven actions on the Evaluate tab
 

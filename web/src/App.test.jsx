@@ -73,7 +73,21 @@ describe("shell", () => {
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByTestId("presenter-say")).toBeNull();
     expect(BANNER_UNKNOWN).toMatch(/UNVERIFIED/);
+    expect(BANNER_UNKNOWN).toMatch(/One exception: on the Real agent tab Claude Code itself runs for real/); // the banner never claims every agent is simulated
   }, 90000);
+
+  it("the Real agent tab follows the header: Mock starts nothing and says why Real is off when the gateway is not configured; the page words are Mock and Real, not Live", async () => {
+    await mount();
+    await tab("Real agent");
+    const note = await screen.findByTestId("mock-notice", {}, T);
+    expect(note).toHaveTextContent("Mock never starts an agent");
+    expect(note).toHaveTextContent("header's Real is off because the AI Gateway settings are incomplete");
+    await waitFor(() => expect(screen.queryByText("checking...")).toBeNull(), T); // the status answered
+    const runBtn = screen.queryByTestId("ra-run");
+    if (runBtn) expect(runBtn).toBeDisabled(); // Mock: a run button, if shown at all, never runs
+    expect(screen.getByTestId("mode")).toHaveTextContent("Mode: mock");
+    expect(screen.getByTestId("banner")).toHaveTextContent(/MOCK mode/);
+  });
 
   it("rule 19: the Mock/Real toggle POSTs the source to the server; Real is disabled with the reason while the gateway is unconfigured, and mock switches back", async () => {
     await mount();
@@ -831,7 +845,7 @@ describe("config tab", () => {
     await mount();
     await tab("Config");
     expect(screen.getByTestId("config-source")).toHaveTextContent(/console swagger name, 2026-10-31 \(schema only; behaviour not tested on our tenant\)/);
-    expect(screen.getByTestId("text-only")).toHaveTextContent(/never writes a configuration or settings file/);
+    expect(screen.getByTestId("text-only")).toHaveTextContent(/never writes your own agent configuration or settings/);
     await waitFor(() => expect(screen.getByTestId("gen-claude-code")).toBeInTheDocument(), T);
     expect(screen.getByTestId("dl-claude-code").getAttribute("href")).toMatch(/^data:text\/plain/);
     expect(screen.getByTestId("dl-claude-code")).toHaveAttribute("download", "claude-code-managed-config.txt");

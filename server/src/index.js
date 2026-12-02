@@ -5,6 +5,8 @@ import { assertBindAllowed, bindHost, resolvePort } from './safety.js';
 import { modeFrom } from './config.js';
 import { applySharedSettings } from './settings.js';
 import { aiGuardConfig, netguardAllowlist } from './aiguard.js';
+import { sweepRunDirs } from './realAgent/runDir.js';
+import { boundedWait } from './realAgent/wait.js';
 import { claudeChatConfig, claudeNetguardAllowlist } from './claudeChat.js';
 
 applySharedSettings(); // the one shared settings file, before the allowlist is computed from it
@@ -19,7 +21,12 @@ if (!allPassed(checks)) {
 }
 const mode = modeFrom(process.env); // refuses anything but mock, live or real
 const host = assertBindAllowed(bindHost(), process.env);
-const { url } = await startHttpServer({ port: resolvePort(), host, app: createApp() });
+sweepRunDirs(); // run directories a crashed server left behind
+const app = createApp();
+// A real agent never outlives the server: on a signal wait (at most 4 s) until every agent is gone and its folder removed, then exit; at exit itself, do it synchronously.
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { boundedWait(app.locals.realAgent.shutdown(), 4000).finally(() => process.exit(0)); });
+process.on('exit', () => app.locals.realAgent.shutdownSync());
+const { url } = await startHttpServer({ port: resolvePort(), host, app });
 const outbound = [claudeChatConfig().configured ? 'Claude API replies enabled for api.anthropic.com' : '', mode === 'real' ? `real AI Guard at ${aiGuardConfig().url.replace(/\/jsonrpc$/i, '')}` : ''].filter(Boolean).join('; ');
 console.log(`[coding-agents-lab] simulated lab at ${url} (opens in ${mode} mode; loopback${outbound ? `, ${outbound}` : ', no outbound network'})`);
 console.log(`[coding-agents-lab] health: ${url}api/health`);

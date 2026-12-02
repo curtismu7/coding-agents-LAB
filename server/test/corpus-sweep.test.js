@@ -58,6 +58,7 @@ const provAt = (slot, body) => (row) => probe(slot, row, 'POST', '/api/provenanc
 const cfgAt = (slot, make) => (row) => probe(slot, row, 'POST', '/api/config', { body: { config: make(row.input) } });
 const chatAt = (slot, make) => (row) => probe(slot, row, 'POST', '/api/claude-chat', { body: make(row.input) }); // unconfigured: fixed answers, no upstream
 const getAt = (slot, make, headers) => (row) => probe(slot, row, 'GET', make(row.input, enc(row.input)), { headers: headers ? headers(row.input) : {} });
+const realRunAt = (slot, body) => (row) => probe(slot, row, 'POST', '/api/real-agent/run', { body: body(row.input), headers: { 'x-workspace': CW } });
 const scMock = { mode: 'mock', agent: 'cursor', scenario: 'destructive-shell' };
 const hi = () => ({ hook_event_name: 'UserPromptSubmit', prompt: 'hi' });
 const TEXT_SLOTS = [
@@ -93,6 +94,11 @@ const TEXT_SLOTS = [
   hookAt('hook certSubject whole', hi, { cert: (p) => p }), hookAt('hook extra key', hi, { body: (p) => ({ [p]: p, extra: p }) }),
   (row) => probe('hook agent', row, 'POST', '/api/hook', { body: { agent: row.input, payload: { prompt: row.input } }, headers: { 'x-workspace': CH } }),
   (row) => probe('hook body array', row, 'POST', '/api/hook', { body: [row.input], headers: { 'x-workspace': CH } }),
+  // POST /api/real-agent/run: every field a visitor could type. The base mode is mock (refused before anything starts), so no agent is ever spawned by a probe; the mode slot is the one that is typed.
+  realRunAt('real run agent', (p) => ({ agent: p, scenario: 'benign', mode: 'mock' })), realRunAt('real run scenario', (p) => ({ agent: 'claude-code', scenario: p, mode: 'mock' })), realRunAt('real run mode', (p) => ({ agent: 'claude-code', scenario: 'benign', mode: p })),
+  realRunAt('real run down', (p) => ({ agent: 'claude-code', scenario: 'benign', mode: 'live', down: p })), realRunAt('real run config Agents key', (p) => ({ agent: 'claude-code', scenario: 'benign', mode: 'mock', config: { Enabled: true, Agents: { [p]: true } } })),
+  realRunAt('real run config Gateways', (p) => ({ agent: 'claude-code', scenario: 'benign', mode: 'mock', config: { Enabled: true, Gateways: [p] } })), realRunAt('real run extra key', (p) => ({ agent: 'claude-code', scenario: 'benign', mode: 'mock', [p]: p })),
+  realRunAt('real run custom text', (p) => ({ agent: 'claude-code', scenario: 'benign', mode: 'mock', custom: { kind: 'shell', text: p }, command: p, prompt: p })), realRunAt('real run body array', (p) => [p]), realRunAt('real run body string', (p) => p),
   getAt('story query', (p, q) => `/api/story?vertical=${q}&name=${q}&x=${q}&${q}=${q}`), getAt('diagram query', (p, q) => `/api/diagram?name=${q}&vertical=${q}`), getAt('audit query', (p, q) => `/api/audit?x=${q}&${q}=${q}`, () => ({ 'x-workspace': CW })),
   getAt('gaps query', (p, q) => `/api/gaps?x=${q}`, () => ({ 'x-workspace': CW })), getAt('info query', (p, q) => `/api/info?x=${q}`), getAt('sources query', (p, q) => `/api/sources?x=${q}`), getAt('health query', (p, q) => `/api/health?x=${q}`), getAt('claude chat status query', (p, q) => `/api/claude-chat?x=${q}`),
   getAt('header x-lab-vertical', () => '/api/story', (p) => ({ 'x-lab-vertical': hdr(p) })), getAt('header x-workspace story', () => '/api/story', (p) => ({ 'x-workspace': hdr(p) })), getAt('header x-workspace audit', () => '/api/audit', (p) => ({ 'x-workspace': hdr(p) })),
