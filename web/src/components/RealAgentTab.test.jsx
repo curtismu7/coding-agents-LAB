@@ -9,6 +9,7 @@ const written = [];
 vi.mock("./Terminal", () => ({ default: forwardRef(function T(_p, ref) { useImperativeHandle(ref, () => ({ fit: () => ({ cols: 100, rows: 30 }), size() {}, write: (b) => written.push(b), reset() { written.length = 0; } })); return <div data-testid="terminal" />; }) }));
 import RealAgentTab, { Unavailable } from "./RealAgentTab";
 import { forgetWorkspace } from "../workspace";
+import { forgetStops, whenStopped } from "../realAgentApi";
 
 const story = {
   vertical: "airlines", claimLabel: "Ping release claim, UNVERIFIED on our tenant",
@@ -20,7 +21,7 @@ const sse = (events) => new ReadableStream({ start(c) { const e = new TextEncode
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 let calls; let handlers;
 beforeEach(() => {
-  forgetWorkspace(); calls = []; written.length = 0;
+  forgetWorkspace(); forgetStops(); calls = []; written.length = 0;
   handlers = {};
   globalThis.fetch = vi.fn(async (url, init = {}) => {
     const u = String(url); calls.push({ u, body: init.body ? JSON.parse(init.body) : null });
@@ -255,4 +256,39 @@ describe("real agent tab: ready", () => {
     await waitFor(() => expect(calls.filter((c) => c.u === "/api/real-agent/terminal").length).toBe(startsBefore + 1));
     release?.();
   });
+
+  it("switching the header to Mock while a run is going stops that run (the panels leave the page, so it must not go on unseen) and says so", async () => {
+    status(AVAILABLE); const release = asking();
+    const { rerender } = render(<RealAgentTab {...props} />);
+    await userEvent.click(await screen.findByTestId("ra-run"));
+    await waitFor(() => expect(screen.getByTestId("rt-phase")).toHaveTextContent("running"));
+    rerender(<RealAgentTab {...props} mode="mock" />);
+    await waitFor(() => expect(stops()).toEqual(["rt-0123456789abcdef"]));
+    expect(screen.getByTestId("ra-error")).toHaveTextContent("The header was switched to Mock, so the run was stopped: Mock never starts an agent.");
+    expect(screen.queryByTestId("rt-panel")).toBeNull(); // the terminal is gone, and so is the run behind it
+    expect(screen.getByTestId("mock-notice")).toBeInTheDocument();
+    release();
+  });
+
+  it("switching to Mock with nothing running says nothing about a stopped run", async () => {
+    status(AVAILABLE);
+    const { rerender } = render(<RealAgentTab {...props} />);
+    await screen.findByTestId("ra-run");
+    rerender(<RealAgentTab {...props} mode="mock" />);
+    expect(screen.queryByTestId("ra-error")).toBeNull(); expect(stops()).toEqual([]);
+  });
+
+  it("a Stop that is never answered does not block Run for good: the wait is bounded", async () => {
+    status(AVAILABLE); started();
+    handlers["/api/real-agent/stop"] = () => new Promise(() => {}); // never answers
+    handlers["/api/real-agent/stream"] = () => new Response(sse([["state", { state: "running", asking: false }]]));
+    const { unmount } = render(<RealAgentTab {...props} />);
+    await userEvent.click(await screen.findByTestId("ra-run"));
+    await waitFor(() => expect(calls.some((c) => c.u.startsWith("/api/real-agent/stream"))).toBe(true));
+    unmount(); // sends a stop that nobody answers
+    const t0 = Date.now();
+    await whenStopped(300);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(250); expect(Date.now() - t0).toBeLessThan(2000);
+  });
 });
+

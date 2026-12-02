@@ -51,6 +51,8 @@ const ROUTES = {
 };
 const METHODS = buildMethodTable(ROUTES);
 // A fixed answer: a status and a code the lab wrote. Never anything the visitor sent.
+// "a, b and c" from a set of field names, so the text of a refusal can never drift from the fields the route really takes.
+const fieldList = (set) => { const a = [...set]; return a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a.at(-1)}`; };
 const fail = (res, status, code, headers = {}) => res.set(headers).status(status).json({ error: code });
 const CONFIG = process.env.CUSTOMER_CONFIG || path.resolve(HERE, '../../customer.config.json');
 
@@ -177,7 +179,7 @@ export function createApp({ health = createHealth(), configFile = CONFIG, worksp
     noStore(res);
     const turnAway = (status, error, detail) => { runLog.turnedAway(error); return res.status(status).json(detail === undefined ? { error } : { error, detail }); };
     if (!objectBody(req)) return turnAway(400, 'bad_request');
-    if (Object.keys(req.body).some((k) => !REAL_RUN_FIELDS.has(k))) return turnAway(400, 'unknown_field', 'a real-agent run takes only agent, scenario, mode, config, down and vertical: nothing typed ever reaches a real agent');
+    if (Object.keys(req.body).some((k) => !REAL_RUN_FIELDS.has(k))) return turnAway(400, 'unknown_field', `a real-agent run takes only ${fieldList(REAL_RUN_FIELDS)}: nothing typed ever reaches a real agent`);
     try {
       if (req.body.agent !== 'claude-code') return turnAway(400, agentById(req.body.agent) ? 'simulated_only' : 'unknown_agent', agentById(req.body.agent) ? 'only claude-code runs as a real agent; this one stays simulated' : 'agent must be claude-code');
       if (typeof req.body.scenario !== 'string' || !REAL_SCENARIO_IDS.includes(req.body.scenario)) return turnAway(400, 'unknown_scenario', 'unknown scenario');
@@ -206,7 +208,7 @@ export function createApp({ health = createHealth(), configFile = CONFIG, worksp
     const turnAway = (status, error, detail) => { runLog.turnedAway(error); return res.status(status).json(detail === undefined ? { error } : { error, detail }); };
     if (!realTerminals) return turnAway(501, 'terminal_unavailable');
     if (!objectBody(req)) return turnAway(400, 'bad_request');
-    if (Object.keys(req.body).some((k) => !TERMINAL_FIELDS.has(k))) return turnAway(400, 'unknown_field', 'a real terminal takes only agent, scenario, mode, config and vertical: nothing typed ever reaches a real agent');
+    if (Object.keys(req.body).some((k) => !TERMINAL_FIELDS.has(k))) return turnAway(400, 'unknown_field', `a real terminal takes only ${fieldList(TERMINAL_FIELDS)}: nothing typed ever reaches a real agent`);
     try {
       if (req.body.agent !== 'claude-code') return turnAway(400, agentById(req.body.agent) ? 'simulated_only' : 'unknown_agent', agentById(req.body.agent) ? 'only claude-code runs as a real agent; this one stays simulated' : 'agent must be claude-code');
       if (typeof req.body.scenario !== 'string' || !REAL_SCENARIO_IDS.includes(req.body.scenario)) return turnAway(400, 'unknown_scenario', 'unknown scenario');

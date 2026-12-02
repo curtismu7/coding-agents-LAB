@@ -115,6 +115,13 @@ export default function RealAgentTab({ story, mode, config, realAvailable, reset
   const decidingKey = result?.decision ? hooks.findIndex((h) => h.hookEvent === result.decision.hookEvent) : -1;
   const simulated = (status?.simulated || []);
   const blockedMock = mode === "mock";
+  // Switching the header to Mock while a run is going: the terminal and hook panels leave the page, so the run must not go on unseen on the server (holding a slot, maybe a dialog).
+  // The simpler fix: end it, with the Stop awaited by the next Run, and say so.
+  useEffect(() => {
+    if (!blockedMock || !["starting", "running", "asking"].includes(phaseRef.current)) return;
+    endRun(); setHooks([]); setResult(null); setSession(null); setPhase("idle");
+    setError("The header was switched to Mock, so the run was stopped: Mock never starts an agent.");
+  }, [blockedMock]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="stack" data-testid="real-agent-tab">

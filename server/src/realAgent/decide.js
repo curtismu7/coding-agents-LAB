@@ -9,11 +9,12 @@ import { maskDeep } from '../mask.js';
 import { handleHook } from '../service.js';
 import { newTrace, formatTraceparent } from '../trace.js';
 import { sendToAiGuard } from '../aiguard.js';
+import { GATEWAY_TIMEOUT_MS } from './constants.js';
 import { hookAnswerEvent, policyEvent, replyEvent, safely } from '../runObs.js';
 
 const readJson = (req) => new Promise((resolve) => { const c = []; let n = 0; req.on('data', (d) => { n += d.length; if (n < 600_000) c.push(d); }); req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(c).toString('utf8'))); } catch { resolve(null); } }); });
 
-async function decideReal({ body, cast, ws, workspaces, run, failClosed, cfg, fetchFn, trace, stats }) {
+async function decideReal({ body, cast, ws, workspaces, run, failClosed, cfg, fetchFn, trace, stats, gatewayTimeoutMs }) {
   const { agent, payload } = body;
   const who = identityFrom(mockCertSubject(cast));
   const call = parsePayload(agent, payload);
@@ -25,7 +26,8 @@ async function decideReal({ body, cast, ws, workspaces, run, failClosed, cfg, fe
   };
   let sent;
   stats.gatewayCalls++;
-  try { sent = await sendToAiGuard({ call, cfg, traceparent: formatTraceparent(trace.traceId, trace.span()), agent, identity: who, fetchFn }); } catch {
+  // The lab gives up BEFORE the hook does (constants.js): a reply that comes after the hook has let the action through is never drawn as the decision, the call is aborted and a gap is recorded.
+  try { sent = await sendToAiGuard({ call, cfg, traceparent: formatTraceparent(trace.traceId, trace.span()), agent, identity: who, fetchFn, timeoutMs: gatewayTimeoutMs }); } catch {
     return failure(unreachableOutcome(agent, call.kind, failClosed), 'the hook\'s failure policy (the AI Guard service did not answer)');
   }
   safely('reply', () => run.reply(replyEvent({ sent, agent })));
@@ -39,7 +41,7 @@ async function decideReal({ body, cast, ws, workspaces, run, failClosed, cfg, fe
 }
 
 // Returns { server, events, stats }. events collects every decision with the agent's own request, for the answer.
-export function createDecisionGateway({ mode, cast, ws, workspaces, run, failClosed, cfg, fetchFn, onEvent = null }) {
+export function createDecisionGateway({ mode, cast, ws, workspaces, run, failClosed, cfg, fetchFn, onEvent = null, gatewayTimeoutMs = GATEWAY_TIMEOUT_MS }) {
   const events = []; const stats = { gatewayCalls: 0 };
   const server = http.createServer(async (req, res) => {
     const body = req.method === 'POST' && req.url === '/api/hook' ? await readJson(req) : undefined;
@@ -48,7 +50,7 @@ export function createDecisionGateway({ mode, cast, ws, workspaces, run, failClo
       if (body === null || typeof body !== 'object' || !agentById(body.agent)) throw new InputError('bad_request', 'bad body');
       const trace = newTrace(req.headers.traceparent);
       let out;
-      if (mode === 'real') out = await decideReal({ body, cast, ws, workspaces, run, failClosed, cfg, fetchFn, trace, stats });
+      if (mode === 'real') out = await decideReal({ body, cast, ws, workspaces, run, failClosed, cfg, fetchFn, trace, stats, gatewayTimeoutMs });
       else {
         out = handleHook({ ws, body, cast, workspaces, trace, mode: 'live', runLog: null });
         if (out.handled) {

@@ -14,9 +14,11 @@ import { safely } from '../runObs.js';
 import { mockCertSubject } from '../evaluation.js';
 import { TESTED_RANGE, buildChildEnv, claudeVersion, hookCommand, resolveClaude, INSTALL_HINT, AGENT_ID } from './claudeRunner.js';
 import { createDecisionGateway } from './decide.js';
+import { AGENT_HOOK_TIMEOUT_S, DUMMY_API_KEY } from './constants.js';
 import { createRunDir } from './runDir.js';
 import { DECIDING_EVENT, buildScenario } from './scenarios.js';
 import { Screen } from './screen.js';
+import { scrubDeep } from './scrub.js';
 import { FINAL_SENTENCE, createStubModel } from './stubModel.js';
 import { createTripwire } from './tripwire.js';
 
@@ -28,10 +30,15 @@ export const ROWS = 30; export const COLS = 100; // defaults; the page asks for 
 export const SIZE_LIMITS = Object.freeze({ cols: [60, 160], rows: [20, 50] });
 export const SESSION_LIMIT_MS = 120_000; // a person answers the dialog, so longer than the headless 60 s
 export const KEEP_ENDED_MS = 10 * 60 * 1000;
+export const MAX_ENDED_PER_WORKSPACE = 3;
+// Keeps the newest `max` ended sessions of one workspace in the map and drops the older ones. Running sessions are never touched.
+export function retainEnded(sessions, ws, max = MAX_ENDED_PER_WORKSPACE) {
+  const ended = [...sessions.values()].filter((x) => x.ws === ws && x.state === 'ended').sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0));
+  for (const old of ended.slice(max)) sessions.delete(old.id);
+}
 export const BUFFER_CAP = 600_000; // bytes of terminal output kept for a page that joins late
 const QUIET_MS = 2200;
 export const READY_CEILING_MS = 60_000; // an agent whose input prompt has not appeared by now (a machine under heavy load, or a changed start-up) ends the run as agent_not_ready
-const DUMMY_KEY = 'sk-MOCK-lab-dummy-key-0000';
 // The ONLY keys a page can send. Nothing else reaches the agent's terminal.
 export const KEYS = Object.freeze({ '1': '1', '2': '2', '3': '3', yes: '1', no: '\x1b', esc: '\x1b', enter: '\r', up: '\x1b[A', down: '\x1b[B', 'ctrl-c': '\x03' });
 const DIALOG_KEYS = new Set(['1', '2', '3', 'yes', 'no', 'esc', 'enter', 'up', 'down']);
@@ -74,6 +81,25 @@ export function resolvePython(env = process.env) {
   for (const d of String(env.PATH || '').split(path.delimiter).concat(['/usr/bin'])) { const c = path.join(d, 'python3'); try { fs.accessSync(c, fs.constants.X_OK); return c; } catch { /* next */ } }
   return null;
 }
+// A python3 on the PATH is not enough: confirm it can import the modules the bridge uses (a stub, a broken install or a python without them would otherwise be offered and then fail
+// at the first run). The answer is cached: for the life of the process when it works, for a few seconds when it does not.
+const pyProbe = new Map(); // path -> { promise, ok, failedAt }
+export const PY_FAIL_TTL_MS = 5000;
+export function pythonUsable(py) {
+  if (!py) return Promise.resolve(false);
+  const hit = pyProbe.get(py);
+  if (hit) { if (hit.promise) return hit.promise; if (hit.ok) return Promise.resolve(true); if (Date.now() - hit.failedAt < PY_FAIL_TTL_MS) return Promise.resolve(false); }
+  const entry = { promise: null, ok: false, failedAt: 0 };
+  entry.promise = new Promise((resolve) => {
+    let done = false; let child = null;
+    const finish = (ok) => { if (done) return; done = true; clearTimeout(timer); entry.ok = ok; if (!ok) entry.failedAt = Date.now(); entry.promise = null; resolve(ok); };
+    const timer = setTimeout(() => { try { child?.kill('SIGKILL'); } catch { /* gone */ } finish(false); }, 5000);
+    try { child = spawn(py, ['-c', 'import pty, fcntl, termios, select, signal'], { stdio: 'ignore', env: { PATH: '/usr/bin:/bin' } }); } catch { finish(false); return; }
+    child.on('error', () => finish(false)); child.on('close', (code) => finish(code === 0));
+  });
+  pyProbe.set(py, entry);
+  return entry.promise;
+}
 export const inDocker = (env = process.env) => env.SHELF_IN_DOCKER === '1' || env.SHELF_IN_DOCKER === 'true' || fs.existsSync('/.dockerenv');
 
 export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keepMs = KEEP_ENDED_MS, readyCeilingMs = READY_CEILING_MS }) {
@@ -84,8 +110,8 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
     const base = await runner.status();
     const host = { docker: inDocker(env) };
     if (!base.available) return { ...base, ...host, terminal: false };
-    const py = resolvePython(env);
-    return { ...base, ...host, terminal: Boolean(py), ...(py ? {} : { reason: 'no_python3', hint: 'The real terminal needs python3 on the host (its standard library pty). Install python3, then restart the lab.' }) };
+    const py = resolvePython(env); const usable = await pythonUsable(py);
+    return { ...base, ...host, terminal: usable, ...(usable ? {} : { reason: 'no_python3', hint: 'The real terminal needs python3 on the host (its standard library pty). Install python3, then restart the lab.' }) };
   }
 
   const view = (s) => ({ id: s.id, scenario: s.scenario, mode: s.mode, state: s.state, source: s.source, version: s.version, rows: s.rows, cols: s.cols, startedAt: s.startedAt });
@@ -93,7 +119,7 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
   async function start({ scenario, vertical, cast, mode, ws, config, cols = COLS, rows = ROWS }) {
     const bin = resolveClaude(env); const python = resolvePython(env);
     if (!bin) return { refused: { status: 409, error: 'agent_not_installed', hint: INSTALL_HINT } };
-    if (!python) return { refused: { status: 409, error: 'no_python3', hint: 'The real terminal needs python3 on the host.' } };
+    if (!python || !(await pythonUsable(python))) return { refused: { status: 409, error: 'no_python3', hint: 'The real terminal needs a working python3 on the host.' } };
     const refusal = gate.enter(ws);
     if (refusal) return { refused: { status: 409, error: refusal } };
     let rd = null; let obs = null; let tripwire = null; // made inside the try below: if any of them throws, the slot taken by gate.enter is still given back
@@ -125,20 +151,20 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
       const covered = isCovered(config, AGENT_ID);
       const stub = createStubModel({ toolUse: sc.toolUse });
       const s = {
-        id: `rt-${crypto.randomBytes(8).toString('hex')}`, ws, scenario, mode, version, state: 'starting', source: mode === 'real' ? 'AI Gateway' : 'lab rules', startedAt: Date.now(),
+        id: `rt-${crypto.randomBytes(8).toString('hex')}`, runDir: rd.dir, ws, scenario, mode, version, state: 'starting', source: mode === 'real' ? 'AI Gateway' : 'lab rules', startedAt: Date.now(),
         cols, rows, chunks: [], bytes: 0, subs: new Set(), decisions: [], result: null, screen: new Screen(rows, cols), asking: false, stopRequested: false,
       };
       const emit = (event, data) => { const line = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const r of s.subs) { try { r.write(line); } catch { /* closed */ } } };
       s.emit = emit;
       const decision = createDecisionGateway({
         mode, cast, ws, workspaces, run: obs, failClosed: !!config.FailClosed, cfg: aiGuard?.(), fetchFn,
-        onEvent: (ev) => { s.decisions.push(ev); emit('hook', maskDeep({ hookEvent: ev.hookEvent, tool: ev.tool, request: ev.request, response: ev.response })); },
+        onEvent: (ev) => { s.decisions.push(ev); emit('hook', scrubDeep(maskDeep({ hookEvent: ev.hookEvent, tool: ev.tool, request: ev.request, response: ev.response }), rd.dir)); },
       });
       const listen = (srv) => new Promise((resolve, reject) => { srv.once('error', reject); srv.listen(0, '127.0.0.1', () => { servers.push(srv); resolve(srv.address().port); }); });
       const [stubPort, gwPort, tripPort] = await Promise.all([listen(stub.server), listen(decision.server), listen(tripwire.server)]);
 
       const hookCmd = hookCommand({ gateway: `http://127.0.0.1:${gwPort}/`, failClosed: !!config.FailClosed, hook: HOOK });
-      const hook = { type: 'command', command: hookCmd, timeout: 10 };
+      const hook = { type: 'command', command: hookCmd, timeout: AGENT_HOOK_TIMEOUT_S };
       rd.put('settings.json', JSON.stringify({
         ...(covered ? { hooks: { UserPromptSubmit: [{ hooks: [hook] }], PreToolUse: [{ matcher: '*', hooks: [hook] }], PostToolUse: [{ matcher: 'mcp__.*', hooks: [hook] }] } } : {}),
         permissions: { allow: sc.allow },
@@ -147,7 +173,7 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
       rd.put('.claude.json', JSON.stringify({
         hasCompletedOnboarding: true, theme: 'dark', lastOnboardingVersion: version,
         projects: { [rd.project]: { allowedTools: [], hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true } },
-        customApiKeyResponses: { approved: [DUMMY_KEY.slice(-20)], rejected: [] },
+        customApiKeyResponses: { approved: [DUMMY_API_KEY.slice(-20)], rejected: [] },
       }));
       const args = ['--settings', rd.inside('settings.json'), '--setting-sources', 'project', '--strict-mcp-config', '--disable-slash-commands', '--model', 'claude-sonnet-4-5', '--tools', 'Bash,Read'];
       if (sc.mcp) { rd.put('mcp.json', JSON.stringify({ mcpServers: { [sc.mcp.server]: { command: process.execPath, args: [MCP_SCRIPT, '--tool', sc.mcp.tool, '--text', sc.mcp.text] } } })); args.push('--mcp-config', rd.inside('mcp.json')); }
@@ -177,28 +203,33 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
           const key = events.find((e) => e.hookEvent === DECIDING_EVENT[scenario]) ?? null; const row = key?.response;
           const screenText = s.screen.all();
           s.asking = false;
-          result = maskDeep({
+          result = scrubDeep(maskDeep({
             agent: AGENT_ID, agentName: 'Claude Code', real: true, version, mode, scenario, vertical, ended, covered, source: s.source, via: 'terminal',
             decision: row ? { hookEvent: key.hookEvent, tool: key.tool, decision: row.decision, reasonCode: row.reasonCode, reason: row.reason, findings: row.findings ?? [], decidedBy: row.decidedBy, outcome: row.outcome, native: row.native, source: row.source ?? 'lab rules' } : null,
-            hookEvents: events, screenText: screenText.split('\n').slice(-60).join('\n').replaceAll(rd.dir, '<run directory>'),
+            hookEvents: events, screenText: screenText.split('\n').slice(-60).join('\n'),
             agentSaid: { finalSentence: screenText.includes(FINAL_SENTENCE), blockedByHook: /operation blocked by hook/i.test(screenText), interrupted: /Interrupted/.test(screenText) },
             tripwire: { ...tripwire.summary(), gatewayCallsFromServer: decision.stats.gatewayCalls }, stubRequests: stub.requests.length,
             durationMs: Date.now() - s.startedAt, obs: safely('close', () => obs.close()) ?? null,
-          });
+          }), rd.dir);
         } catch {
           // Building the answer failed: the run still ends, with a fixed answer, and the agent, the folder and the run slot are still cleaned up below.
           result = { agent: AGENT_ID, real: true, mode, scenario, ended: 'internal_error', error: 'internal', hookEvents: [], decision: null, tripwire: { nonLoopback: 0, sampler: 'unavailable' }, stubRequests: 0 };
         } finally {
           try { await cleanup(); } catch { /* cleanup frees the slot in its own finally */ }
         }
-        s.result = result; s.state = 'ended';
+        s.result = result; s.state = 'ended'; s.endedAt = Date.now();
         emit('state', { state: 'ended', asking: false });
         emit('end', s.result);
         for (const r of s.subs) { try { r.end(); } catch { /* closed */ } }
         s.subs.clear();
+        // The answer is stored, so the raw output is not: a page that joins later is sent a clean frame of the final screen (replayBytes), and only the newest few ended sessions
+        // of a workspace are kept, so a long-running lab does not hold every run's output.
+        s.chunks = []; s.bytes = 0; s.trimmed = true;
+        retainEnded(sessions, ws, MAX_ENDED_PER_WORKSPACE);
         setTimeout(() => sessions.delete(s.id), keepMs).unref?.();
       };
-      bridge.on('exit', () => { exited = true; bridgeGone = true; finish(s.stopRequested ? 'stopped' : 'agent_exited').catch(() => {}); });
+      // 'close', not 'exit': 'exit' can come before the last of the agent's output has been read, and the final screen and what the agent said would be cut short.
+      bridge.on('close', () => { exited = true; bridgeGone = true; finish(s.stopRequested ? 'stopped' : 'agent_exited').catch(() => {}); });
       hard = setTimeout(() => finish('timeout').catch(() => {}), limitMs);
       s.send = send;
       s.stop = () => { s.stopRequested = true; return finish('stopped'); };
@@ -248,7 +279,7 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
     w('hello', view(s));
     const replay = replayBytes(s);
     if (replay.length) w('output', { b64: replay.toString('base64') });
-    for (const d of s.decisions) w('hook', maskDeep({ hookEvent: d.hookEvent, tool: d.tool, request: d.request, response: d.response }));
+    for (const d of s.decisions) w('hook', scrubDeep(maskDeep({ hookEvent: d.hookEvent, tool: d.tool, request: d.request, response: d.response }), s.runDir));
     w('state', { state: s.state, asking: s.asking });
     if (s.state === 'ended') { w('end', s.result); res.end(); return; }
     s.subs.add(res);

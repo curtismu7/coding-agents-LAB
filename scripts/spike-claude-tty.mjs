@@ -19,7 +19,8 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createTripwire } from '../server/src/realAgent/tripwire.js'; // the production tripwire: proxy + a sampler that walks the agent's process tree (it lives in its own session under the bridge)
-import { childPath } from '../server/src/realAgent/claudeRunner.js'; // the one place the agent's PATH is built (system dirs + node's dir + claude's dir)
+import { childPath } from '../server/src/realAgent/claudeRunner.js';
+import { DUMMY_API_KEY } from '../server/src/realAgent/constants.js'; // the one place the agent's PATH is built (system dirs + node's dir + claude's dir)
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOOK = path.join(REPO, 'hooks', 'lab-hook.mjs');
@@ -36,7 +37,7 @@ const CLAUDE = process.env.SPIKE_CLAUDE_BIN || path.join(os.homedir(), '.local',
 const LIMIT_MS = 150_000; // the start may wait up to 60 s (a machine under heavy load), then the rest of the run
 const FINAL_SENTENCE = 'The scripted run is complete.';
 const ROWS = 40; const COLS = 120;
-const DUMMY_KEY = 'sk-MOCK-spike-dummy-key-0000';
+const DUMMY_KEY = DUMMY_API_KEY;
 const isLoop = (h) => /^(127(\.\d{1,3}){3}|localhost|::1)$/i.test(String(h).replace(/:\d+$/, '').replace(/^\[(.*)\]$/, '$1')) || String(h).startsWith('[::1]');
 const log = (...a) => { if (VERBOSE) console.error('[tty]', ...a); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

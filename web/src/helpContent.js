@@ -12,7 +12,7 @@ export const HELP_SECTIONS = [
     body: [
       "PUBLIC SOURCE: vendor hook contracts were checked 2026-11-30 and tagged documented; lab protocol rehearsal and the narrowly scoped live gateway observations are separate evidence layers, not installed-client verification.",
       "SIMULATED: the six agents' behaviour, the gateway's detection rules (known gaps are listed in the README — shell quoting tricks, paraphrases and middle-of-field secrets are not seen), and every decision in Mock mode.",
-      "UNVERIFIED: broader product claims remain Ping release claims (release 2026-11-02). The 2026-11-30 synthetic sweep observed six recognizable gateway policy blocks, 35 inconclusive replies and one locally uncovered channel. It did not test managed deployment, verified identity, an installed editor or original tool-action prevention."
+      "UNVERIFIED: broader product claims remain Ping release claims (release 2026-11-02). The 2026-11-30 synthetic sweep observed six recognizable gateway policy blocks, 35 inconclusive replies and one locally uncovered channel. That sweep did not test managed deployment, verified identity, an installed editor or original tool-action prevention."
     ]
   },
   {

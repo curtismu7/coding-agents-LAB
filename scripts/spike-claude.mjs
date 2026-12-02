@@ -18,7 +18,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { childPath } from '../server/src/realAgent/claudeRunner.js'; // the one place the agent's PATH is built (system dirs + node's dir + claude's dir)
+import { childPath } from '../server/src/realAgent/claudeRunner.js';
+import { DUMMY_API_KEY } from '../server/src/realAgent/constants.js'; // the one place the agent's PATH is built (system dirs + node's dir + claude's dir)
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOOK = path.join(REPO, 'hooks', 'lab-hook.mjs');
@@ -221,7 +222,7 @@ async function main() {
   const env = {
     PATH: childPath(CLAUDE), SHELL: '/bin/bash', TERM: 'dumb', LANG: 'en_US.UTF-8', USER: 'labrun', LOGNAME: 'labrun',
     HOME: runDir, CLAUDE_CONFIG_DIR: runDir, TMPDIR: path.join(runDir, 'tmp'),
-    ANTHROPIC_BASE_URL: `http://127.0.0.1:${stubPort}`, ANTHROPIC_API_KEY: 'sk-MOCK-spike-dummy-key-0000',
+    ANTHROPIC_BASE_URL: `http://127.0.0.1:${stubPort}`, ANTHROPIC_API_KEY: DUMMY_API_KEY,
     HTTPS_PROXY: `http://127.0.0.1:${tripPort}`, HTTP_PROXY: `http://127.0.0.1:${tripPort}`, ALL_PROXY: `http://127.0.0.1:${tripPort}`,
     https_proxy: `http://127.0.0.1:${tripPort}`, http_proxy: `http://127.0.0.1:${tripPort}`,
     NO_PROXY: '127.0.0.1,localhost,::1', no_proxy: '127.0.0.1,localhost,::1',

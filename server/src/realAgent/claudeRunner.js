@@ -10,6 +10,8 @@ import { respond, unreachableOutcome } from '../agents.js';
 import { isCovered } from '../codingConfig.js';
 import { identityFrom, mockCertSubject, summarize } from '../evaluation.js';
 import { createDecisionGateway } from './decide.js';
+import { AGENT_HOOK_TIMEOUT_S, DUMMY_API_KEY, HOOK_TIMEOUT_MS } from './constants.js';
+import { scrubDeep } from './scrub.js';
 import { createRunDir } from './runDir.js';
 import { DECIDING_EVENT, buildScenario } from './scenarios.js';
 import { FINAL_SENTENCE, createStubModel } from './stubModel.js';
@@ -50,12 +52,12 @@ export function buildChildEnv({ runDir, stubPort, tripPort, workspace, vertical,
   return {
     PATH: childPath(bin), SHELL: '/bin/bash', TERM: term, LANG: 'en_US.UTF-8', USER: 'labrun', LOGNAME: 'labrun',
     HOME: runDir, CLAUDE_CONFIG_DIR: runDir, TMPDIR: `${runDir}/tmp`,
-    ANTHROPIC_BASE_URL: `http://127.0.0.1:${stubPort}`, ANTHROPIC_API_KEY: 'sk-MOCK-lab-dummy-key-0000', // an obvious dummy: the stand-in model never checks it
+    ANTHROPIC_BASE_URL: `http://127.0.0.1:${stubPort}`, ANTHROPIC_API_KEY: DUMMY_API_KEY, // an obvious dummy, built at run time: the stand-in model never checks it
     HTTPS_PROXY: proxy, HTTP_PROXY: proxy, ALL_PROXY: proxy, https_proxy: proxy, http_proxy: proxy, NO_PROXY: '127.0.0.1,localhost,::1', no_proxy: '127.0.0.1,localhost,::1',
     DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', DISABLE_AUTOUPDATER: '1', DISABLE_UPDATES: '1', DISABLE_GROWTHBOOK: '1', DISABLE_INSTALLATION_CHECKS: '1',
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', CLAUDE_CODE_DISABLE_FEATURE_FLAGS: '1', CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: '1',
     CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_TERMINAL_TITLE: '1',
-    LAB_WORKSPACE: workspace, LAB_VERTICAL: vertical, LAB_DEVICE_CERT_SUBJECT: certSubject, LAB_TIMEOUT_MS: '5000',
+    LAB_WORKSPACE: workspace, LAB_VERTICAL: vertical, LAB_DEVICE_CERT_SUBJECT: certSubject, LAB_TIMEOUT_MS: String(HOOK_TIMEOUT_MS),
   };
 }
 
@@ -110,7 +112,7 @@ export function claudeVersion(bin) {
 // never expanded; a double-quoted JSON string would expand them. The gateway URL and flags are the lab's own, quoted as well.
 export const shQuote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
 export function hookCommand({ gateway, failClosed, node = process.execPath, hook = HOOK }) {
-  return `${shQuote(node)} ${shQuote(hook)} --agent ${AGENT_ID} --gateway ${shQuote(gateway)} --timeout 5000${failClosed ? ' --fail-closed' : ''}`;
+  return `${shQuote(node)} ${shQuote(hook)} --agent ${AGENT_ID} --gateway ${shQuote(gateway)} --timeout ${HOOK_TIMEOUT_MS}${failClosed ? ' --fail-closed' : ''}`;
 }
 
 // ---- how many runs may be going ------------------------------------------------------------------------------------------------
@@ -155,7 +157,9 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
   const syncHooks = []; // the same, for the moment the process is exiting and nothing can be awaited
   const killGroups = () => { for (const pid of active) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } } active.clear(); };
   // Resolves when every agent is gone and every run folder removed, so a signal handler can wait for it before it exits.
-  const killAll = () => { killGroups(); return Promise.all(hooks.map((h) => Promise.resolve().then(h).catch(() => {}))); };
+  const inflight = new Set(); // headless runs that have not finished cleaning up: a shutdown waits for them too, or Ctrl-C leaves their folders behind
+  const run = (args) => { const p = runInner(args); inflight.add(p); p.then(() => inflight.delete(p), () => inflight.delete(p)); return p; };
+  const killAll = async () => { killGroups(); await Promise.allSettled([...hooks.map((h) => Promise.resolve().then(h)), ...inflight]); };
   const killAllSync = () => { killGroups(); for (const h of syncHooks) { try { h(); } catch { /* best effort */ } } };
 
   async function status() {
@@ -167,7 +171,7 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
   }
 
   // Returns a result object. Throws nothing the route has to know except through the returned `refused`.
-  async function run({ scenario, vertical, cast, mode, ws, config, down = false }) {
+  async function runInner({ scenario, vertical, cast, mode, ws, config, down = false }) {
     const bin = resolveClaude(env);
     if (!bin) return { refused: { status: 409, error: 'agent_not_installed', hint: INSTALL_HINT } };
     const refusal = gate.enter(ws);
@@ -193,7 +197,7 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
 
       const gateway = down ? DEAD_GATEWAY : `http://127.0.0.1:${gwPort}/`;
       const hookCmd = hookCommand({ gateway, failClosed });
-      const hook = { type: 'command', command: hookCmd, timeout: 10 };
+      const hook = { type: 'command', command: hookCmd, timeout: AGENT_HOOK_TIMEOUT_S };
       rd.put('settings.json', JSON.stringify({
         ...(covered ? { hooks: { UserPromptSubmit: [{ hooks: [hook] }], PreToolUse: [{ matcher: '*', hooks: [hook] }], PostToolUse: [{ matcher: 'mcp__.*', hooks: [hook] }] } } : {}),
         permissions: { allow: sc.allow },
@@ -244,7 +248,7 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
       else if (covered && hookFired === 0) ended = 'agent_incompatible'; // the agent never called the hook: version drift or a refused protocol
       const row = key?.response;
       return {
-        result: {
+        result: scrubDeep({
           agent: AGENT_ID, agentName: 'Claude Code', real: true, version, tested: true, mode, scenario, vertical, ended, covered, down: !!down, failClosed,
           source: mode === 'real' ? 'AI Gateway' : 'lab rules',
           decision: row ? { hookEvent: key.hookEvent, tool: key.tool, decision: row.decision, reasonCode: row.reasonCode, reason: row.reason, findings: row.findings ?? [], decidedBy: row.decidedBy, outcome: row.outcome, native: row.native, source: row.source ?? 'lab rules' } : null,
@@ -257,7 +261,7 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
           tripwire: { ...tripwire.summary(), gatewayCallsFromServer: decision.stats.gatewayCalls },
           durationMs: Date.now() - startedAt,
           obs: safely('close', () => obs.close()) ?? null,
-        },
+        }, rd.dir), // the throwaway folder's path is the machine's own temp layout: it never leaves in an answer
       };
     } catch (e) {
       safely('abandon', () => obs?.abandon());
