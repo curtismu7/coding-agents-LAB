@@ -27,7 +27,7 @@ afterEach(() => { cleanup(); globalThis.fetch = realFetch; });
 
 const gate = () => { let open; const p = new Promise((r) => { open = r; }); return { p, open }; };
 
-describe("Mock and Live", () => {
+describe("Mock and Real offline", () => {
   it("shows the panel for the run the server named, says what the lanes hold, and asks once", async () => {
     answers[url("mock", "ev-1")] = ok({ record: mockRecord });
     const { rerender } = render(<RunObs mode="mock" obs={began("ev-1")} />);
@@ -42,12 +42,13 @@ describe("Mock and Live", () => {
     expect(calls).toEqual([url("mock", "ev-1")]);
   });
 
-  it("Live is the lab's own engine: the panel's simulated source, and a note that says the script, the gateway and the rules are all the lab's", async () => {
-    answers[url("live", "ev-2")] = ok({ record: mockRecord });
-    render(<RunObs mode="live" obs={began("ev-2", "live")} />);
+  it("Real offline is the lab's own rules: the panel's simulated source (never real), the offline note and the label kept in the record", async () => {
+    answers[url("real", "ev-2")] = ok({ record: { ...mockRecord, label: "Offline: decided by this lab's rules, not your AI Gateway" } });
+    render(<RunObs mode="real" obs={{ ...began("ev-2", "real"), offline: true }} />);
     await screen.findByTestId("run-observability");
     expect(screen.getByTestId("ro-basis")).toHaveTextContent(/Simulated/);
-    expect(screen.getByTestId("ro-lab-note")).toHaveTextContent(/real hook script into the lab's own loopback gateway.*every row is simulated and none is read from a product.*route of its own process/s);
+    expect(screen.getByTestId("ro-label")).toHaveTextContent("Offline: decided by this lab's rules, not your AI Gateway");
+    expect(screen.getByTestId("ro-lab-note")).toHaveTextContent(/no AI Gateway is set.*every row is simulated.*none is a gateway's answer.*not called/s);
   });
 
   it("never shows the previous run while the next one loads, even when the answer for the next one is late", async () => {
@@ -68,18 +69,18 @@ describe("Mock and Live", () => {
 
   it("asks again in the page's new mode for the same run, and the lab's note about another mode is shown instead of a record", async () => {
     answers[url("mock", "ev-1")] = ok({ record: mockRecord });
-    answers[url("live", "ev-1")] = ok({ record: null, message: "That run was made in mock mode and the page is in live mode, so it is not shown. Run it again." });
+    answers[url("real", "ev-1")] = ok({ record: null, message: "That run was made in mock mode and the page is in real mode, so it is not shown. Run it again." });
     const { rerender } = render(<RunObs mode="mock" obs={began("ev-1")} />);
     await screen.findByTestId("run-observability");
-    rerender(<RunObs mode="live" obs={began("ev-1")} />);
+    rerender(<RunObs mode="real" obs={began("ev-1")} />);
     expect(screen.queryByTestId("run-observability")).toBeNull();
-    expect(await screen.findByTestId("ro-no-run")).toHaveTextContent(/made in mock mode and the page is in live mode/);
-    expect(calls).toEqual([url("mock", "ev-1"), url("live", "ev-1")]);
+    expect(await screen.findByTestId("ro-no-run")).toHaveTextContent(/made in mock mode and the page is in real mode/);
+    expect(calls).toEqual([url("mock", "ev-1"), url("real", "ev-1")]);
   });
 
   it("a route answer that is not a record is an alert, never a stuck note and never an empty run: an HTTP error, HTML, nothing, a list, a string, an object without a record, a record that is not one, an unreachable lab", async () => {
     const shapes = [
-      [ok({ error: "bad_mode", message: "mode must be mock, live or real." }, 400), /mode must be mock, live or real/],
+      [ok({ error: "bad_mode", message: "mode must be mock or real." }, 400), /mode must be mock or real/],
       [{ ok: false, status: 502, json: async () => { throw new Error("html"); }, clone() { return this; } }, /The lab answered 502/],
       [{ ok: true, status: 200, json: async () => { throw new Error("html"); } }, /not a run record/], // a 200 page
       [ok(null), /not a run record/], [ok([]), /not a run record/], [ok("hello"), /not a run record/], [ok({}), /not a run record/], [ok({ nothing: true }), /not a run record/],
@@ -110,7 +111,7 @@ describe("Real", () => {
     render(<RunObs mode="real" obs={began("ev-3", "real")} />);
     await screen.findByTestId("run-observability");
     expect(screen.getByTestId("ro-basis")).toHaveTextContent(/Real:/);
-    expect(screen.getByTestId("ro-lab-note")).toHaveTextContent(/only the hop to the live AI Gateway.*not a log line.*MOCK certificate subject, simulated even in Real.*not rows here.*no reply has no row and no pass/s);
+    expect(screen.getByTestId("ro-lab-note")).toHaveTextContent(/only the hop to your AI Gateway.*not a log line.*MOCK certificate subject, simulated even in Real.*not rows here.*no reply has no row and no pass/s);
     expect(screen.queryByText(/Re-read/)).toBeNull();
   });
 });

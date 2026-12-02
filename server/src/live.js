@@ -1,4 +1,4 @@
-// The Live path: run the real hook script (hooks/lab-hook.mjs) as a child process, exactly as an agent would: the agent's JSON on
+// Runs the real hook script (hooks/lab-hook.mjs) as a child process, exactly as an agent would (the tests compare it with the table): the agent's JSON on
 // stdin, the native answer on stdout. The script posts to this server over loopback. The child gets a tiny, explicit environment.
 import { spawn } from 'node:child_process';
 import path from 'node:path';

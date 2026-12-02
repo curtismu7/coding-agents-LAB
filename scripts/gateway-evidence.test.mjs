@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
-const report = fs.readFileSync(new URL('../docs/live-evidence.md', import.meta.url), 'utf8');
+const report = fs.readFileSync(new URL('../docs/gateway-evidence.md', import.meta.url), 'utf8');
 const rows = [...report.matchAll(/^\| (\d+) \| ([^|]+) \| ([^|]+) \| ([^|]+) \| ([^|]+) \| ([^|]+) \| [^|]+ \|$/gm)]
   .map((m) => ({ n: Number(m[1]), agent: m[2].trim(), scenario: m[3].trim(), result: m[4].trim(), classification: m[5].trim(), verdict: m[6].trim() }));
 

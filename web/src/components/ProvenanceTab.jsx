@@ -40,7 +40,7 @@ export default function ProvenanceTab({ story, config, setConfig, resetSignal })
         <h2 className="panel__title">Who wrote this push <ClaimTag label={story.claimLabel} /></h2>
         <p data-testid="prov-claim">{story.claims.find((c) => c.id === "provenance").claim}</p>
         <p data-testid="prov-origin-claim">{story.claims.find((c) => c.id === "origin").claim}</p>
-        <p className="muted" data-testid="prov-mode-note">This card is always the lab&apos;s own mock proxy, in every mode (Mock, Live and Real): it calls nothing, writes nothing and starts no run record. The agent name <code>{prov.agent}</code>, the trailer key <code>{prov.trailerKey}</code> and the line form are <b>lab-invented</b>; the real format is an open question (below).</p>
+        <p className="muted" data-testid="prov-mode-note">This card is always the lab&apos;s own mock proxy, in every mode (Mock and Real): it calls nothing, writes nothing and starts no run record. The agent name <code>{prov.agent}</code>, the trailer key <code>{prov.trailerKey}</code> and the line form are <b>lab-invented</b>; the real format is an open question (below).</p>
         <h3 className="panel__sub">The push</h3>
         <div className="seg" role="group" aria-label="Push">
           {prov.scenarios.map((s) => <button key={s.id} type="button" aria-pressed={scenario === s.id} onClick={() => pick(s.id)} data-testid={`prov-sc-${s.id}`}>{s.title}</button>)}

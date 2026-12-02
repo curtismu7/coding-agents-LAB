@@ -1,6 +1,6 @@
 // Rule 27: the vendored shared/run-observability files match web/src/run-observability/run-observability.sha256 byte for byte.
 // They come from curtismu7/AI-DEMO-Standalone shared/run-observability: change them there, re-pin, re-vendor; never edit them here.
-// This lab reads no logs (Mock and Live are the lab's own engine, Real is one reply from the AI Gateway shown as a `response` row), so it vendors the core only:
+// This lab reads no logs (Mock and Real offline are the lab's own rules, Real with a gateway is one reply shown as a `response` row), so it vendors the core only:
 // no server/src/runObservabilityReaders.js, no reader setting anywhere.
 import test from 'node:test';
 import assert from 'node:assert/strict';

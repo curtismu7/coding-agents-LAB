@@ -1,5 +1,5 @@
 // The Real-mode engine: config from the shared settings file, the A2A text, and the answer mapping.
-// The mapping was MEASURED on the live gateway (2026-11-06); these tests pin the measured shapes.
+// The mapping was MEASURED on the real gateway (2026-11-06); these tests pin the measured shapes.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -96,7 +96,11 @@ test('sendToAiGuard: posts A2A message/send with the bearer, never in any return
   assert.ok(!JSON.stringify(r).includes('sk-orion-test'), 'the bearer never appears in the result');
 });
 
-test('the bearer is write-only: realNotConfiguredReason names the keys, never a value', () => {
-  assert.ok(realNotConfiguredReason().includes('CODING_AGENTS_LAB_AIGATEWAY_URL'));
-  assert.ok(!/\bBearer\s+\S/.test(realNotConfiguredReason()));
+test('the bearer is write-only: realNotConfiguredReason names the missing key, never a value, and says nothing when Real can run', () => {
+  const onlyUrl = aiGuardConfig({ STANDALONE_ENV: envFile({ CODING_AGENTS_LAB_AIGATEWAY_URL: 'https://gw.example/a2a' }) });
+  const onlyBearer = aiGuardConfig({ STANDALONE_ENV: envFile({ CODING_AGENTS_LAB_AIGATEWAY_BEARER: 'sk-orion-test' }) });
+  assert.ok(realNotConfiguredReason(onlyUrl).includes('CODING_AGENTS_LAB_AIGATEWAY_BEARER'));
+  assert.ok(realNotConfiguredReason(onlyBearer).includes('CODING_AGENTS_LAB_AIGATEWAY_URL'));
+  for (const reason of [realNotConfiguredReason(onlyUrl), realNotConfiguredReason(onlyBearer)]) assert.ok(!/\bBearer\s+\S|gw\.example|sk-orion/.test(reason), reason);
+  assert.equal(realNotConfiguredReason(aiGuardConfig({ STANDALONE_ENV: envFile({}) })), '');
 });

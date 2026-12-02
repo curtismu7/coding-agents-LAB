@@ -55,28 +55,28 @@ async function hit(label, method, p, { body, headers = {}, raw } = {}) {
 }
 const evaluate = (label, body, headers) => hit(label, 'POST', '/api/evaluate', { body, headers });
 
-test('sweep: every free-text field of /api/evaluate, in Live, for every kind (call, summary, hook request, dialog, hops)', async () => {
+test('sweep: every free-text field of /api/evaluate, typed in Mock, for every kind (call, summary, hook request, dialog, hops)', async () => {
   for (const p of PAYLOADS) {
     for (const kind of ['prompt', 'shell', 'file_read', 'mcp_call', 'tool_result']) {
-      const { status, json } = await evaluate(`custom ${kind}`, { mode: 'live', agent: 'claude-code', custom: { kind, text: p } });
+      const { status, json } = await evaluate(`custom ${kind}`, { mode: 'mock', agent: 'claude-code', custom: { kind, text: p } });
       assert.equal(status, 200, `${kind} ${JSON.stringify(p)}`);
       const shown = JSON.stringify([json.call, json.hookRequest, json.dialog, json.hops, json.evaluation, json.native]);
       assert.ok(shown.includes('[masked]') || /\[masked/.test(shown) || p.length < 3, `${kind} ${JSON.stringify(p)} shows no mask at all: ${shown.slice(0, 200)}`);
     }
-    await evaluate('custom down', { mode: 'live', agent: 'cursor', custom: { kind: 'prompt', text: p }, down: true });
+    await evaluate('custom down', { mode: 'mock', agent: 'cursor', custom: { kind: 'prompt', text: p }, down: true });
     await evaluate('custom mock refused', { mode: 'mock', agent: 'cursor', custom: { kind: 'prompt', text: p } });
   }
 }, { timeout: 280_000 });
 
 test('sweep: the call text, summary, hook request, dialog and every hop pane show the MASKED text for the exact repros', async () => {
-  const { json: r } = await evaluate('repro', { mode: 'live', agent: 'claude-code', custom: { kind: 'prompt', text: 'my password is hunter2xyz' } });
+  const { json: r } = await evaluate('repro', { mode: 'mock', agent: 'claude-code', custom: { kind: 'prompt', text: 'my password is hunter2xyz' } });
   // CHANGED (shared masker): the keyword is masked together with its value.
   assert.equal(r.call.text, 'my [masked]');
   assert.equal(r.call.summary, 'my [masked]');
   assert.equal(r.hookRequest.prompt, 'my [masked]');
   assert.ok(r.dialog.action.endsWith('my [masked]'));
   assert.ok(r.hops[0].request.includes('my [masked]'));
-  const { json: m } = await evaluate('repro mcp', { mode: 'live', agent: 'claude-code', custom: { kind: 'mcp_call', text: 'password hunter2xyz' } });
+  const { json: m } = await evaluate('repro mcp', { mode: 'mock', agent: 'claude-code', custom: { kind: 'mcp_call', text: 'password hunter2xyz' } });
   assert.equal(m.call.server, '[masked]', 'CHANGED: the whole "password hunter2xyz" pair is masked, so the server name is the mark');
   assert.equal(m.call.tool, 'run');
 });
@@ -91,7 +91,7 @@ test('sweep: config values and key names in /api/evaluate and /api/config (error
     ];
     for (const config of configs) {
       await evaluate('evaluate config', { ...sc, config });
-      await evaluate('evaluate config live', { mode: 'live', agent: 'claude-code', custom: { kind: 'prompt', text: 'x' }, config: { Enabled: true, Gateways: [p], Agents: { [p]: true }, [p]: 1 } }).then((r) => assert.equal(r.status, 400));
+      await evaluate('evaluate config live', { mode: 'mock', agent: 'claude-code', custom: { kind: 'prompt', text: 'x' }, config: { Enabled: true, Gateways: [p], Agents: { [p]: true }, [p]: 1 } }).then((r) => assert.equal(r.status, 400));
       const { json } = await hit('config', 'POST', '/api/config', { body: { config } });
       assert.ok(json, 'config answers JSON');
     }
@@ -109,9 +109,9 @@ test('sweep: the other body fields and the query, header and cookie inputs of ev
     await evaluate('mode', { mode: p, agent: 'cursor', scenario: 'destructive-shell' });
     await evaluate('vertical', { mode: 'mock', agent: 'cursor', scenario: 'destructive-shell', vertical: p });
     await evaluate('down', { mode: 'mock', agent: 'cursor', scenario: 'destructive-shell', down: p });
-    await evaluate('custom kind', { mode: 'live', agent: 'cursor', custom: { kind: p, text: 'x' } });
-    await evaluate('custom not object', { mode: 'live', agent: 'cursor', custom: p });
-    await evaluate('custom text type', { mode: 'live', agent: 'cursor', custom: { kind: 'prompt', text: [p] } });
+    await evaluate('custom kind', { mode: 'mock', agent: 'cursor', custom: { kind: p, text: 'x' } });
+    await evaluate('custom not object', { mode: 'mock', agent: 'cursor', custom: p });
+    await evaluate('custom text type', { mode: 'mock', agent: 'cursor', custom: { kind: 'prompt', text: [p] } });
     await evaluate('extra keys', { mode: 'mock', agent: 'cursor', scenario: 'destructive-shell', [p]: p, custom: { kind: 'prompt', text: 'x', [p]: p } });
     await evaluate('body array', [p]);
     await evaluate('body string', p);
@@ -185,7 +185,7 @@ test('sweep: /api/hook, every field the endpoint reads, then the audit and gaps 
   for (const w of ['default', 'w-sweep-eval']) for (const where of ['/api/audit', '/api/gaps']) await hit('read back', 'GET', where, { headers: { 'x-workspace': w } });
 });
 
-test('sweep: the server printed nothing that carries a probe secret (stdout and stderr), and the live and mock answers were not empty', () => {
+test('sweep: the server printed nothing that carries a probe secret (stdout and stderr), and the typed and table answers were not empty', () => {
   const printed = output.join('');
   assert.deepEqual(leaks(printed), [], `server output: ${printed.slice(0, 300)}`);
   assert.ok(everything.length > 3000, `${everything.length} answers were checked`);

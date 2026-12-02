@@ -20,7 +20,7 @@ export default function AgentsTab({ story }) {
         <h2 className="panel__title"><span className="step-num" aria-hidden="true">1</span>Six agents, each through its own hook <ClaimTag /></h2>
         <p data-testid="agents-claim">{story.claims[0].claim}</p>
         <p className="muted" data-testid="legend">
-          Source discipline: every shape below is tagged <span className="tag" data-state="ok">documented</span> (read in the vendor&apos;s public documentation, checked 2026-11-30; sources below) or <span className="tag" data-state="warn">illustrative, UNVERIFIED</span> (the lab&apos;s example, not an installed-client test), or <span className="tag" data-state="warn">partly documented</span>. Post-tool cells say exactly whether output can be replaced; that never undoes the completed action. Live gateway observations are separate, summarized under each agent and detailed in <code>docs/live-evidence.md</code>.
+          Source discipline: every shape below is tagged <span className="tag" data-state="ok">documented</span> (read in the vendor&apos;s public documentation, checked 2026-11-30; sources below) or <span className="tag" data-state="warn">illustrative, UNVERIFIED</span> (the lab&apos;s example, not an installed-client test), or <span className="tag" data-state="warn">partly documented</span>. Post-tool cells say exactly whether output can be replaced; that never undoes the completed action. Real gateway observations are separate, summarized under each agent and detailed in <code>docs/gateway-evidence.md</code>.
         </p>
         <div className="scroll"><table className="tbl" data-testid="matrix">
           <caption>What each agent&apos;s hook can do with each kind of action</caption>

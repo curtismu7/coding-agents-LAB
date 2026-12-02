@@ -1,4 +1,4 @@
-// Real enforcement: the hook event goes to the tenant's live AI Gateway (Privilege AI Guard in the decision
+// Real enforcement: the hook event goes to the tenant's own AI Gateway (Privilege AI Guard in the decision
 // path), not just the lab's deterministic rules. The wire is the A2A JSON-RPC the gateway already serves:
 //
 //   POST {AIGATEWAY_URL}/message/send  (A2A JSON-RPC 2.0, Bearer {AIGATEWAY_BEARER})
@@ -6,7 +6,7 @@
 //           error "request blocked by security policy" -> deny (AI Guard blocked it)
 //           completed but the echoed prompt carries [REDACTED:...] -> deny (data stopped before the model)
 //
-// The blocked and redacted answers were MEASURED on the live gateway (2026-11-06); a clean completion was too.
+// The blocked and redacted answers were MEASURED on that gateway (2026-11-06); a clean completion was too.
 // Everything else here (the mapping wording, the reason codes) is lab-invented and tagged.
 //
 // Safety: the endpoint and bearer come ONLY from the one shared settings file (~/Development/.env or
@@ -48,8 +48,34 @@ export function aiGuardConfig(env = process.env) {
   return { configured: Boolean(url && bearer), url, bearer, host, hasUrl: Boolean(url), hasBearer: Boolean(bearer) };
 }
 
-export function realNotConfiguredReason() {
-  return 'Real mode is not configured. Set CODING_AGENTS_LAB_AIGATEWAY_URL and CODING_AGENTS_LAB_AIGATEWAY_BEARER (or CENTRAL_AGENT_A2A_URL and CENTRAL_AGENT_A2A_BEARER) in the shared settings file, then restart the lab. The bearer is write-only: it is never shown.';
+// ---- The two states of Real (spec 2026-12-01-mock-cursor-ui, "Real has two states") ------------------------------------------------------------
+// The state follows the settings: chosen before a run, never from a failure and never by a request.
+//   gateway = URL and bearer both set: your AI Gateway answers the hook, and a gateway that fails is the failure policy, never the lab's rules;
+//   offline = neither set: this lab's rules answer the hook, in the server's own process;
+//   blocked = only one set: Real does not run.
+export function realStateOf(cfg) {
+  if (cfg?.configured) return 'gateway';
+  return cfg?.hasUrl || cfg?.hasBearer ? 'blocked' : 'offline';
+}
+export const GATEWAY_LABEL = 'Decided by your AI Gateway';
+export const OFFLINE_LABEL = "Offline: decided by this lab's rules, not your AI Gateway";
+export const NO_VERDICT_LABEL = 'No verdict from your AI Gateway: the failure policy answered';
+export const NOT_CALLED_LABEL = 'Your AI Gateway was not called: the failure policy answered';
+export const UNDECIDED_LABEL = 'Your AI Gateway answers the hook; no hook decision in this run';
+// The label of one decision in Real. It comes from the state and the outcome of THAT run, so a later change of settings never relabels it.
+export function decisionLabel(state, { noVerdict = false, notCalled = false } = {}) {
+  if (state === 'offline') return OFFLINE_LABEL;
+  if (notCalled) return NOT_CALLED_LABEL;
+  return noVerdict ? NO_VERDICT_LABEL : GATEWAY_LABEL;
+}
+
+// Why Real does not run: it names the MISSING setting, never a value. Empty when Real can run.
+export function realNotConfiguredReason(cfg = aiGuardConfig()) {
+  if (realStateOf(cfg) !== 'blocked') return '';
+  const [have, missing, key, fallback] = cfg.hasUrl
+    ? ['URL', 'bearer', AIGUARD_BEARER_KEY, FALLBACK_BEARER_KEY]
+    : ['bearer', 'URL', AIGUARD_URL_KEY, FALLBACK_URL_KEY];
+  return `Real does not run: the AI Gateway ${have} is set but its ${missing} is not. Set ${key} (or ${fallback}) in the shared settings file, or remove the ${have} to run offline with this lab's rules, then restart the lab. No value is ever shown.`;
 }
 
 // The one hostname the netguard may reach. Nothing else is allowed through, in this process or the hook's.
@@ -73,18 +99,18 @@ const textOf = (call) => {
 export const eventText = (call) => String(textOf(call) ?? '').slice(0, MAX_TEXT);
 
 // ---- Mapping the gateway's answer to a decision ------------------------------------------------------------------
-// MEASURED on the live gateway (2026-11-06):
+// MEASURED on the real gateway (2026-11-06):
 //   clean    -> {"jsonrpc":"2.0","id":...,"result":{"kind":"task",...,"status":{"state":"completed"},...}}
 //   blocked  -> {"jsonrpc":"2.0","id":...,"error":{"code":-32600,"message":"request blocked by security policy"}}
 //   redacted -> completed, and the echoed prompt part reads "key is [REDACTED:data_exfiltration]"
 export function mapGatewayAnswer({ body, status, sentText }) {
   // An HTTP 401 or 403 is the gateway's answer about the lab's credential, and a 5xx is a fault: neither is a policy decision, whatever the body says.
   // They are information (lesson 4): the run keeps a row for the reply status, and no AI Guard verdict is read from them.
-  if (status === 401 || status === 403 || (status >= 500 && status < 600)) return { decision: 'info', reasonCode: `INFO-AIGUARD-HTTP-${status}`, decidedBy: 'the live gateway (HTTP status, no verdict)', measured: false };
+  if (status === 401 || status === 403 || (status >= 500 && status < 600)) return { decision: 'info', reasonCode: `INFO-AIGUARD-HTTP-${status}`, decidedBy: 'your AI Gateway (HTTP status, no verdict)', measured: false };
   if (body && body.error) {
     const msg = String(body.error.message ?? '');
     if (/blocked by security policy/i.test(msg)) {
-      return { decision: 'deny', reasonCode: 'DENY-AIGUARD-BLOCKED', decidedBy: 'the live AI Guard (real gateway)', measured: true };
+      return { decision: 'deny', reasonCode: 'DENY-AIGUARD-BLOCKED', decidedBy: 'your AI Guard (real gateway)', measured: true };
     }
     return null; // an unrecognized JSON-RPC error carries no verified policy verdict and is never an allow
   }
@@ -93,10 +119,10 @@ export function mapGatewayAnswer({ body, status, sentText }) {
   if (status >= 200 && status < 300 && (state === 'completed' || state === 'working' || state === 'submitted')) {
     const echoed = JSON.stringify(result ?? {});
     const red = /\[REDACTED:[a-z_]+\]/i.exec(echoed);
-    if (red) return { decision: 'deny', reasonCode: 'DENY-AIGUARD-REDACTED', decidedBy: 'the live AI Guard (real gateway, data-loss policy)', measured: true };
+    if (red) return { decision: 'deny', reasonCode: 'DENY-AIGUARD-REDACTED', decidedBy: 'your AI Guard (real gateway, data-loss policy)', measured: true };
     // A task that is still working or only submitted has not been decided: information, never an allow.
-    if (state !== 'completed') return { decision: 'info', reasonCode: 'INFO-AIGUARD-NOT-COMPLETED', decidedBy: 'the live gateway (task not completed, no verdict)', measured: false };
-    return { decision: 'allow', reasonCode: 'ALLOW-AIGUARD-CLEAN', decidedBy: 'the live AI Guard (real gateway)', measured: true };
+    if (state !== 'completed') return { decision: 'info', reasonCode: 'INFO-AIGUARD-NOT-COMPLETED', decidedBy: 'your AI Gateway (task not completed, no verdict)', measured: false };
+    return { decision: 'allow', reasonCode: 'ALLOW-AIGUARD-CLEAN', decidedBy: 'your AI Guard (real gateway)', measured: true };
   }
   return null; // not an answer shape this lab maps
 }
@@ -141,4 +167,4 @@ export async function sendToAiGuard({ call, cfg, traceparent, fetchFn = fetch, t
 export const coveredInReal = (config) => AGENT_IDS.filter((id) => config?.Agents?.[id] === true);
 
 export const LAB_TAG = 'lab-invented';
-export const MEASURED_TAG = 'measured on the live gateway, 2026-11-06';
+export const MEASURED_TAG = 'measured on the real gateway, 2026-11-06';

@@ -1,14 +1,13 @@
 // Rule 27: this lab's side of the shared run-observability panel. The vendored collector (runObservability.js) is never edited here.
 //
-// What a run is here. One POST /api/evaluate that reaches the engine is one run, in Mock, Live or Real. The events of a run are the things the lab
+// What a run is here. One POST /api/evaluate that reaches the engine is one run, in Mock or Real (and so is one real-agent run). The events of a run are the things the lab
 // computed or received while it ran, each computed ONCE and stamped ONCE, in the order they happened: the developer identity the lab read from its MOCK
 // certificate subject, the decision of its own rules (a stand-in for Privilege's Coding Agents / AI Guard, lab-invented), the native answer the agent's hook
-// printed (or the hook's failure policy when the gateway is not reached), and in Real the one reply the lab received from the live AI Gateway. The record is
+// (or the hook's failure policy when the gateway is not reached), and in Real with a gateway the one reply the lab received from it. The record is
 // built from the stored events, never from a second run of the scenario, and each event is also one stdout line written at the moment it was stamped.
 //
-// Honesty. Mock and Live rows are `simulated`: the lab's own engine computed them (Live runs the real hook script into the lab's own loopback gateway, but
-// that gateway and its rules are still the lab's). A Real record holds only what the lab RECEIVED from the AI Gateway (`response` rows, never `logged`: this lab
-// reads no product log). The person is always the lab's MOCK certificate subject, so in Real that lane is `not-logged`, and so are the agent (the lab simulates
+// Honesty. Mock rows and Real OFFLINE rows are `simulated`: the lab's own rules computed them, and an offline run is never stored or shown as a gateway answer. A Real
+// record WITH a gateway holds only what the lab RECEIVED from it (`response` rows, never `logged`: this lab reads no product log). The person is always the lab's MOCK certificate subject, so in Real that lane is `not-logged`, and so are the agent (the lab simulates
 // it) and Authorize (there is none). A reply is one row, in the lane that decided: an AI Guard verdict (a completed task, or the measured block message in a JSON-RPC error)
 // is Privilege; any other JSON-RPC error is information in the agent gateway lane, because the lab cannot tell a gateway decision from a tool error. An HTTP
 // 401, 403 or 5xx is information in the agent gateway lane whatever its body says: it is a credential check or a fault, not a policy decision. The lab's own comparison rules, which Real also runs, and the hook's failure policy are the lab's own computations: they are written to stdout
@@ -70,43 +69,54 @@ const ruleOf = (reasonCode) => {
 // deny is a verdict (refused) and a plain allow is a verdict (allowed). An ask is a hold and an alert lets the action proceed: neither is counted as a pass.
 const VERDICT = { deny: 'refused', ask: 'info', alert: 'info', allow: 'allowed' };
 
-// The decision of the lab's own rules. `live` = the lab's loopback gateway evaluated the hook's event; otherwise the lab read its recorded table.
-export function policyEvent({ evaluation, agent, kind, live }) {
+// The decision of the lab's own rules. `by`: 'table' = read from the recorded table (Mock, scripted); 'rules' = judged here, in the server's own process (a typed action in Mock, or Real
+// offline); 'route' = a hook posted its event to the lab's gateway route (a hook run by hand, or the real agent's hook in Real offline).
+const POLICY_BY = {
+  table: { product: 'lab rules (recorded table, not Privilege)', lead: "The lab read its recorded table for this agent and action (generated from the lab's own rules)" },
+  rules: { product: 'lab rules (this server, not Privilege)', lead: "The lab judged this action with its own rules, in the server's own process" },
+  route: { product: 'lab rules (this server, not Privilege)', lead: "The lab's gateway route evaluated the hook's event with the lab's own rules" },
+};
+export function policyEvent({ evaluation, agent, kind, by }) {
   const rule = ruleOf(evaluation.reasonCode);
   const why = (evaluation.findings || []).find((f) => f.id === rule)?.label || 'A rule fired';
-  const by = live ? "The lab's gateway route evaluated the hook's event with the lab's own rules" : "The lab read its recorded table for this agent and action (generated from the lab's own rules)";
+  const { product, lead } = POLICY_BY[by];
   const text = {
-    deny: `${by}: deny. ${why} (rule ${rule}).`,
-    ask: `${by}: ask. ${why} (rule ${rule}). That is a hold for the developer, neither allowed nor refused.`,
-    alert: `${by}: alert. ${why} (rule ${rule}). The action proceeds and the audit trail keeps it; an alert is not an approval.`,
-    allow: `${by}: allow. No rule fired for this ${kindName(kind)}.`,
+    deny: `${lead}: deny. ${why} (rule ${rule}).`,
+    ask: `${lead}: ask. ${why} (rule ${rule}). That is a hold for the developer, neither allowed nor refused.`,
+    alert: `${lead}: alert. ${why} (rule ${rule}). The action proceeds and the audit trail keeps it; an alert is not an approval.`,
+    allow: `${lead}: allow. No rule fired for this ${kindName(kind)}.`,
   }[evaluation.decision];
   return {
-    layer: 'privilege', product: live ? 'lab rules (live engine, not Privilege)' : 'lab rules (recorded table, not Privilege)', step: 'policy-check', outcome: VERDICT[evaluation.decision], cause: rule, who: agent,
+    layer: 'privilege', product, step: 'policy-check', outcome: VERDICT[evaluation.decision], cause: rule, who: agent,
     message: text, detail: { decision: evaluation.decision, reasonCode: evaluation.reasonCode, rule, agent, kind },
   };
 }
 
-// What the agent's hook did with the decision. `outcome` is nativeOutcome()'s answer (it says when the hook cannot enforce). Always information: it comes from
-// the same decision as the policy row, so it is never a second allowed or refused.
-export function hookAnswerEvent({ agent, kind, event, outcome, engine, live }) {
+// What the agent's hook does with the decision. `outcome` is nativeOutcome()'s answer (it says when the hook cannot enforce). Always information: it comes from the same decision as
+// the policy row, so it is never a second allowed or refused. `by`: 'table' and 'rules' = the agent is simulated; 'agent' = the real agent's own hook got the answer.
+const SIMULATED_AGENT = 'The agent is simulated: it holds no OBO token and is named by an id the lab chose.';
+const ANSWER_BY = {
+  table: { product: 'lab simulated hook', verb: "read from the lab's recorded table", tail: SIMULATED_AGENT },
+  rules: { product: 'lab simulated hook', verb: 'got, computed by the lab with its own rules (no hook script ran),', tail: SIMULATED_AGENT },
+  agent: { product: 'lab hook script (a real process)', verb: 'got from the lab', tail: 'It holds no OBO token and is named by an id the lab chose.' },
+};
+export function hookAnswerEvent({ agent, kind, event, outcome, engine, by }) {
   const suffix = outcome.unenforceable ? '-unenforceable' : outcome.degraded ? '-degraded' : '';
-  const verb = live ? 'printed (the lab read it when the script exited)' : 'read from the lab\'s recorded table';
+  const { product, verb, tail } = ANSWER_BY[by];
   return {
-    layer: 'agent', product: live ? 'lab hook script (a real process)' : 'lab simulated hook', step: 'hook-answer', outcome: 'info', cause: `native-${outcome.native}${suffix}`, who: agent,
-    message: `${agentName(agent)}'s hook (event ${event}) ${verb} the native answer ${outcome.native} for this ${kindName(kind)}; the lab's rules had said ${engine}.${outcome.note ? ` ${outcome.note}` : ''} The agent is simulated: it holds no OBO token and is named by an id the lab chose.`,
+    layer: 'agent', product, step: 'hook-answer', outcome: 'info', cause: `native-${outcome.native}${suffix}`, who: agent,
+    message: `${agentName(agent)}'s hook (event ${event}) ${verb} the native answer ${outcome.native} for this ${kindName(kind)}; the lab's rules had said ${engine}.${outcome.note ? ` ${outcome.note}` : ''} ${tail}`,
     detail: { agent, kind, event, engine, native: outcome.native, ...(outcome.unenforceable ? { unenforceable: true } : {}), ...(outcome.degraded ? { degraded: true } : {}) },
   };
 }
 
 // The gateway was not reached: the hook's own failure policy. A refusal here is the lab's own stop (`blocked`); letting the action proceed is no decision about it.
 // `status` is set when the gateway ANSWERED with HTTP 401, 403 or 5xx and gave no verdict: then the text says so, and never says unreachable.
-export function failurePolicyEvent({ agent, kind, failClosed, refused, live, status }) {
+export function failurePolicyEvent({ agent, kind, failClosed, refused, status }) {
   const cause = refused ? 'fail-closed-stop' : failClosed ? 'fail-closed-cannot-stop' : 'fail-open-proceeds';
-  const basis = live ? 'The hook script (the lab read this when the script exited)' : 'The lab';
-  const reached = status ? `${basis} got HTTP ${status} from the gateway, which gave no verdict` : `${basis} could not reach the gateway`;
+  const reached = status ? `The lab got HTTP ${status} from the gateway, which gave no verdict` : 'The lab could not reach the gateway';
   return {
-    layer: 'agent', product: live ? 'lab hook script (a real process)' : 'lab simulated hook', step: 'failure-policy', outcome: refused ? 'blocked' : 'info', cause, who: agent,
+    layer: 'agent', product: 'lab simulated hook', step: 'failure-policy', outcome: refused ? 'blocked' : 'info', cause, who: agent,
     message: refused
       ? `${reached} and FailClosed is on, so ${status ? "the lab's own failure policy" : 'the hook'} refused this ${kindName(kind)} in ${agentName(agent)}'s own shape. That is the lab's own stop, not a gateway decision.`
       : `${reached}. ${failClosed ? `FailClosed is on, but ${agentName(agent)}'s hook for this event cannot refuse` : 'FailClosed is off'}, so the action proceeds and the lab records a gap. No decision was made about the action.`,
@@ -136,7 +146,6 @@ export function replyEvent({ sent, agent }) {
     : done('privilege', 'info', 'not-completed', `The gateway answered ${CALL} with a task that is not completed yet, so there is no verdict to count as a pass.`, { state });
 }
 
-export const NO_REPLY_NOTE_LIVE = 'The hook script tried the gateway and got no reply (the lab points it at a loopback port nothing listens on), so there is no gateway row and no pass. What the hook then did by its failure policy is the agent row.';
 export const NO_REPLY_NOTE = 'The lab got no reply from the gateway (it did not connect, it timed out or the connection dropped), so there is no row and no pass. The hook\'s failure policy (the lab\'s own code) is on the Gateway down tab and in the stdout lines, not a row here.';
 
 // ---- Stdout lines ----------------------------------------------------------------------------------------------------------------------------
@@ -148,20 +157,20 @@ export function decisionLine(ev, at, runId, mode) {
 // ---- The run log -----------------------------------------------------------------------------------------------------------------------------
 // A handle that does nothing, for a recorder that could not start: the evaluation answers as it always did. `began: true` with no `runId` is the answer's way of
 // saying the evaluation ran and no record was kept; `began: false` is only for an action that never reached the engine.
-export const NO_RUN = { event() {}, reply() {}, noReply() {}, expectHook() {}, abandon() {}, close: () => ({ runId: null, began: true, mode: null }) };
+export const NO_RUN = { event() {}, reply() {}, noReply() {}, setLabel() {}, abandon() {}, close: () => ({ runId: null, began: true, mode: null }) };
 
 export function createRunLog({ write = (line) => process.stdout.write(`${line}\n`), clock = () => Date.now(), workspaces } = {}) {
   const part = crypto.randomBytes(3).toString('hex'); // so an id never repeats after a restart, and the counter never repeats across workspaces or a Reset
   let made = 0;
-  const waiting = new Map(); // `${workspace}|${trace id}` -> the open run whose hook script is about to post its event
   const stamp = () => iso(clock());
-  const keyOf = (ws, traceId) => `${ws}|${traceId}`;
+  // An offline run's lines say mode=offline, so a line can never be read as a gateway's answer.
+  const lineMode = (run) => (run.offline ? 'offline' : run.mode);
   // Store the event, then write its line. Every caller is its own `safely`, and the write is the last thing done, so a write that throws loses that one line only.
   const add = (run, ev, reply) => {
     const at = stamp();
     const e = { ...ev, at, reply, seq: run.events.length };
     run.events.push(e);
-    write(decisionLine(e, at, run.id, run.mode));
+    write(decisionLine(e, at, run.id, lineMode(run)));
   };
 
   // The lab turned a request away before anything was evaluated (a body, mode, config or agent it does not take): its own stop, one line, no run. The code is
@@ -170,44 +179,36 @@ export function createRunLog({ write = (line) => process.stdout.write(`${line}\n
 
   return {
     turnedAway,
-    // The gateway's decision for an event the hook script posted: it joins the run that is waiting for THAT trace id, once. A post nobody is waiting for
-    // (the hook run by hand, or a second post) is still a decision the lab made: one line, no run.
-    hookDecision(ws, traceId, ev) {
-      safely('hook-decision', () => {
-        const run = waiting.get(keyOf(ws, traceId));
-        if (run && !run.hooked) { run.hooked = true; add(run, ev, false); return; }
-        write(decisionLine(ev, stamp(), '-', 'live'));
-      });
-    },
+    // The decision for an event a hook posted to the lab's gateway route (a hook run by hand): the lab made it, one line, no run.
+    hookDecision(ev, mode) { safely('hook-decision', () => write(decisionLine(ev, stamp(), '-', mode))); },
     // Begin a run for one evaluation. Nothing is written until its first event, so a request that fails validation begins nothing.
-    open({ ws, mode }) {
-      const run = safely('open', () => ({ id: `ev-${part}-${++made}`, ws, mode, startedAt: stamp(), endedAt: null, events: [], notes: [], hooked: false }));
+    // `offline` marks a Real run answered by this lab's rules; `label` is the sentence kept with its record (Real only).
+    open({ ws, mode, offline = false, label = null }) {
+      const run = safely('open', () => ({ id: `ev-${part}-${++made}`, ws, mode, offline: mode === 'real' && offline, label, startedAt: stamp(), endedAt: null, events: [], notes: [] }));
       if (!run) return NO_RUN;
-      const mine = [];
-      const forget = () => { for (const k of mine) waiting.delete(k); };
+      const answer = (runId, began) => ({ runId, began, mode, ...(run.offline ? { offline: true } : {}) });
       return {
         event: (ev) => safely('event', () => add(run, ev, false)),
         reply: (ev) => safely('reply', () => add(run, ev, true)),
         // A call that got no reply is a line and a note on the lanes, never a row.
-        noReply: (ev, note) => safely('no-reply', () => { run.notes.push(note); write(decisionLine({ ...ev, noReply: true }, stamp(), run.id, run.mode)); }),
-        expectHook: (traceId) => safely('expect-hook', () => { const k = keyOf(ws, traceId); waiting.set(k, run); mine.push(k); }),
+        noReply: (ev, note) => safely('no-reply', () => { run.notes.push(note); write(decisionLine({ ...ev, noReply: true }, stamp(), run.id, lineMode(run))); }),
+        // What the record says decided this run, once the outcome is known.
+        setLabel: (text) => { run.label = text; },
         // The evaluation ended in an error answer. A run that never got as far as an event is the lab turning the request away (one run=- line). A run that began
         // keeps what it wrote: its stdout lines carry its id and the error answer carries none, so the record route must still find it.
         abandon: (code) => {
-          forget();
           if (run.events.length === 0 && run.notes.length === 0) { if (code) turnedAway(code); return; }
           run.endedAt = stamp();
           safely('abandon', () => workspaces.addRun(ws, run));
         },
         // The run ends when its answer is built: it is stored then, so an open run is never in the list and never pushed out of it.
         close() {
-          forget();
           return safely('close', () => {
             run.endedAt = stamp();
             const began = run.events.length > 0 || run.notes.length > 0;
             if (began) workspaces.addRun(ws, run);
-            return { runId: began ? run.id : null, began, mode };
-          }) ?? { runId: null, began: true, mode };
+            return answer(began ? run.id : null, began);
+          }) ?? answer(null, true);
         },
       };
     },
@@ -222,9 +223,9 @@ const WHY = {
     privilege: 'The gateway was not reached, so the lab\'s rules made no decision about this action.',
     gateway: 'In Mock nothing is sent to a gateway: the lab reads its recorded table (or applies its own failure policy), so no gateway took part.',
   },
-  live: {
-    privilege: 'The gateway was not reached, so the lab\'s rules made no decision about this action.',
-    gateway: 'In Live the gateway is a route of the lab\'s own process: it carries the hook\'s event and the decision is shown under Privilege, so the call is not a separate decision. A hook call that got no reply (the Gateway down tab) is no row and no pass.',
+  offline: {
+    privilege: 'The lab\'s rules made no decision about this action.',
+    gateway: "not called: offline. No AI Gateway is set, so this lab's own rules answer the hook, in the server's own process.",
   },
   real: {
     person: 'The lab has no sign-in. The developer it passes in the call\'s metadata is a MOCK certificate subject, simulated even in Real, and the gateway does not verify it: nothing here is a person\'s sign-in.',
@@ -242,18 +243,18 @@ function inEventOrder(rec) {
   return { ...rec, rows: [...stamped.map(clean), ...rec.rows.filter((r) => r.at === null)] };
 }
 
-// The record of one stored run. Mock and Live are `simulated` rows (the lab's engine computed them); Real is `response` rows (what the lab received).
+// The record of one stored run. Mock and Real offline are `simulated` rows (the lab's own rules computed them); Real with a gateway is `response` rows (what the lab received).
 export async function runRecord(run, { clock = Date.now } = {}) {
-  const real = run.mode === 'real';
-  const events = run.events.filter((e) => e.reply === real); // the lab's own computations in Real (the failure policy) are stdout lines, not rows
-  const why = WHY[real ? 'real' : run.mode];
+  const gateway = run.mode === 'real' && !run.offline;
+  const events = run.events.filter((e) => e.reply === gateway); // beside a gateway reply, the lab's own computations (the failure policy) are stdout lines, not rows
+  const why = WHY[gateway ? 'real' : run.offline ? 'offline' : 'mock'];
   const rec = await createRunObservability({ clock }).collectRun({
-    runId: run.id, startedAt: run.startedAt, endedAt: run.endedAt, source: real ? 'real' : 'mock',
+    runId: run.id, startedAt: run.startedAt, endedAt: run.endedAt, source: gateway ? 'real' : 'mock',
     layers: LAYERS.map((layer) => {
       const rows = events.filter((e) => e.layer === layer).map(rowOf);
       const noReply = run.notes.length > 0 && (layer === 'privilege' || layer === 'gateway');
-      return { layer, products: [], reason: noReply ? run.notes.join(' ') : (WHY[layer] ?? why[layer]), ...(real ? { responses: rows } : { simulated: rows }) };
+      return { layer, products: [], reason: noReply ? run.notes.join(' ') : (why[layer] ?? WHY[layer]), ...(gateway ? { responses: rows } : { simulated: rows }) };
     }),
   }); // no correlation: this lab reads no logs, so nothing is matched and no id is declared; names stay readable
-  return inEventOrder(rec);
+  return { ...inEventOrder(rec), ...(run.label ? { label: run.label } : {}) };
 }

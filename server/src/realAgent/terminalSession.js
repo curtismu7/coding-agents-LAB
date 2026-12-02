@@ -20,6 +20,7 @@ import { DECIDING_EVENT, buildScenario } from './scenarios.js';
 import { Screen } from './screen.js';
 import { scrubDeep } from './scrub.js';
 import { listenAll } from './wait.js';
+import { OFFLINE_LABEL, UNDECIDED_LABEL, decisionLabel, realNotConfiguredReason, realStateOf } from '../aiguard.js';
 import { FINAL_SENTENCE, createStubModel } from './stubModel.js';
 import { createTripwire } from './tripwire.js';
 
@@ -122,13 +123,19 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
     return { ...base, ...host, terminal: usable, ...(usable ? {} : { reason: 'no_python3', hint: 'The real terminal needs python3 on the host (its standard library pty). Install python3, then restart the lab.' }) };
   }
 
-  const view = (s) => ({ id: s.id, scenario: s.scenario, mode: s.mode, state: s.state, source: s.source, version: s.version, rows: s.rows, cols: s.cols, startedAt: s.startedAt });
+  const view = (s) => ({ id: s.id, scenario: s.scenario, mode: s.mode, realState: s.realState, label: s.label, state: s.state, source: s.source, version: s.version, rows: s.rows, cols: s.cols, startedAt: s.startedAt });
 
   const starts = new Set(); // terminal starts still in their awaits: a shutdown waits for them (and they refuse to spawn once it has begun)
   const start = (args) => { const p = startInner(args); starts.add(p); p.then(() => starts.delete(p), () => starts.delete(p)); return p; };
 
-  async function startInner({ scenario, vertical, cast, mode, ws, config, cols = COLS, rows = ROWS }) {
+  // Who answers the hook is read from the settings here, once, before anything starts (the same rule as the headless runner).
+  async function startInner({ scenario, vertical, cast, ws, config, cols = COLS, rows = ROWS }) {
     const epoch0 = runner.epoch();
+    const mode = 'real';
+    const cfg = aiGuard?.();
+    const realState = realStateOf(cfg);
+    if (realState === 'blocked') return { refused: { status: 409, error: 'real_not_available', detail: realNotConfiguredReason(cfg) } };
+    const offline = realState === 'offline';
     const bin = resolveClaude(env); const python = resolvePython(env);
     if (!bin) return { refused: { status: 409, error: 'agent_not_installed', hint: INSTALL_HINT } };
     if (runner.startBlocked(epoch0)) return { refused: { status: 409, error: runner.startBlocked(epoch0) } };
@@ -155,7 +162,7 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
     let tick = null; let hard = null; let finishFn = null;
     try {
       rd = createRunDir();
-      obs = safely('open', () => runLog.open({ ws, mode })) ?? { event() {}, reply() {}, noReply() {}, abandon() {}, close: () => ({ runId: null, began: true, mode }) };
+      obs = safely('open', () => runLog.open({ ws, mode, offline })) ?? { event() {}, reply() {}, noReply() {}, setLabel() {}, abandon() {}, close: () => ({ runId: null, began: true, mode }) };
       tripwire = createTripwire();
       const version = await claudeVersion(bin);
       if (!version) { obs.abandon('no_version'); await cleanup(); return { refused: { status: 409, error: 'no_version', hint: NO_VERSION_HINT } }; }
@@ -165,13 +172,13 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
       const covered = isCovered(config, AGENT_ID);
       const stub = createStubModel({ toolUse: sc.toolUse });
       const s = {
-        id: `rt-${crypto.randomBytes(8).toString('hex')}`, runDir: rd.dir, ws, scenario, mode, version, state: 'starting', source: mode === 'real' ? 'AI Gateway' : 'lab rules', startedAt: Date.now(),
+        id: `rt-${crypto.randomBytes(8).toString('hex')}`, runDir: rd.dir, ws, scenario, mode, realState, label: decisionLabel(realState), version, state: 'starting', source: offline ? 'lab rules' : 'AI Gateway', startedAt: Date.now(),
         cols, rows, chunks: [], bytes: 0, subs: new Set(), decisions: [], result: null, screen: new Screen(rows, cols), asking: false, stopRequested: false,
       };
       const emit = (event, data) => { const line = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const r of s.subs) { try { r.write(line); } catch { /* closed */ } } };
       s.emit = emit;
       const decision = createDecisionGateway({
-        mode, cast, ws, workspaces, run: obs, failClosed: !!config.FailClosed, cfg: aiGuard?.(), fetchFn, ...(gatewayTimeoutMs ? { gatewayTimeoutMs } : {}),
+        offline, cast, ws, workspaces, run: obs, failClosed: !!config.FailClosed, cfg, fetchFn, ...(gatewayTimeoutMs ? { gatewayTimeoutMs } : {}),
         onEvent: (ev) => { s.decisions.push(ev); emit('hook', scrubDeep(maskDeep({ hookEvent: ev.hookEvent, tool: ev.tool, request: ev.request, response: ev.response }), rd.dir)); },
       });
       const [stubPort, gwPort, tripPort] = await listenAll(servers, [stub.server, decision.server, tripwire.server]); // all registered first: a failed listen leaks none of them
@@ -219,8 +226,11 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
           const key = events.find((e) => e.hookEvent === DECIDING_EVENT[scenario]) ?? null; const row = key?.response;
           const screenText = s.screen.all();
           s.asking = false;
+          const label = row?.label ?? (offline ? OFFLINE_LABEL : UNDECIDED_LABEL);
+          s.label = label;
+          obs.setLabel?.(label);
           result = scrubDeep(maskDeep({
-            agent: AGENT_ID, agentName: 'Claude Code', real: true, version, mode, scenario, vertical, ended, covered, source: s.source, via: 'terminal',
+            agent: AGENT_ID, agentName: 'Claude Code', real: true, version, mode, realState, label, scenario, vertical, ended, covered, source: s.source, via: 'terminal',
             decision: row ? { hookEvent: key.hookEvent, tool: key.tool, decision: row.decision, reasonCode: row.reasonCode, reason: row.reason, findings: row.findings ?? [], decidedBy: row.decidedBy, outcome: row.outcome, native: row.native, source: row.source ?? 'lab rules' } : null,
             hookEvents: events, screenText: screenText.split('\n').slice(-60).join('\n'),
             agentSaid: { finalSentence: screenText.includes(FINAL_SENTENCE), blockedByHook: /operation blocked by hook/i.test(screenText), interrupted: /Interrupted/.test(screenText) },
@@ -229,7 +239,7 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
           }), rd.dir);
         } catch {
           // Building the answer failed: the run still ends, with a fixed answer, and the agent, the folder and the run slot are still cleaned up below.
-          result = { agent: AGENT_ID, real: true, mode, scenario, ended: 'internal_error', error: 'internal', hookEvents: [], decision: null, tripwire: { nonLoopback: 0, sampler: 'unavailable' }, stubRequests: 0 };
+          result = { agent: AGENT_ID, real: true, mode, realState, label: s.label, scenario, ended: 'internal_error', error: 'internal', hookEvents: [], decision: null, tripwire: { nonLoopback: 0, sampler: 'unavailable' }, stubRequests: 0 };
         } finally {
           try { await cleanup(); } catch { /* cleanup frees the slot in its own finally */ }
         }

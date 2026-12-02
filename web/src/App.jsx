@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import TopMenu, { applyFontSize } from "./top-menu/TopMenu";
 import ShelfLink from "./components/ShelfLink";
 import VerifyMark from "./components/VerifyMark.jsx";
@@ -25,13 +25,19 @@ export const TABS = [
   { id: "talk", label: "Talk track" },
 ];
 // The banner is never blank and never claims one mode before it knows: until the story answers it says both, honestly.
-const TAIL = "Broader product claims remain Ping release claims, UNVERIFIED on our tenant (release 2026-11-02). Vendor docs, lab simulation and six scoped gateway block observations are separate evidence. On every tab except Real agent, agents, identity and original tool actions stay simulated, and no person's own agent configuration is written. One exception: on the Real agent tab Claude Code itself runs for real (the actual claude program, in a throwaway folder under the OS temp directory that is deleted afterwards, with a scripted local model, its scripted tool calls really running inside that folder when the hook lets them, nothing leaving this machine except, in Real mode, the one AI Gateway call the lab's server makes for its hook decisions). Everything else stays simulated.";
-export const BANNER_UNKNOWN = `SIMULATED, MOCK, LIVE or REAL mode. ${TAIL}`;
+const TAIL = "Broader product claims remain Ping release claims, UNVERIFIED on our tenant (release 2026-11-02). Vendor docs, lab simulation and six scoped gateway block observations are separate evidence. On every tab except Real agent, agents, identity and original tool actions stay simulated, and no person's own agent configuration is written. One exception: on the Real agent tab Claude Code itself runs for real (the actual claude program, in a throwaway folder under the OS temp directory that is deleted afterwards, with a scripted local model, its scripted tool calls really running inside that folder when the hook lets them, nothing leaving this machine except, in Real with an AI Gateway set, the one AI Gateway call the lab's server makes for its hook decisions). Everything else stays simulated.";
+export const BANNER_UNKNOWN = `SIMULATED, MOCK or REAL mode. ${TAIL}`;
 const PRESENTER_TALK = { agents: ["say-first", "managed", "emulation"], evaluate: ["native", "secrets", "identity"], "real-agent": ["native", "fail"], gateway: ["fail"], provenance: ["provenance"], config: ["managed", "triton"], diagram: ["why-hook"] };
-const MODE_KEY = "ca.mode";
+// The page keeps no mode of its own: the header shows what the server runs. The key below is only read to notice a browser that saved the removed third mode.
+const OLD_MODE_KEY = "ca.mode";
+export const SAVED_LIVE_NOTE = "This browser had the old Live mode saved. The Live mode is gone, so the page opened in Mock.";
+export const SYNC_MS = 4000; // how often the page asks the server which mode it runs (another tab, or new settings, may have switched it)
+// The two states of Real, in the words every Real result carries (the server's own labels).
+const REAL_STATE_LINE = { gateway: "Decided by your AI Gateway", offline: "Offline: decided by this lab's rules, not your AI Gateway" };
+const MODE_WORD = { mock: "Mock", real: "Real" };
 
 const tabFromHash = () => { const h = window.location.hash.replace("#", ""); return TABS.some((t) => t.id === h) ? h : "agents"; };
-const savedMode = () => { try { const m = window.localStorage.getItem(MODE_KEY); return m === "live" || m === "mock" || m === "real" ? m : null; } catch { return null; } };
+const savedOldLive = () => { try { return window.localStorage.getItem(OLD_MODE_KEY) === "live"; } catch { return false; } };
 
 const THEME_KEY = "codingagents.theme";
 const FONT_KEY = "codingagents.font";
@@ -57,8 +63,11 @@ export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [resetSignal, setResetSignal] = useState(0);
   const [resetMsg, setResetMsg] = useState("");
-  const [realAvailable, setRealAvailable] = useState(false);
+  const [real, setReal] = useState({ state: null, available: false, reason: "" }); // which state Real is in, from the server's settings
   const [modeNote, setModeNote] = useState("");
+  const [savedLive] = useState(savedOldLive);
+  const shown = useRef(null); // what the page shows now, for the sync to compare with
+  const switching = useRef(false);
   const [theme, setTheme] = useState(initialTheme);
   const [fontStep, setFontStep] = useState(initialFont);
   const pickTheme = (next) => {
@@ -69,21 +78,46 @@ export default function App() {
   useEffect(() => { if (theme === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme; }, [theme]);
   useEffect(() => { applyFontSize(fontStep); try { localStorage.setItem(FONT_KEY, fontStep); } catch { /* not remembered */ } }, [fontStep]);
 
-  // A saved mode is a wish, not a fact. "live" opens Mock: until 2026-12-01 the header's Real button saved that word, so it does not say what the
-  // visitor chose. "real" opens Real only while the AI Gateway settings are there.
-  useEffect(() => {
-    const open = (i) => {
-      const saved = savedMode();
-      const want = saved === "live" || (saved === "real" && !i?.realAvailable) ? "mock" : saved || i?.mode || "mock";
-      setModeState((m) => m || want);
-      if (saved === "live") setModeNote("This browser had the old Live mode saved. The page opened in Mock.");
-      else if (saved === "real" && want === "mock") setModeNote("Real is not configured on this server (or the server did not answer), so the page opened in Mock.");
-      setRealAvailable(i?.realAvailable === true);
-    };
-    getJson("/api/info").then(open, () => open(null));
+  // The server's view of itself is the only source of the mode and of Real's state.
+  const adopt = useCallback((view) => {
+    const next = { mode: view?.source === "real" ? "real" : "mock", state: view?.realState ?? null };
+    shown.current = next;
+    setModeState(next.mode);
+    setReal({ state: next.state, available: view?.realAvailable === true, reason: view?.realReason || "" });
   }, []);
-  // Rule 19: Real is disabled with the server's reason while the AI Gateway settings are incomplete.
-  const realWhy = "Real mode is not configured: set CODING_AGENTS_LAB_AIGATEWAY_URL (or CENTRAL_AGENT_A2A_URL) and its bearer in the shared settings file and restart the lab. The bearer is never shown.";
+  useEffect(() => {
+    const open = async () => {
+      let info = await getJson("/api/info").catch(() => null);
+      let note = info?.note || "";
+      if (savedLive) {
+        // The old saved word may have come from Live or from the old Real button: either way it opens Mock, on the server too, so the header and the server agree.
+        if (info && info.source !== "mock") { const r = await setMode("mock").catch(() => null); if (r?.ok) info = { ...info, ...r.body }; }
+        note = !info || info.source === "mock" ? SAVED_LIVE_NOTE : "The Live mode is gone. The server could not be switched to Mock, so the header shows what it runs.";
+      }
+      try { window.localStorage.removeItem(OLD_MODE_KEY); } catch { /* storage blocked */ }
+      if (!info) note = note || "The server did not answer, so the page opened in Mock.";
+      adopt(info);
+      setModeNote(note);
+    };
+    open();
+  }, [adopt, savedLive]);
+  // Another tab, or new settings after a restart, can change what the server runs: ask again on a timer and whenever the page is looked at.
+  const sync = useCallback(async () => {
+    if (!shown.current || switching.current) return;
+    const view = await getJson("/api/mode").catch(() => null);
+    if (!view || switching.current) return;
+    const before = shown.current;
+    if (view.source !== before.mode) setModeNote(`The server is now in ${MODE_WORD[view.source] || "Mock"}: it was switched elsewhere, or its settings changed.`);
+    else if (view.source === "real" && view.realState !== before.state) setModeNote("The lab's Real settings changed.");
+    adopt(view);
+  }, [adopt]);
+  useEffect(() => {
+    const look = () => { if (document.visibilityState !== "hidden") sync(); };
+    const timer = window.setInterval(look, SYNC_MS);
+    window.addEventListener("focus", look);
+    document.addEventListener("visibilitychange", look);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", look); document.removeEventListener("visibilitychange", look); };
+  }, [sync]);
   useEffect(() => {
     getJson(`/api/story?vertical=${encodeURIComponent(vertical)}`).then((j) => { setStory(j); setConfig((c) => c || structuredClone(j.defaultConfig)); setError(null); }, (e) => setError(e.message));
   }, [vertical]);
@@ -92,16 +126,17 @@ export default function App() {
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
   }, []);
-  const applyMode = (m) => { setModeState(m); setModeNote(""); try { window.localStorage.setItem(MODE_KEY, m); } catch { /* storage blocked */ } };
-  // Rule 19: the Mock/Real toggle POSTs the source to the server's runtime mode, then reloads the story data.
-  // A refusal (Real without the AI Gateway settings, the 409 body) is data, not an exception; it is shown as an error.
+  // Rule 19: the Mock/Real toggle POSTs the source to the server's runtime mode, and the page shows what the server answers. A refusal (Real with only one gateway setting) is a
+  // note beside the mode, not an error: the page stays as it is, in the mode the server runs.
   const switchSource = useCallback(async (source) => {
     if (source === mode) return;
-    const r = await setMode(source);
-    if (!r.ok) { setError(r.body?.message || r.body?.detail || `Could not switch to ${source}.`); return; }
-    applyMode(source); // the header's word is the engine's word: Real is the AI Gateway, never the local engine ("live")
-    setRealAvailable(r.body?.realAvailable === true);
-  }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
+    switching.current = true;
+    const r = await setMode(source).catch(() => null);
+    switching.current = false;
+    if (!r?.ok) { setModeNote(r?.body?.message || r?.body?.detail || `Could not switch to ${MODE_WORD[source] || source}. The page stays in the mode the server runs.`); sync(); return; }
+    setModeNote("");
+    adopt(r.body);
+  }, [mode, adopt, sync]);
   const select = (id) => { setTab(id); try { window.history.replaceState(null, "", `#${id}`); } catch { /* ignore */ } };
 
   useEffect(() => {
@@ -121,7 +156,8 @@ export default function App() {
     setResetMsg(ok ? "Reset: your workspace's audit trail, recorded gaps and run records are cleared, the config is back to default and the diagram is back in place." : "Reset failed on the server; the view was reset.");
   }, [story]);
 
-  const banner = story && mode ? story.banner[mode] : BANNER_UNKNOWN;
+  const offline = mode === "real" && real.state === "offline";
+  const banner = story && mode ? story.banner[offline ? "offline" : mode] : BANNER_UNKNOWN;
   const ready = story && mode && config;
   return (
     <div className={`app${presenter ? " app--presenter" : ""}`}>
@@ -129,7 +165,7 @@ export default function App() {
         <span className="shell-brand">
           <span className="shell-logo" aria-hidden="true">CA</span>
           <h1>Coding Agents LAB</h1>
-          <span className={`shell-badge${mode === "real" ? " shell-badge--real" : ""}`} data-testid="mode">Mode: {mode || "..."}{mode === "real" ? " (live AI Guard)" : mode === "live" ? " (local engine, loopback)" : mode === "mock" ? " (tables)" : ""}</span>
+          <span className={`shell-badge${mode === "real" ? " shell-badge--real" : ""}`} data-testid="mode">Mode: {mode || "..."}{offline ? " (offline: lab rules)" : mode === "real" ? " (your AI Gateway)" : mode === "mock" ? " (tables)" : ""}</span>
         </span>
         <nav className="shell-nav" aria-label="Lab sections">
           {TABS.map((t) => (
@@ -138,7 +174,7 @@ export default function App() {
           ))}
         </nav>
         <TopMenu
-          mode={{ value: mode === "real" ? "real" : "mock", onChange: switchSource, realAvailable, realHint: realWhy }}
+          mode={{ value: mode === "real" ? "real" : "mock", onChange: switchSource, realAvailable: real.available, realHint: real.reason || undefined }}
           vertical={{ value: vertical, onChange: setVertical, options: story ? story.verticals : ["airlines"] }}
           theme={{ value: theme, onChange: pickTheme }}
           fontSize={{ value: fontStep, onChange: setFontStep }}
@@ -152,7 +188,8 @@ export default function App() {
         </TopMenu>
       </header>
       <main className="page">
-        <p className="banner" role="status" data-state={mode === "live" || mode === "real" ? "live" : "mock"} data-testid="banner">{banner}</p>
+        <p className="banner" role="status" data-state={mode === "real" ? "live" : "mock"} data-testid="banner">{banner}</p>
+        {mode === "real" && REAL_STATE_LINE[real.state] && <p className="run-label" role="status" data-testid="real-state">{REAL_STATE_LINE[real.state]}</p>}
         {modeNote && <p className="muted" role="status" data-testid="mode-note">{modeNote}</p>}
         {error && <p className="app-error" role="alert">Could not load the lab ({error}). Is the server running?</p>}
         <p className="sr-only" role="status" aria-live="polite">{resetMsg}</p>
@@ -166,9 +203,9 @@ export default function App() {
                 </aside>
               )}
               {tab === "agents" && <AgentsTab story={story} />}
-              {tab === "evaluate" && <EvaluateTab key={vertical} story={story} mode={mode} config={config} resetSignal={resetSignal} onRun={setLastRun} />}
-              {tab === "real-agent" && <RealAgentTab key={vertical} story={story} mode={mode} config={config} realAvailable={realAvailable || mode === "real"} resetSignal={resetSignal} />}
-              {tab === "gateway" && <GatewayTab key={vertical} story={story} mode={mode} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
+              {tab === "evaluate" && <EvaluateTab key={vertical} story={story} mode={mode} realState={real.state} config={config} resetSignal={resetSignal} onRun={setLastRun} onStale={sync} />}
+              {tab === "real-agent" && <RealAgentTab key={vertical} story={story} mode={mode} realState={real.state} realReason={real.reason} config={config} resetSignal={resetSignal} onStale={sync} />}
+              {tab === "gateway" && <GatewayTab key={vertical} story={story} mode={mode} realState={real.state} config={config} setConfig={setConfig} resetSignal={resetSignal} onStale={sync} />}
               {tab === "provenance" && <ProvenanceTab key={vertical} story={story} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
               {tab === "config" && <ConfigTab story={story} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
               {tab === "diagram" && <DiagramTab vertical={vertical} resetSignal={resetSignal} run={lastRun} />}

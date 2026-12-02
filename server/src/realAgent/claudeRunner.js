@@ -19,6 +19,7 @@ import { DECIDING_EVENT, buildScenario } from './scenarios.js';
 import { FINAL_SENTENCE, createStubModel } from './stubModel.js';
 import { createTripwire } from './tripwire.js';
 import { DEAD_GATEWAY } from '../live.js';
+import { OFFLINE_LABEL, UNDECIDED_LABEL, decisionLabel, realNotConfiguredReason, realStateOf } from '../aiguard.js';
 import { safely } from '../runObs.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -183,8 +184,14 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
   }
 
   // Returns a result object. Throws nothing the route has to know except through the returned `refused`.
-  async function runInner({ scenario, vertical, cast, mode, ws, config, down = false }) {
+  // Who answers the hook is read from the settings here, once, before anything starts: no caller can ask for the lab's rules while a gateway is configured.
+  async function runInner({ scenario, vertical, cast, ws, config, down = false }) {
     const epoch0 = epoch;
+    const mode = 'real';
+    const cfg = aiGuard?.();
+    const state = realStateOf(cfg);
+    if (state === 'blocked') return { refused: { status: 409, error: 'real_not_available', detail: realNotConfiguredReason(cfg) } };
+    const offline = state === 'offline';
     const bin = resolveClaude(env);
     if (!bin) return { refused: { status: 409, error: 'agent_not_installed', hint: INSTALL_HINT } };
     if (startBlocked(epoch0)) return { refused: { status: 409, error: startBlocked(epoch0) } };
@@ -196,7 +203,7 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
     let child = null; let timedOut = false; let ended = 'completed';
     try {
       rd = createRunDir(); liveDirs.add(rd);
-      obs = safely('open', () => runLog.open({ ws, mode })) ?? { event() {}, reply() {}, noReply() {}, abandon() {}, close: () => ({ runId: null, began: true, mode }) };
+      obs = safely('open', () => runLog.open({ ws, mode, offline })) ?? { event() {}, reply() {}, noReply() {}, setLabel() {}, abandon() {}, close: () => ({ runId: null, began: true, mode }) };
       tripwire = createTripwire();
       const version = await claudeVersion(bin);
       if (!version) { obs.abandon('no_version'); return { refused: { status: 409, error: 'no_version', hint: NO_VERSION_HINT } }; } // could not read it at all: not the same as out of range
@@ -206,7 +213,7 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
       const covered = isCovered(config, AGENT_ID);
       const failClosed = !!config.FailClosed;
       const stub = createStubModel({ toolUse: sc.toolUse });
-      const decision = createDecisionGateway({ mode, cast, ws, workspaces, run: obs, failClosed, cfg: aiGuard?.(), fetchFn });
+      const decision = createDecisionGateway({ offline, cast, ws, workspaces, run: obs, failClosed, cfg, fetchFn });
       const [stubPort, gwPort, tripPort] = await listenAll(servers, [stub.server, decision.server, tripwire.server]); // all registered first: a failed listen leaks none of them
 
       const gateway = down ? DEAD_GATEWAY : `http://127.0.0.1:${gwPort}/`;
@@ -254,8 +261,8 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
         const u = unreachableOutcome(AGENT_ID, sc.kind, failClosed);
         const who = identityFrom(mockCertSubject(cast));
         gap = { agent: AGENT_ID, kind: sc.kind, identity: who.identity, device: who.device, failClosed, outcome: u.refused ? 'refused' : 'proceeded', reasonCode: u.reasonCode, reason: u.reason, summary: summarize(sc.kind === 'prompt' ? { kind: 'prompt', text: '(scripted prompt)' } : { kind: 'shell', command: '(scripted step)' }) };
-        if (hookFired > 0) workspaces.addGap(ws, { ...gap, scenario, mode });
-        const response = { handled: true, kind: sc.kind, native: respond(AGENT_ID, sc.kind, u.native, u.reason), decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy: 'the hook\'s failure policy (the gateway was not reached)', outcome: { native: u.native, covered: true, refused: u.refused }, source: 'lab failure policy', gap };
+        if (hookFired > 0) workspaces.addGap(ws, { ...gap, scenario, mode: offline ? 'offline' : mode });
+        const response = { handled: true, kind: sc.kind, native: respond(AGENT_ID, sc.kind, u.native, u.reason), decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy: 'the hook\'s failure policy (the gateway was not reached)', label: decisionLabel(state, { notCalled: true }), outcome: { native: u.native, covered: true, refused: u.refused }, source: 'lab failure policy', gap };
         decisionEvents = hookResponses.map((e) => ({ hookEvent: e.hook_event ?? null, tool: String(e.hook_name || '').split(':')[1] ?? null, request: null, response: { ...response, hookOutput: trimText(e.output, 300) } }));
         key = decisionEvents.find((d) => d.hookEvent === deciding) ?? decisionEvents[0] ?? null; // a refusal at an earlier event ends the run before the deciding one
       }
@@ -267,10 +274,13 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
       else if (exit.code !== 0 && !resultEvent) ended = 'agent_exited'; // it died without finishing
       else if (covered && hookFired === 0) ended = 'agent_incompatible'; // the agent never called the hook: version drift or a refused protocol
       const row = stoppedByShutdown ? undefined : key?.response;
+      // What decided THIS run, from this run's own state and outcome: kept with its answer and its record, never recomputed later.
+      const label = row?.label ?? (offline ? OFFLINE_LABEL : UNDECIDED_LABEL);
+      obs.setLabel?.(label);
       return {
         result: scrubDeep({
-          agent: AGENT_ID, agentName: 'Claude Code', real: true, version, tested: true, mode, scenario, vertical, ended, covered, down: !!down, failClosed,
-          source: mode === 'real' ? 'AI Gateway' : 'lab rules',
+          agent: AGENT_ID, agentName: 'Claude Code', real: true, version, tested: true, mode, realState: state, label, scenario, vertical, ended, covered, down: !!down, failClosed,
+          source: offline ? 'lab rules' : 'AI Gateway',
           decision: row ? { hookEvent: key.hookEvent, tool: key.tool, decision: row.decision, reasonCode: row.reasonCode, reason: row.reason, findings: row.findings ?? [], decidedBy: row.decidedBy, outcome: row.outcome, native: row.native, source: row.source ?? 'lab rules' } : null,
           hookEvents: decisionEvents,
           gap,

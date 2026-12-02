@@ -20,7 +20,7 @@ export function GapTable({ gaps }) {
   );
 }
 
-export default function GatewayTab({ story, mode, config, setConfig, resetSignal }) {
+export default function GatewayTab({ story, mode, realState = null, config, setConfig, resetSignal, onStale = null }) {
   const [agent, setAgent] = useState(story.agents[0].id);
   const [scenario, setScenario] = useState("destructive-shell");
   const [down, setDown] = useState(true);
@@ -30,12 +30,17 @@ export default function GatewayTab({ story, mode, config, setConfig, resetSignal
   const seq = useRef(0);
   const refresh = useCallback(() => getJson("/api/gaps").then((j) => setGaps(j.gaps), () => {}), []);
   useEffect(() => { setRes(null); setGaps([]); refresh(); }, [resetSignal, refresh]);
+  // A switch of mode or of Real's state ends what is on its way and takes the last result off the page: it belongs to the other state.
+  useEffect(() => { ++seq.current; setRes(null); setError(null); }, [mode, realState]);
+  const offline = mode === "real" && realState === "offline";
 
   const run = () => {
     const mine = ++seq.current;
     postJson("/api/evaluate", { mode, agent, scenario, down, vertical: story.vertical, config }).then(({ ok, body }) => {
       if (mine !== seq.current) return;
-      if (ok) { setRes(body); setError(null); refresh(); } else { setRes(null); setError(`${body.error}: ${body.detail || ""}`); }
+      if (ok) { setRes(body); setError(null); refresh(); return; }
+      setRes(null); setError(`${body.error}: ${body.detail || ""}`);
+      if (["lab_in_mock", "gateway_decides"].includes(body.error)) onStale?.();
     }, () => { if (mine === seq.current) setError("request failed"); });
   };
 
@@ -49,7 +54,7 @@ export default function GatewayTab({ story, mode, config, setConfig, resetSignal
           <button type="button" aria-pressed={!!config.FailClosed} onClick={() => setConfig({ ...config, FailClosed: !config.FailClosed })} data-testid="failclosed-toggle">FailClosed: {config.FailClosed ? "true (refuse)" : "false (keep working)"}</button>
           <SourceTag swagger />
         </div>
-        <p className="muted">FailClosed is the CodingAgent field of that name ({story.swaggerNames}). Default open: a hook fires on every tool call, so failing closed stops all work on a laptop that loses its tunnel. {mode === "live" ? "Live: the hook script really tries a loopback port nothing listens on." : mode === "real" ? "Real: while the gateway is set to unreachable no call is made and the lab applies the same failure policy; reachable, the event goes to the AI Gateway." : "Mock: the same failure policy, from the table of outcomes."}</p>
+        <p className="muted">FailClosed is the CodingAgent field of that name ({story.swaggerNames}). Default open: a hook fires on every tool call, so failing closed stops all work on a laptop that loses its tunnel. {offline ? "Offline: no AI Gateway is set, so nothing is called either way. Unreachable applies the failure policy; reachable asks this lab's own rules." : mode === "real" ? "Real: while the gateway is set to unreachable no call is made and the lab applies the same failure policy; reachable, the event goes to your AI Gateway." : "Mock: the same failure policy, from the table of outcomes."}</p>
         <h3 className="panel__sub">Agent</h3>
         <div className="seg" role="group" aria-label="Agent">
           {story.agents.map((a) => <button key={a.id} type="button" aria-pressed={agent === a.id} onClick={() => setAgent(a.id)} data-testid={`gw-agent-${a.id}`}>{a.name}</button>)}
@@ -65,8 +70,8 @@ export default function GatewayTab({ story, mode, config, setConfig, resetSignal
         <section className="stack" data-testid="gw-result">
           {res.gap
             ? <p className="panel" data-state={res.gap.outcome === "refused" ? "bad" : "warn"} data-testid="gap-line">{res.gap.outcome === "refused" ? "Refused" : "Proceeded"}: {visible(res.gap.reason)}</p>
-            : <p className="panel" data-state="ok" data-testid="gap-line">The gateway answered; no gap.</p>}
-          <ResultView r={res} mode={mode} />
+            : <p className="panel" data-state="ok" data-testid="gap-line">{res.realState === "offline" ? "Offline: this lab's rules answered; no gap." : "The gateway answered; no gap."}</p>}
+          <ResultView r={res} />
         </section>
       )}
       <section className="panel"><GapTable gaps={gaps} /></section>

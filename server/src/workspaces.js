@@ -9,7 +9,7 @@ export const WORKSPACE_RE = /^[a-z0-9-]{1,40}$/;
 export const DEFAULT_WORKSPACE = 'default';
 export const MAX_AUDIT = 50;
 export const MAX_GAPS = 50;
-export const MAX_RUNS = 5; // run records kept per workspace AND per mode, so Live runs never push out Mock ones
+export const MAX_RUNS = 5; // run records kept per workspace AND per mode, so Real runs never push out Mock ones
 
 // An id is "default" or "w-" and lowercase letters, digits and hyphens (1 to 40 characters in all). It is echoed in answers, so it must not become a
 // place to park a secret: the shared masker's isCredentialId refuses what looks like a credential (a long hex or alphanumeric run, a token prefix such

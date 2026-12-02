@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
 // A separate Node process (not a recursive node:test runner) installs this before app.js and live.js are imported.
-// process.getBuiltinModule gives the controlled replacement its harmless stand-in child, not the Live hook.
+// process.getBuiltinModule gives the controlled replacement its harmless stand-in child, not the hook.
 registerHooks({ load(url, context, nextLoad) {
   if (url !== 'node:child_process') return nextLoad(url, context);
   return { format: 'module', shortCircuit: true, source: `
@@ -30,20 +30,22 @@ try {
       const r = await post(url, '/api/evaluate', { mode: 'mock', agent: 'cursor', scenario });
       assert.equal(r.status, 200, `${scenario}: ${await r.text()}`);
     }
-    assert.equal(globalThis.__mockSpawnCalls, 0, 'no Mock request may reach the named spawn binding used by live.js');
-    const r = await post(url, '/api/evaluate', { mode: 'live', agent: 'claude-code', scenario: 'secret-prompt' });
-    const body = await r.json();
-    assert.equal(r.status, 400, JSON.stringify(body));
-    assert.equal(body.error, 'live_failed');
-    assert.equal(body.detail, 'the hook script failed (exit 42)', 'the sentinel child ran; the real hook did not answer');
-    assert.equal(globalThis.__mockSpawnCalls, 1, 'the seam observes the Live hook spawn, so a Mock spawn would also be seen');
-    console.log('observed spawn call for the live sentinel');
-    // The SERVER enforces the rule, not the page: while the lab is in Mock, a direct POST that says live or real starts no agent and spawns nothing at all (not even claude --version)
-    // (this server opened in Mock; the real-agent routes sit behind the same source the header's toggle switches)
+    // A typed action in Mock is judged by the lab's rules in the server's own process: it spawns nothing either.
+    const typed = await post(url, '/api/evaluate', { mode: 'mock', agent: 'claude-code', custom: { kind: 'shell', text: 'rm -rf /' } });
+    assert.equal(typed.status, 200, await typed.clone().text());
+    assert.equal(globalThis.__mockSpawnCalls, 0, 'no Mock request may reach the spawn binding');
+    // The seam sees a spawn: the hook runner (live.js) goes through it, so a Mock spawn would have been counted.
+    const { runHookScript, DEAD_GATEWAY } = await import('../src/live.js');
+    const r = await runHookScript({ agent: 'claude-code', payload: {}, certSubject: 'CN=a@b.example,OU=device:D', gateways: [DEAD_GATEWAY] });
+    assert.equal(r.code, 42, 'the sentinel child ran; the real hook did not answer');
+    assert.equal(globalThis.__mockSpawnCalls, 1, 'the seam observes the hook spawn');
+    console.log('observed spawn call for the hook sentinel');
+    // The SERVER enforces the rule, not the page: while the lab is in Mock, a direct POST that says real starts no agent and spawns nothing at all (not even claude --version)
+    // (this server opened in Mock; the real-agent routes sit behind the same mode the header's toggle switches)
     const before = globalThis.__mockSpawnCalls;
-    for (const route of ['/api/real-agent/run', '/api/real-agent/terminal']) for (const mode of ['live', 'real']) {
-      const rr = await post(url, route, { agent: 'claude-code', scenario: 'benign', mode }); const bb = await rr.json();
-      assert.equal(rr.status, 409, `${route} ${mode}`); assert.equal(bb.error, 'mock_never_spawns');
+    for (const route of ['/api/real-agent/run', '/api/real-agent/terminal']) {
+      const rr = await post(url, route, { agent: 'claude-code', scenario: 'benign', mode: 'real' }); const bb = await rr.json();
+      assert.equal(rr.status, 409, route); assert.equal(bb.error, 'mock_never_spawns');
     }
     assert.equal(globalThis.__mockSpawnCalls, before, 'no real-agent request may spawn anything while the lab is in Mock');
     // The read-only status route is no exception: the page asks it on load, and in Mock it must answer with a fixed line and probe nothing (no claude --version, no python3 probe).

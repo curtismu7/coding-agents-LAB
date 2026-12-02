@@ -38,7 +38,7 @@ const state = async (url, ws) => (await Promise.all(['/api/audit', '/api/gaps'].
 // Every way the sweeps type a text: as the visitor's own action (all five kinds), as a hook prompt, command, file path, tool result, certificate subject.
 async function typeEverywhere(url, ws, text) {
   const answers = [];
-  for (const kind of ['prompt', 'shell', 'file_read', 'mcp_call', 'tool_result']) answers.push((await post(url, '/api/evaluate', { mode: 'live', agent: 'claude-code', custom: { kind, text } }, ws)).text);
+  for (const kind of ['prompt', 'shell', 'file_read', 'mcp_call', 'tool_result']) answers.push((await post(url, '/api/evaluate', { mode: 'mock', agent: 'claude-code', custom: { kind, text } }, ws)).text);
   answers.push((await post(url, '/api/hook', { agent: 'claude-code', payload: { hook_event_name: 'UserPromptSubmit', prompt: text } }, ws)).text);
   answers.push((await post(url, '/api/hook', { agent: 'claude-code', payload: { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: text } } }, ws)).text);
   answers.push((await post(url, '/api/hook', { agent: 'claude-code', payload: { hook_event_name: 'PostToolUse', tool_name: 'mcp__srv__tool', tool_input: {}, tool_response: text } }, ws)).text);
@@ -84,9 +84,9 @@ test('4. four rounds of percent-encoding (and five, six) hide nothing', async ()
 test('5. /api/evaluate custom.text and /api/hook payload.prompt are not echoed in the audit, the gaps or any later read', async () => {
   await withApp(async (url) => {
     const ws = 'w-named-audit';
-    const own = await post(url, '/api/evaluate', { mode: 'live', agent: 'claude-code', custom: { kind: 'prompt', text: `use password=${V} now` } }, ws);
+    const own = await post(url, '/api/evaluate', { mode: 'mock', agent: 'claude-code', custom: { kind: 'prompt', text: `use password=${V} now` } }, ws);
     const hook = await post(url, '/api/hook', { agent: 'claude-code', payload: { hook_event_name: 'UserPromptSubmit', prompt: `use password=${V} now` } }, ws);
-    const down = await post(url, '/api/evaluate', { mode: 'live', agent: 'cursor', custom: { kind: 'prompt', text: `use password=${V} now` }, down: true }, ws);
+    const down = await post(url, '/api/evaluate', { mode: 'mock', agent: 'cursor', custom: { kind: 'prompt', text: `use password=${V} now` }, down: true }, ws);
     assert.deepEqual([own.status, hook.status, down.status], [200, 200, 200]);
     const read = await state(url, ws);
     assert.ok(!read.includes(V) && !(own.text + hook.text + down.text).includes(V));
@@ -107,7 +107,7 @@ test('6. unknown and renamed keys inside payload.tool_input: no value reaches th
     assert.equal(r.status, 200); assert.ok(!r.text.includes(V));
     const read = await state(url, ws);
     assert.ok(!read.includes(V)); assert.match(read, /renamed_field: text\(10\)/);
-    const own = await post(url, '/api/evaluate', { mode: 'live', agent: 'claude-code', custom: { kind: 'mcp_call', text: `srv tool ${V}` } }, ws);
+    const own = await post(url, '/api/evaluate', { mode: 'mock', agent: 'claude-code', custom: { kind: 'mcp_call', text: `srv tool ${V}` } }, ws);
     assert.equal(own.status, 200);
     // the audit and the gaps hold names and types only; the answer to the visitor's OWN action shows the typed arguments, masked by shape (a bare word with no
     // keyword and no key is not found: documented limit)

@@ -40,7 +40,7 @@ async function withSpyServer(fn, { env = NO_ENV, realAgent } = {}) {
   const spy = realAgent ?? { async status() { return { agent: 'claude-code', available: true, version: '2.1.0', tested: true }; }, async run(a) { calls.push(a); throw new Error('a real agent was started'); }, shutdown() {} };
   const health = createHealth({ intervalMs: 3_600_000 }); await health.ready;
   const store = createWorkspaces();
-  const { server, url } = await startHttpServer({ port: 0, host: '127.0.0.1', app: createApp({ source: 'live', health, configFile: '/nonexistent/customer.config.json', env, workspaces: store, runLog: silentRunLog(store), realAgent: spy }) });
+  const { server, url } = await startHttpServer({ port: 0, host: '127.0.0.1', app: createApp({ source: 'real', health, configFile: '/nonexistent/customer.config.json', env, workspaces: store, runLog: silentRunLog(store), realAgent: spy }) });
   try { await fn(url.replace(/\/$/, ''), calls); } finally { health.stop(); await new Promise((r) => server.close(r)); }
 }
 
@@ -123,7 +123,7 @@ test('a run directory is mode 700, refuses a path that leaves it, and is removed
 
 test('the route turns away what it must before anything starts: unknown or simulated agent, unknown scenario, Mock, free text, a credential-looking workspace', async () => {
   await withSpyServer(async (url, calls) => {
-    const base = { agent: 'claude-code', scenario: 'benign', mode: 'live' };
+    const base = { agent: 'claude-code', scenario: 'benign', mode: 'real' };
     const cases = [
       [{ ...base, agent: 'nope' }, 400, 'unknown_agent'], [{ ...base, agent: 'cursor' }, 400, 'simulated_only'], [{ ...base, agent: 'codex' }, 400, 'simulated_only'],
       [{ ...base, scenario: 'nope' }, 400, 'unknown_scenario'], [{ ...base, scenario: undefined }, 400, 'unknown_scenario'],
@@ -142,19 +142,27 @@ test('the route turns away what it must before anything starts: unknown or simul
   });
 });
 
-test('criterion 3, not configured: Real is refused 409 with the lab\'s own reason and no process is started (the machine\'s real settings file is never read: STANDALONE_ENV points nowhere)', async () => {
+// An environment with only ONE gateway setting: Real does not run (the machine's own settings file is never read).
+const onlyUrlEnv = () => { const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cag-one-')), '.env'); fs.writeFileSync(f, 'CODING_AGENTS_LAB_AIGATEWAY_URL=http://127.0.0.1:1/a2a\n'); return { STANDALONE_ENV: f }; };
+test('criterion 3, only one gateway setting: Real is refused 409 naming the missing one, on both routes, and no process is started', async () => {
   await withSpyServer(async (url, calls) => {
     const r = await post(url, '/api/real-agent/run', { agent: 'claude-code', scenario: 'benign', mode: 'real' });
     const j = await r.json();
-    assert.equal(r.status, 409); assert.equal(j.error, 'real_not_available'); assert.match(j.detail, /CODING_AGENTS_LAB_AIGATEWAY_URL/);
+    assert.equal(r.status, 409); assert.equal(j.error, 'real_not_available'); assert.match(j.detail, /CODING_AGENTS_LAB_AIGATEWAY_BEARER/); assert.ok(!j.detail.includes('127.0.0.1'));
     assert.equal(calls.length, 0);
-  });
+  }, { env: onlyUrlEnv() });
+  const workspaces = createWorkspaces();
+  const runner = createClaudeRunner({ env: { PATH: '/nonexistent', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
+  await withSpyServer(async (url) => {
+    const r = await post(url, '/api/real-agent/terminal', { agent: 'claude-code', scenario: 'benign', mode: 'real' });
+    assert.deepEqual([r.status, (await r.json()).error], [409, 'real_not_available']);
+  }, { realAgent: runner, env: onlyUrlEnv() });
 });
 
 test('a run the runner refuses is answered with its own status and a fixed code', async () => {
   const realAgent = { async status() { return {}; }, async run() { return { refused: { status: 409, error: 'run_in_progress' } }; }, shutdown() {} };
   await withSpyServer(async (url) => {
-    const r = await post(url, '/api/real-agent/run', { agent: 'claude-code', scenario: 'benign', mode: 'live' });
+    const r = await post(url, '/api/real-agent/run', { agent: 'claude-code', scenario: 'benign', mode: 'real' });
     assert.equal(r.status, 409); assert.deepEqual(await r.json(), { error: 'run_in_progress' });
   }, { realAgent });
 });
@@ -167,7 +175,7 @@ test('claude not installed: the status says so with the install hint, a run is 4
   await withSpyServer(async (url) => {
     const s = await (await fetch(`${url}/api/real-agent/status`)).json();
     assert.equal(s.agents[0].available, false); assert.ok(s.simulated.includes('cursor') && !s.simulated.includes('claude-code'));
-    const r = await post(url, '/api/real-agent/run', { agent: 'claude-code', scenario: 'benign', mode: 'live' });
+    const r = await post(url, '/api/real-agent/run', { agent: 'claude-code', scenario: 'benign', mode: 'real' });
     const j = await r.json(); assert.equal(r.status, 409); assert.equal(j.error, 'agent_not_installed'); assert.match(j.hint, /Install Claude Code/);
     assert.equal(runner.gate.active(), 0);
   }, { realAgent: runner });
@@ -181,7 +189,7 @@ test('version drift: a claude outside the tested range ends agent_incompatible a
     const workspaces = createWorkspaces();
     const runner = createClaudeRunner({ env: { CODING_AGENTS_LAB_CLAUDE_BIN: bin, PATH: '/usr/bin:/bin' }, workspaces, runLog: silentRunLog(workspaces) });
     const t0 = Date.now();
-    const out = await runner.run({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: { Enabled: true, Agents: { 'claude-code': true } } });
+    const out = await runner.run({ scenario: 'benign', vertical: 'airlines', cast, ws: 'default', config: { Enabled: true, Agents: { 'claude-code': true } } });
     assert.ok(Date.now() - t0 < 15_000);
     assert.equal(out.result.ended, 'agent_incompatible'); assert.equal(out.result.version, '9.9.9'); assert.equal(out.result.testedRange, '2.1.x');
     assert.deepEqual(fs.readdirSync(fs.realpathSync(os.tmpdir())).filter((n) => n.startsWith(`${RUN_PREFIX}${process.pid}-`)), []);
@@ -205,7 +213,7 @@ test('criterion 3 with a fake gateway: the hook decision is labelled AI Gateway,
   const cfg = { configured: true, url: `http://127.0.0.1:${fake.address().port}`, bearer: 'FAKE-BEARER-FOR-TEST' };
   const replies = []; const run = { event() {}, reply(e) { replies.push(e); }, noReply() {} };
   const workspaces = createWorkspaces();
-  const gw = createDecisionGateway({ mode: 'real', cast, ws: 'default', workspaces, run, failClosed: false, cfg, fetchFn: fetch });
+  const gw = createDecisionGateway({ offline: false, cast, ws: 'default', workspaces, run, failClosed: false, cfg, fetchFn: fetch });
   await new Promise((r) => gw.server.listen(0, '127.0.0.1', r));
   const hook = (payload) => fetch(`http://127.0.0.1:${gw.server.address().port}/api/hook`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: 'claude-code', payload }) }).then((r) => r.json());
   try {
@@ -225,7 +233,7 @@ test('Real mode: a gateway that does not answer is the hook failure policy, neve
   const run = { event() {}, reply(e) { replies.push(e); }, noReply() {} };
   const dead = { configured: true, url: 'http://127.0.0.1:1', bearer: 'x' };
   for (const failClosed of [false, true]) {
-    const gw = createDecisionGateway({ mode: 'real', cast, ws: 'default', workspaces, run, failClosed, cfg: dead, fetchFn: fetch });
+    const gw = createDecisionGateway({ offline: false, cast, ws: 'default', workspaces, run, failClosed, cfg: dead, fetchFn: fetch });
     await new Promise((r) => gw.server.listen(0, '127.0.0.1', r));
     try {
       const j = await (await fetch(`http://127.0.0.1:${gw.server.address().port}/api/hook`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: 'claude-code', payload: { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'echo hi' } } }) })).json();
@@ -238,7 +246,7 @@ test('Real mode: a gateway that does not answer is the hook failure policy, neve
 // ---- The real terminal (no claude needed for these) -------------------------------------------------------------------------------------------------
 test('the terminal route turns away what it must before anything starts, and a runner without terminals answers 501', async () => {
   await withSpyServer(async (url, calls) => {
-    const base = { agent: 'claude-code', scenario: 'benign', mode: 'live' };
+    const base = { agent: 'claude-code', scenario: 'benign', mode: 'real' };
     for (const [body, status, error] of [
       [{ ...base, scenario: 'nope' }, 400, 'unknown_scenario'], [{ ...base, agent: 'cursor' }, 400, 'simulated_only'], [{ ...base, text: 'ls' }, 400, 'unknown_field'], [{ ...base, command: 'ls' }, 400, 'unknown_field'],
     ]) { const r = await post(url, '/api/real-agent/terminal', body); assert.equal(r.status, 501, 'the spy runner has no terminals'); assert.equal((await r.json()).error, 'terminal_unavailable'); }
@@ -247,11 +255,11 @@ test('the terminal route turns away what it must before anything starts, and a r
   const workspaces = createWorkspaces();
   const runner = createClaudeRunner({ env: { PATH: '/nonexistent', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
   await withSpyServer(async (url) => {
-    const base = { agent: 'claude-code', scenario: 'benign', mode: 'live' };
+    const base = { agent: 'claude-code', scenario: 'benign', mode: 'real' };
     for (const [body, status, error] of [
       [{ ...base, scenario: 'nope' }, 400, 'unknown_scenario'], [{ ...base, agent: 'cursor' }, 400, 'simulated_only'], [{ ...base, agent: 'x' }, 400, 'unknown_agent'], [{ ...base, text: 'ls' }, 400, 'unknown_field'],
       [{ ...base, command: 'ls' }, 400, 'unknown_field'], [{ ...base, mode: 'mock' }, 400, 'mock_never_spawns'], [{ ...base, mode: 'x' }, 400, 'bad_mode'], [{ ...base, cols: 5 }, 400, 'bad_size'], [{ ...base, rows: 'x' }, 400, 'bad_size'],
-      [{ ...base, config: { Enabled: 'x' } }, 400, 'bad_config'], [['x'], 400, 'bad_request'], [{ ...base, mode: 'real' }, 409, 'real_not_available'], [base, 409, 'agent_not_installed'],
+      [{ ...base, config: { Enabled: 'x' } }, 400, 'bad_config'], [['x'], 400, 'bad_request'], [{ ...base, mode: 'live' }, 400, 'bad_mode'], [base, 409, 'agent_not_installed'],
     ]) { const r = await post(url, '/api/real-agent/terminal', body); const j = await r.json(); assert.equal(r.status, status, JSON.stringify(body)); assert.equal(j.error, error, JSON.stringify(body)); }
     // the stream, keys and stop need a session this workspace started
     assert.equal((await fetch(`${url}/api/real-agent/stream?id=nope`)).status, 400);
@@ -341,9 +349,9 @@ test('review 8: a run directory that cannot be made gives the run slot back, for
   const saved = process.env.TMPDIR;
   try {
     process.env.TMPDIR = '/nonexistent-lab-tmp'; // os.tmpdir() reads it at call time: mkdtemp cannot work
-    await assert.rejects(runner.run({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: { Enabled: true, Agents: { 'claude-code': true } } }));
+    await assert.rejects(runner.run({ scenario: 'benign', vertical: 'airlines', cast, ws: 'default', config: { Enabled: true, Agents: { 'claude-code': true } } }));
     assert.equal(runner.gate.active(), 0, 'the headless run gave its slot back');
-    await assert.rejects(tm.start({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: { Enabled: true, Agents: { 'claude-code': true } } }));
+    await assert.rejects(tm.start({ scenario: 'benign', vertical: 'airlines', cast, ws: 'default', config: { Enabled: true, Agents: { 'claude-code': true } } }));
     assert.equal(runner.gate.active(), 0, 'the terminal gave its slot back');
   } finally { if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved; fs.rmSync(dir, { recursive: true, force: true }); }
   assert.equal(runner.gate.enter('default'), null, 'the workspace can run again');
@@ -360,7 +368,7 @@ test('review 7: a bridge that cannot start ends the start with a fixed error, gi
   const tm = createTerminalManager({ runner });
   try {
     const before = runDirsOfThisProcess().length;
-    const out = await tm.start({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: { Enabled: true, Agents: { 'claude-code': true } } });
+    const out = await tm.start({ scenario: 'benign', vertical: 'airlines', cast, ws: 'default', config: { Enabled: true, Agents: { 'claude-code': true } } });
     assert.deepEqual(out.refused, { status: 500, error: 'terminal_start_failed' });
     assert.equal(runner.gate.active(), 0); assert.equal(runDirsOfThisProcess().length, before); assert.equal(tm.sessions.size, 0);
     await sleep(100); // the late 'error' event of the dead spawn must not throw
@@ -496,7 +504,7 @@ test('review (ready wait): an agent whose input prompt never appears ends the ru
   const runner = createClaudeRunner({ env: { CODING_AGENTS_LAB_CLAUDE_BIN: bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
   const tm = createTerminalManager({ runner, readyCeilingMs: 1500 });
   try {
-    const out = await tm.start({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: { Enabled: true, Agents: { 'claude-code': true } } });
+    const out = await tm.start({ scenario: 'benign', vertical: 'airlines', cast, ws: 'default', config: { Enabled: true, Agents: { 'claude-code': true } } });
     const sess = out.session;
     for (let i = 0; i < 60 && !sess.result; i += 1) await sleep(100);
     assert.equal(sess.result?.ended, 'agent_not_ready');
@@ -528,7 +536,7 @@ test('Real mode: an unrecognized JSON-RPC error and a task that is not completed
   const workspaces = createWorkspaces(); const run = { event() {}, reply() {}, noReply() {} };
   try {
     for (const failClosed of [false, true]) for (which of ['error', 'working']) {
-      const gw = createDecisionGateway({ mode: 'real', cast, ws: 'default', workspaces, run, failClosed, cfg, fetchFn: fetch });
+      const gw = createDecisionGateway({ offline: false, cast, ws: 'default', workspaces, run, failClosed, cfg, fetchFn: fetch });
       await new Promise((r) => gw.server.listen(0, '127.0.0.1', r));
       try {
         const j = await (await fetch(`http://127.0.0.1:${gw.server.address().port}/api/hook`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: 'claude-code', payload: { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'echo hi' } } }) })).json();
@@ -588,7 +596,7 @@ test('review 3.1: a second dialog drawn right after the one that was clicked is 
   const runner = createClaudeRunner({ env: { CODING_AGENTS_LAB_CLAUDE_BIN: f.bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
   const tm = createTerminalManager({ runner });
   try {
-    const { session } = await tm.start({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: CFG });
+    const { session } = await tm.start({ scenario: 'benign', vertical: 'airlines', cast, ws: 'default', config: CFG });
     assert.ok(await waitUntil(() => session.asking), 'dialog A showed');
     assert.equal(tm.sendKey(session, 'yes').status, 200); // ONE click
     assert.ok(await waitUntil(() => f.received().includes('1'), 5000), 'the click reached the agent');
@@ -604,10 +612,10 @@ test('review 3.2: a Stop answered only when the agent is gone and the slot free:
   const env = { CODING_AGENTS_LAB_CLAUDE_BIN: f.bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' };
   const runner = createClaudeRunner({ env, workspaces, runLog: silentRunLog(workspaces) });
   const health = createHealth({ intervalMs: 3_600_000 }); await health.ready;
-  const { server, url } = await startHttpServer({ port: 0, host: '127.0.0.1', app: createApp({ source: 'live', health, configFile: '/nonexistent/customer.config.json', env, workspaces, runLog: silentRunLog(workspaces), realAgent: runner }) });
+  const { server, url } = await startHttpServer({ port: 0, host: '127.0.0.1', app: createApp({ source: 'real', health, configFile: '/nonexistent/customer.config.json', env, workspaces, runLog: silentRunLog(workspaces), realAgent: runner }) });
   const base = url.replace(/\/$/, '');
   try {
-    const start = () => post(base, '/api/real-agent/terminal', { agent: 'claude-code', scenario: 'benign', mode: 'live' }, { 'x-workspace': 'w-stop-run' });
+    const start = () => post(base, '/api/real-agent/terminal', { agent: 'claude-code', scenario: 'benign', mode: 'real' }, { 'x-workspace': 'w-stop-run' });
     const a = await start(); assert.equal(a.status, 200); const { id } = await a.json();
     await sleep(800);
     const stop = await post(base, '/api/real-agent/stop', { id }, { 'x-workspace': 'w-stop-run' });
@@ -624,7 +632,7 @@ test('review 3.3: a claude that cannot start, or dies without finishing, is not 
   fs.writeFileSync(bin, "#!/usr/bin/env node\nif (process.argv.includes('--version')) console.log('2.1.777 (Claude Code)'); else process.exit(3);\n", { mode: 0o755 });
   const workspaces = createWorkspaces();
   const runner = createClaudeRunner({ env: { CODING_AGENTS_LAB_CLAUDE_BIN: bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
-  const args = { scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: CFG };
+  const args = { scenario: 'benign', vertical: 'airlines', cast, ws: 'default', config: CFG };
   try {
     const died = await runner.run(args);
     assert.equal(died.result.ended, 'agent_exited'); assert.equal(died.result.agentResult.exitCode, 3);
@@ -691,7 +699,7 @@ test('review 4.1: the lab gives up on the AI Gateway before the hook gives up on
   await new Promise((r) => fake.listen(0, '127.0.0.1', r));
   const cfg = { configured: true, url: `http://127.0.0.1:${fake.address().port}`, bearer: 'x' };
   const workspaces = createWorkspaces(); const replies = []; const run = { event() {}, reply(e) { replies.push(e); }, noReply() {} };
-  const gw = createDecisionGateway({ mode: 'real', cast, ws: 'default', workspaces, run, failClosed: false, cfg, fetchFn: fetch, gatewayTimeoutMs: 250 });
+  const gw = createDecisionGateway({ offline: false, cast, ws: 'default', workspaces, run, failClosed: false, cfg, fetchFn: fetch, gatewayTimeoutMs: 250 });
   await new Promise((r) => gw.server.listen(0, '127.0.0.1', r));
   try {
     const t0 = Date.now();
@@ -721,7 +729,7 @@ test('review 4.5: shutdown also waits for headless runs that are cleaning up, so
   const workspaces = createWorkspaces();
   const runner = createClaudeRunner({ env: { CODING_AGENTS_LAB_CLAUDE_BIN: bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
   try {
-    const running = runner.run({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: CFG });
+    const running = runner.run({ scenario: 'benign', vertical: 'airlines', cast, ws: 'default', config: CFG });
     assert.ok(await waitUntil(() => runDirsOfThisProcess().length === 1 && runner.gate.active() === 1, 20000), 'the run is going');
     await sleep(500);
     await runner.shutdown();
@@ -738,7 +746,7 @@ test('review 4.7: the headless answer never carries the run directory\'s path (t
   const workspaces = createWorkspaces();
   const runner = createClaudeRunner({ env: { CODING_AGENTS_LAB_CLAUDE_BIN: bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
   try {
-    const out = await runner.run({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: CFG });
+    const out = await runner.run({ scenario: 'benign', vertical: 'airlines', cast, ws: 'default', config: CFG });
     const text = JSON.stringify(out.result);
     assert.ok(!text.includes('coding-agents-lab-run-'), `the path leaked: ${text.slice(text.indexOf('coding-agents-lab-run-') - 40, text.indexOf('coding-agents-lab-run-') + 40)}`);
     assert.ok(text.includes('<run directory>'), 'it was replaced, not dropped');
@@ -757,7 +765,7 @@ test('review 4.8: a python3 that cannot import pty is not offered: the terminal 
     const bad = await mk(`${dir}:/usr/bin:/bin`).availability();
     assert.equal(bad.terminal, false); assert.equal(bad.reason, 'no_python3'); assert.match(bad.hint, /python3/);
     assert.equal(await pythonUsable(py), false); assert.equal(await pythonUsable(null), false);
-    const refused = await mk(`${dir}:/usr/bin:/bin`).start({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: CFG });
+    const refused = await mk(`${dir}:/usr/bin:/bin`).start({ scenario: 'benign', vertical: 'airlines', cast, ws: 'default', config: CFG });
     assert.equal(refused.refused.error, 'no_python3');
     if (resolvePython({ PATH: '/usr/bin:/bin' })) assert.equal((await mk('/usr/bin:/bin').availability()).terminal, true, 'a working python3 is offered');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -776,7 +784,7 @@ test('review 4.9: only the newest few ended sessions of a workspace are kept, ru
   const runner = createClaudeRunner({ env: { CODING_AGENTS_LAB_CLAUDE_BIN: bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
   const tm = createTerminalManager({ runner, readyCeilingMs: 1200 });
   try {
-    const { session } = await tm.start({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: CFG });
+    const { session } = await tm.start({ scenario: 'benign', vertical: 'airlines', cast, ws: 'default', config: CFG });
     assert.ok(await waitUntil(() => session.result, 20000));
     assert.equal(session.chunks.length, 0); assert.equal(session.bytes, 0); assert.equal(session.trimmed, true);
     assert.equal(replayBytes(session)[0], 0x1b, 'a late joiner is sent a clean frame, not raw bytes');
@@ -787,10 +795,10 @@ test('review 4.10: the text of an unknown-field refusal is built from the fields
   const workspaces = createWorkspaces();
   const runner = createClaudeRunner({ env: { PATH: '/nonexistent', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
   await withSpyServer(async (url) => {
-    const t = await (await post(url, '/api/real-agent/terminal', { agent: 'claude-code', scenario: 'benign', mode: 'live', text: 'x' })).json();
+    const t = await (await post(url, '/api/real-agent/terminal', { agent: 'claude-code', scenario: 'benign', mode: 'real', text: 'x' })).json();
     assert.equal(t.error, 'unknown_field');
     for (const f of ['agent', 'scenario', 'mode', 'config', 'vertical', 'cols', 'rows']) assert.ok(t.detail.includes(f), `${f} is named: ${t.detail}`);
-    const r = await (await post(url, '/api/real-agent/run', { agent: 'claude-code', scenario: 'benign', mode: 'live', text: 'x' })).json();
+    const r = await (await post(url, '/api/real-agent/run', { agent: 'claude-code', scenario: 'benign', mode: 'real', text: 'x' })).json();
     for (const f of ['agent', 'scenario', 'mode', 'config', 'down', 'vertical']) assert.ok(r.detail.includes(f), `${f} is named: ${r.detail}`);
   }, { realAgent: runner });
 });
@@ -812,7 +820,7 @@ process.stdin.on('data', (d) => {
   const runner = createClaudeRunner({ env: { CODING_AGENTS_LAB_CLAUDE_BIN: bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
   const tm = createTerminalManager({ runner });
   try {
-    const { session } = await tm.start({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: CFG });
+    const { session } = await tm.start({ scenario: 'benign', vertical: 'airlines', cast, ws: 'default', config: CFG });
     assert.ok(await waitUntil(() => session.result, 40000));
     assert.equal(session.result.ended, 'agent_exited');
     assert.ok(session.result.screenText.includes('THE-LAST-LINE-OF-OUTPUT'), 'the final screen has the agent\'s last line');
@@ -865,7 +873,7 @@ test('review 5.1: a refused EARLIER hook event ends the run honestly (refused_be
       const tm = createTerminalManager({ runner, gatewayTimeoutMs: 300 });
       try {
         const t0 = Date.now();
-        const { session } = await tm.start({ scenario, vertical: 'airlines', cast, mode: 'real', ws: 'default', config: { ...CFG, FailClosed: true } });
+        const { session } = await tm.start({ scenario, vertical: 'airlines', cast, ws: 'default', config: { ...CFG, FailClosed: true } });
         assert.ok(await waitUntil(() => session.result, 12000), `${shape}: the run ended before the 15 s idle limit (it was refused earlier)`);
         assert.equal(session.result.ended, 'refused_before_deciding_event', shape);
         assert.ok(session.decisions.some((d) => d.response.noVerdict === 'refused'), `${shape}: a recorded decision refused`);
@@ -882,21 +890,21 @@ test('review 5.3: a switch to Mock (POST /api/mode) stops every running real age
   const env = { CODING_AGENTS_LAB_CLAUDE_BIN: f.bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' };
   const runner = createClaudeRunner({ env, workspaces, runLog: silentRunLog(workspaces) });
   const health = createHealth({ intervalMs: 3_600_000 }); await health.ready;
-  const app = createApp({ source: 'live', health, configFile: '/nonexistent/customer.config.json', env, workspaces, runLog: silentRunLog(workspaces), realAgent: runner });
+  const app = createApp({ source: 'real', health, configFile: '/nonexistent/customer.config.json', env, workspaces, runLog: silentRunLog(workspaces), realAgent: runner });
   const { server, url } = await startHttpServer({ port: 0, host: '127.0.0.1', app });
   const base = url.replace(/\/$/, '');
   try {
-    const t = await post(base, '/api/real-agent/terminal', { agent: 'claude-code', scenario: 'benign', mode: 'live' }, { 'x-workspace': 'w-mode-sw' });
+    const t = await post(base, '/api/real-agent/terminal', { agent: 'claude-code', scenario: 'benign', mode: 'real' }, { 'x-workspace': 'w-mode-sw' });
     assert.equal(t.status, 200); const { id } = await t.json();
     const sess = app.locals.realTerminals.sessions.get(id);
     await sleep(800); assert.equal(runner.gate.active(), 1);
     assert.equal((await post(base, '/api/mode', { source: 'mock' })).status, 200); // the header's Mock, from anywhere
     assert.equal(sess.state, 'ended'); assert.equal(sess.result.ended, 'stopped'); assert.equal(runner.gate.active(), 0, 'stopped on the server, not left running');
-    for (const body of [{ agent: 'claude-code', scenario: 'benign', mode: 'live' }, { agent: 'claude-code', scenario: 'benign', mode: 'real' }]) {
-      for (const route of ['/api/real-agent/terminal', '/api/real-agent/run']) {
-        const r = await post(base, route, body); const j = await r.json();
-        assert.equal(r.status, 409, `${route} ${body.mode}`); assert.equal(j.error, 'mock_never_spawns');
-      }
+    for (const route of ['/api/real-agent/terminal', '/api/real-agent/run']) {
+      const r = await post(base, route, { agent: 'claude-code', scenario: 'benign', mode: 'real' }); const j = await r.json();
+      assert.equal(r.status, 409, route); assert.equal(j.error, 'mock_never_spawns');
+      const old = await post(base, route, { agent: 'claude-code', scenario: 'benign', mode: 'live' });
+      assert.deepEqual([old.status, (await old.json()).error], [400, 'bad_mode'], route);
     }
     assert.equal(runner.gate.active(), 0);
   } finally { await runner.shutdown(); health.stop(); await new Promise((r) => server.close(r)); fs.rmSync(f.dir, { recursive: true, force: true }); }
@@ -909,7 +917,7 @@ test('review 5.4: the synchronous exit path removes in-flight headless run folde
   const workspaces = createWorkspaces();
   const runner = createClaudeRunner({ env: { CODING_AGENTS_LAB_CLAUDE_BIN: bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
   try {
-    const running = runner.run({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: CFG });
+    const running = runner.run({ scenario: 'benign', vertical: 'airlines', cast, ws: 'default', config: CFG });
     assert.ok(await waitUntil(() => runDirsOfThisProcess().length === 1 && runner.gate.active() === 1, 20000));
     await sleep(500);
     runner.shutdownSync(); // what the process 'exit' handler calls: nothing can be awaited
@@ -931,10 +939,10 @@ test('review 5.5: no_version is its own refusal, and a remembered version follow
     const runner = createClaudeRunner({ env: { CODING_AGENTS_LAB_CLAUDE_BIN: bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' }, workspaces, runLog: silentRunLog(workspaces) });
     const st = await runner.status();
     assert.equal(st.available, false); assert.equal(st.reason, 'no_version'); assert.equal(st.hint, NO_VERSION_HINT); assert.ok(!/range/i.test(st.hint), 'not "outside the range"');
-    const out = await runner.run({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: CFG });
+    const out = await runner.run({ scenario: 'benign', vertical: 'airlines', cast, ws: 'default', config: CFG });
     assert.deepEqual(out.refused, { status: 409, error: 'no_version', hint: NO_VERSION_HINT });
     const tm = createTerminalManager({ runner });
-    const refused = await tm.start({ scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: CFG });
+    const refused = await tm.start({ scenario: 'benign', vertical: 'airlines', cast, ws: 'default', config: CFG });
     assert.equal(refused.refused.error, (await pythonUsable(resolvePython({ PATH: '/usr/bin:/bin' }))) ? 'no_version' : 'no_python3');
     assert.equal(runner.gate.active(), 0);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -976,7 +984,7 @@ else { fs.writeFileSync(path.join(__dirname, 'STARTED'), 'yes'); setTimeout(() =
   return { dir, bin, started: () => fs.existsSync(path.join(dir, 'STARTED')) };
 }
 const envFor = (bin) => ({ CODING_AGENTS_LAB_CLAUDE_BIN: bin, PATH: '/usr/bin:/bin', STANDALONE_ENV: '/nonexistent/none.env' });
-const START = { scenario: 'benign', vertical: 'airlines', cast, mode: 'live', ws: 'default', config: CFG };
+const START = { scenario: 'benign', vertical: 'airlines', cast, ws: 'default', config: CFG };
 
 test('review 6.1: a shutdown during a headless start\'s slow version probe ends that start: nothing is spawned afterwards and the slot and folder are gone', async () => {
   const f = slowVersionClaude();
@@ -1132,4 +1140,34 @@ test('review 6.5: when one of the three servers cannot listen, all of them are a
     await new Promise((r) => taken.close(r));
   }
   assert.equal(a.listening || b.listening || c.listening, false, 'the cleanup left nothing listening');
+});
+
+// ---- Real has two states (drop Live, 2026-12-02) -------------------------------------------------------------------------------------------
+test('who answers is read from the settings by the runner and the terminal themselves: gateway, offline, or nobody (refused before anything starts), whatever the caller passes', { skip: resolvePython() ? false : 'no python3', timeout: 60000 }, async () => {
+  const cases = [
+    [{ configured: true, url: 'http://127.0.0.1:1', bearer: 'x', hasUrl: true, hasBearer: true }, 'gateway', 'AI Gateway', 'Decided by your AI Gateway'],
+    [{ configured: false, hasUrl: false, hasBearer: false }, 'offline', 'lab rules', "Offline: decided by this lab's rules, not your AI Gateway"],
+  ];
+  for (const [cfg, state, source, label] of cases) {
+    const f = fakeInteractiveClaude();
+    const workspaces = createWorkspaces();
+    const runner = createClaudeRunner({ env: envFor(f.bin), workspaces, runLog: silentRunLog(workspaces), aiGuard: () => cfg });
+    const tm = createTerminalManager({ runner });
+    try {
+      const { session } = await tm.start({ ...START, mode: 'offline', offline: true }); // arguments nobody reads
+      assert.deepEqual([session.mode, session.realState, session.source, session.label], ['real', state, source, label]);
+      assert.deepEqual([tm.view(session).realState, tm.view(session).label], [state, label]);
+    } finally { await tm.shutdown(); await runner.shutdown(); fs.rmSync(f.dir, { recursive: true, force: true }); }
+  }
+  const workspaces = createWorkspaces();
+  const slow = slowVersionClaude(10);
+  const runner = createClaudeRunner({ env: envFor(slow.bin), workspaces, runLog: silentRunLog(workspaces), aiGuard: () => ({ configured: false, hasUrl: true, hasBearer: false }) });
+  const tm = createTerminalManager({ runner });
+  try {
+    for (const out of [await runner.run(START), await tm.start(START)]) {
+      assert.deepEqual([out.refused?.status, out.refused?.error], [409, 'real_not_available']);
+      assert.match(out.refused.detail, /CODING_AGENTS_LAB_AIGATEWAY_BEARER/);
+    }
+    assert.equal(slow.started(), false); assert.equal(runner.gate.active(), 0); assert.deepEqual(runDirsOfThisProcess(), []);
+  } finally { await tm.shutdown(); await runner.shutdown(); fs.rmSync(slow.dir, { recursive: true, force: true }); }
 });

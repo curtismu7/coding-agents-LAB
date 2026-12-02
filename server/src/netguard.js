@@ -1,6 +1,6 @@
 // Runtime netguard: zero real outbound EXCEPT hosts on the narrow allowlist (Real mode's AI Gateway hostname and,
 // with its owner-set key, api.anthropic.com for the separately confirmed API chat; never a visitor value). Every other non-loopback socket, DNS lookup,
-// fetch and UDP send is refused and recorded. Mock and live hook evaluation still makes zero outbound calls;
+// fetch and UDP send is refused and recorded. Mock and Real offline still make zero outbound calls;
 // the optional API chat is the one additional confirmed send.
 import dns from 'node:dns';
 import net from 'node:net';

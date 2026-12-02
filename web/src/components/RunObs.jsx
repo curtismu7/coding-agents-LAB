@@ -23,9 +23,9 @@ const Note = ({ testId, role, children }) => (
 
 // One line under the panel, true for every kind of run the page can make (an evaluation, a gateway-down evaluation, your own action).
 const NOTE = {
-  mock: "These rows are what the lab's engine computed for this evaluation (it read its recorded table, or on the Gateway down tab applied its own failure policy); none is read from a product log. Each time is when the lab stamped the event, the same time as its stdout line. Counts are rows, not decisions: one evaluation gives several. Person is a MOCK certificate subject: the lab has no sign-in. Agent is a simulated agent and hook: there is no OBO token. Privilege holds the lab's own deterministic rules, a stand-in for Privilege's Coding Agents / AI Guard (lab-invented, UNVERIFIED), not Privilege. In Mock nothing is sent to a gateway, and the lab never runs the action it judges, so there is no agent gateway or resource row.",
-  live: "Live runs the real hook script into the lab's own loopback gateway, but the script, that gateway and its rules are all the lab's: every row is simulated and none is read from a product. Each time is when the lab stamped the event (the gateway's decision when it made it, the hook script's answer or failure policy when the script exited), the same time as its stdout line. Counts are rows, not decisions. Person is a MOCK certificate subject. Agent is a simulated agent and its hook script: there is no OBO token. Privilege holds the lab's own rules, a stand-in for Privilege's Coding Agents / AI Guard (lab-invented, UNVERIFIED), not Privilege; the lab's gateway is a route of its own process and has no row of its own. The lab never runs the action it judges, so there is no resource row.",
-  real: "Real is only the hop to the live AI Gateway: each row is the reply the lab received, not a log line, and there is at most one (an AI Guard verdict is Privilege; any other JSON-RPC error is information in the agent gateway lane, because the lab cannot tell a gateway decision from a tool error; an HTTP 401, 403 or 5xx is information in the same lane: a credential check or a fault, not a policy decision, whatever the body says). The developer is a MOCK certificate subject, simulated even in Real, and the agent is simulated, so those lanes say not logged. The lab also runs its own rules beside the reply (Evaluate tab) and applies its own failure policy when the gateway is not reached or gives no verdict (a task that is not completed yet is no verdict): those are the lab's own computations, written to stdout, and are not rows here. A call that got no reply has no row and no pass.",
+  mock: "These rows are what the lab's engine computed for this evaluation (it read its recorded table, judged an action you typed with its own rules, or on the Gateway down tab applied its own failure policy); none is read from a product log. Each time is when the lab stamped the event, the same time as its stdout line. Counts are rows, not decisions: one evaluation gives several. Person is a MOCK certificate subject: the lab has no sign-in. Agent is a simulated agent and hook: there is no OBO token. Privilege holds the lab's own deterministic rules, a stand-in for Privilege's Coding Agents / AI Guard (lab-invented, UNVERIFIED), not Privilege. In Mock nothing is sent to a gateway, and the lab never runs the action it judges, so there is no agent gateway or resource row.",
+  offline: "Offline: no AI Gateway is set, so this lab's own rules answered, in the server's own process: every row is simulated, none is read from a product, and none is a gateway's answer. Each time is when the lab stamped the event, the same time as its stdout line. Counts are rows, not decisions. Person is a MOCK certificate subject: the lab has no sign-in. Agent is a simulated agent and hook on the Evaluate and Gateway down tabs, and the real Claude Code on the Real agent tab; neither holds an OBO token. Privilege holds the lab's own deterministic rules, a stand-in for Privilege's Coding Agents / AI Guard (lab-invented, UNVERIFIED), not Privilege. The agent gateway lane says it was not called.",
+  real: "Real with a gateway is only the hop to your AI Gateway: each row is the reply the lab received, not a log line, and there is at most one (an AI Guard verdict is Privilege; any other JSON-RPC error is information in the agent gateway lane, because the lab cannot tell a gateway decision from a tool error; an HTTP 401, 403 or 5xx is information in the same lane: a credential check or a fault, not a policy decision, whatever the body says). The developer is a MOCK certificate subject, simulated even in Real, and the agent is simulated, so those lanes say not logged. The lab also runs its own rules beside the reply (Evaluate tab) and applies its own failure policy when the gateway is not reached or gives no verdict (a task that is not completed yet is no verdict): those are the lab's own computations, written to stdout, and are not rows here. A call that got no reply has no row and no pass.",
 };
 
 // What the lab's answer said about the run, before anything is fetched. `began: false` is the server's word that nothing reached the engine.
@@ -57,7 +57,8 @@ async function fetchRecord(url) {
 }
 
 export default function RunObs({ mode, obs }) {
-  const source = mode === "real" ? "real" : "mock"; // Live is the lab's own engine: simulated rows, the panel's "mock" source
+  const offline = obs?.offline === true;
+  const source = mode === "real" && !offline ? "real" : "mock"; // offline is the lab's own rules: simulated rows, the panel's "mock" source, never "real"
   const wait = waiting(obs);
   const key = wait ? null : `${mode}|${obs.runId}`;
   const [answer, setAnswer] = useState(null); // { key, record, message }: the answer to the request for `key`
@@ -73,8 +74,9 @@ export default function RunObs({ mode, obs }) {
   if (answer.record === null) return <Note testId="ro-no-run">{answer.message}</Note>;
   return (
     <div className="obs">
+      {answer.record.label && <p className="ro-muted run-label" data-testid="ro-label">{answer.record.label}</p>}
       <RunObservability record={answer.record} source={source} streams={LOG_STREAMS} />
-      {!answer.record.error && <p className="ro-muted" data-testid="ro-lab-note">{NOTE[mode]}</p>}
+      {!answer.record.error && <p className="ro-muted" data-testid="ro-lab-note">{NOTE[offline ? "offline" : mode]}</p>}
     </div>
   );
 }

@@ -19,7 +19,7 @@ if (!allPassed(checks)) {
   for (const c of checks.filter((x) => x.level === 'fail')) console.error(`[coding-agents-lab] refusing to start: ${c.id}: ${c.detail}`);
   process.exit(1);
 }
-const mode = modeFrom(process.env); // refuses anything but mock, live or real
+const mode = modeFrom(process.env); // refuses anything but mock or real (an old live opens mock)
 const host = assertBindAllowed(bindHost(), process.env);
 sweepRunDirs(); // run directories a crashed server left behind
 const app = createApp();
@@ -27,6 +27,6 @@ const app = createApp();
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { boundedWait(app.locals.realAgent.shutdown(), 4000).finally(() => process.exit(0)); });
 process.on('exit', () => app.locals.realAgent.shutdownSync());
 const { url } = await startHttpServer({ port: resolvePort(), host, app });
-const outbound = [claudeChatConfig().configured ? 'Claude API replies enabled for api.anthropic.com' : '', mode === 'real' ? `real AI Guard at ${aiGuardConfig().url.replace(/\/jsonrpc$/i, '')}` : ''].filter(Boolean).join('; ');
+const outbound = [claudeChatConfig().configured ? 'Claude API replies enabled for api.anthropic.com' : '', aiGuardConfig().configured ? `your AI Gateway at ${aiGuardConfig().url.replace(/\/jsonrpc$/i, '')} (Real)` : ''].filter(Boolean).join('; ');
 console.log(`[coding-agents-lab] simulated lab at ${url} (opens in ${mode} mode; loopback${outbound ? `, ${outbound}` : ', no outbound network'})`);
 console.log(`[coding-agents-lab] health: ${url}api/health`);

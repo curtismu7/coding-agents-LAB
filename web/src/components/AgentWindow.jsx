@@ -5,7 +5,7 @@ import { Json, HOT_ANSWER, HOT_REQUEST } from "./Bits";
 // the visitor picks a prompt from the dropdown (the same scripted actions the Evaluate tab
 // drives), presses the agent's own UI affordance, the window "writes" that event JSON to the
 // hook's stdin (typewriter), then shows the native answer inside the same chrome. The hook run
-// itself happens server-side in Live/Real on the Evaluate tab; here the request and the native
+// itself happens only where a real agent runs (the Real agent tab); here the request and the native
 // answers come from the story data (the same engine), so this window is the look-and-feel
 // rehearsal, honest about that in its footer.
 //

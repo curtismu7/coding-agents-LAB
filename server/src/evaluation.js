@@ -1,6 +1,6 @@
 // The engine around the deterministic rules: the gateway side of one hook call, the Mock table generated from it, the permission
-// dialog each agent shows, and the raw hops. The Live path (live.js) runs the real hook script into the same gateway function,
-// so Mock and Live cannot drift: a test compares the table with the live engine for every scenario, agent and vertical.
+// dialog each agent shows, and the raw hops. The hook route runs the same gateway function,
+// so the table and the hook cannot drift: a test compares them by running the real hook script (live.js) into the server.
 import { AGENT_IDS, agentById, nativeOutcome, nativeRequest, parsePayload, respond, unreachableOutcome, KIND_LABEL } from './agents.js';
 import { evaluateCall } from './detect.js';
 import { maskText, redact } from './mask.js';
@@ -105,7 +105,7 @@ export function buildHops({ trace, agent, hookRequest, native, evaluation, down,
   return hops;
 }
 
-// Raw hops for the Real path: the lab gateway forwards the event to the live AI Gateway. The request shows the
+// Raw hops for Real with a gateway: the lab forwards the event to your AI Gateway. The request shows the
 // A2A JSON-RPC body (the bearer is never in any hop). sent comes from aiguard.sendToAiGuard.
 export function buildRealHops({ trace, agent, hookRequest, native, sent, evaluation, mode }) {
   const a = agentById(agent);
@@ -114,7 +114,7 @@ export function buildRealHops({ trace, agent, hookRequest, native, sent, evaluat
   return [
     { n: 1, from: 'agent', to: 'hook', label: `${a.name} writes the event to the hook's stdin`, traceparent: tp[0], request: `stdin of hooks/lab-hook.mjs --agent ${agent}\n${JSON.stringify(hookRequest, null, 2)}`, response: '(the hook reads it and asks the lab gateway)' },
     { n: 2, from: 'hook', to: 'gateway', label: 'Hook posts the event with the device identity', traceparent: tp[1], request: `POST /api/hook (loopback)\ntraceparent: ${tp[1]}\ncontent-type: application/json\n\n{ "agent": "${agent}", "certSubject": "<MOCK certificate subject>", "payload": <the event above> }`, response: `200 OK\ntraceparent: ${tp[1]}` },
-    { n: 3, from: 'gateway', to: 'aiguard', label: 'The lab gateway forwards the event to the live AI Gateway (Bearer auth, key never shown)', traceparent: tp[2], request: `POST <AIGATEWAY>/message/send\ntraceparent: ${tp[2]}\nauthorization: Bearer <write-only>\n\n${JSON.stringify({ jsonrpc: '2.0', method: 'message/send', params: { metadata: { codingAgent: agent, developer: '<the device certificate subject>', device: '<the device id>' }, message: { role: 'user', parts: [{ kind: 'text', text: '<the event text>' }] } } }, null, 2)}`, response: `HTTP ${sent.status}\n${sent.raw ? sent.raw.slice(0, 800) : '(empty)'}` },
+    { n: 3, from: 'gateway', to: 'aiguard', label: 'The lab gateway forwards the event to your AI Gateway (Bearer auth, key never shown)', traceparent: tp[2], request: `POST <AIGATEWAY>/message/send\ntraceparent: ${tp[2]}\nauthorization: Bearer <write-only>\n\n${JSON.stringify({ jsonrpc: '2.0', method: 'message/send', params: { metadata: { codingAgent: agent, developer: '<the device certificate subject>', device: '<the device id>' }, message: { role: 'user', parts: [{ kind: 'text', text: '<the event text>' }] } } }, null, 2)}`, response: `HTTP ${sent.status}\n${sent.raw ? sent.raw.slice(0, 800) : '(empty)'}` },
     { n: 4, from: 'gateway', to: 'rules', label: evaluation?.noVerdict ? 'The answer holds no verdict' : 'The answer is mapped to a decision', traceparent: tp[3], request: `MAPPING (lab-invented)\ntraceparent: ${tp[3]}`, response: evaluation ? `${evaluation.noVerdict ? `no decision: the gateway gave no verdict\nfailure policy: ${evaluation.noVerdict}` : `decision: ${evaluation.decision}`}\nreason code: ${evaluation.reasonCode}\ndecided by: ${evaluation.decidedBy}` : '(no mapping)' },
     { n: 5, from: 'hook', to: 'agent', label: 'Hook prints the agent-native answer', traceparent: tp[4], request: `stdout of the hook (exit code 0)`, response: JSON.stringify(native ?? {}, null, 2) },
   ];

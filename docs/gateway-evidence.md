@@ -1,4 +1,4 @@
-# Live gateway evidence — 2026-11-30
+# Gateway evidence — 2026-11-30
 
 ## Scope and limits
 
