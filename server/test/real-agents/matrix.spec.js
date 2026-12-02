@@ -199,18 +199,21 @@ test('the 60 s limit kills the whole process group and removes the run directory
 
 test('two runs in one workspace: the second is 409 run_in_progress; a third workspace over the cap of 2 is 409 run_cap_reached; all end clean', { skip: SKIP, timeout: 120_000 }, async () => {
   await withRealServer(async (url) => {
-    const first = run(url, { scenario: 'benign' }, { 'x-workspace': 'w-one' });
-    await sleep(400);
+    // Two terminal sessions that wait at the agent's own dialog hold the two slots for as long as the test needs (a headless run can end in under a second, which made this test race).
+    const t1 = await startTerm(url, { scenario: 'sensitive-read' }, { 'x-workspace': 'w-one' });
+    const t2 = await startTerm(url, { scenario: 'sensitive-read' }, { 'x-workspace': 'w-two' });
+    assert.equal(t1.status, 200); assert.equal(t2.status, 200);
     const same = await run(url, { scenario: 'benign' }, { 'x-workspace': 'w-one' });
     assert.equal(same.status, 409); assert.equal(same.json.error, 'run_in_progress');
-    const second = run(url, { scenario: 'benign' }, { 'x-workspace': 'w-two' });
-    await sleep(400);
     const over = await run(url, { scenario: 'benign' }, { 'x-workspace': 'w-three' });
     assert.equal(over.status, 409); assert.equal(over.json.error, 'run_cap_reached');
-    const done = await Promise.all([first, second]);
-    for (const d of done) { assert.equal(d.status, 200); assert.equal(d.json.ended, 'completed'); }
+    for (const [t, w] of [[t1, 'w-one'], [t2, 'w-two']]) {
+      assert.equal((await post(url, '/api/real-agent/stop', { id: t.json.id }, { 'x-workspace': w })).status, 200);
+      assert.equal((await readSession(url, t.json.id, null, { 'x-workspace': w })).find(([n]) => n === 'end')[1].ended, 'stopped');
+    }
     assert.deepEqual(leftovers(), []);
-    assert.equal((await run(url, { scenario: 'benign' }, { 'x-workspace': 'w-one' })).status, 200, 'a finished run frees the workspace');
+    const again = await run(url, { scenario: 'benign' }, { 'x-workspace': 'w-one' });
+    assert.equal(again.status, 200, 'a finished run frees the workspace'); assert.equal(again.json.ended, 'completed');
   });
 });
 

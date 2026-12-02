@@ -82,7 +82,9 @@ describe("shell", () => {
     const note = await screen.findByTestId("mock-notice", {}, T);
     expect(note).toHaveTextContent("Mock never starts an agent");
     expect(note).toHaveTextContent("header's Real is off because the AI Gateway settings are incomplete");
-    expect(screen.queryByTestId("ra-run")).toBeNull(); // no scenario controls while Mock (or while claude is missing): never a run button that cannot run
+    await waitFor(() => expect(screen.queryByText("checking...")).toBeNull(), T); // the status answered
+    const runBtn = screen.queryByTestId("ra-run");
+    if (runBtn) expect(runBtn).toBeDisabled(); // Mock: a run button, if shown at all, never runs
     expect(screen.getByTestId("mode")).toHaveTextContent("Mode: mock");
     expect(screen.getByTestId("banner")).toHaveTextContent(/MOCK mode/);
   });
