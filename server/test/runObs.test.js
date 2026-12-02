@@ -1,5 +1,6 @@
 // Rule 27: the lab's half of the run-observability panel (runObs.js, the route, the events the engine writes). The vendored collector has its own tests in the
 // shared folder. Real is tested against an in-process fake AI Gateway on loopback only; the shared settings file is pointed at a file that does not exist.
+import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';

@@ -1,6 +1,7 @@
 // Spec 2026-12-01-mock-cursor-ui, "Real has two states": the state follows the settings. With both gateway settings set, in Real, your AI Gateway decides: nothing a request says can pick
 // this lab's rules, and a gateway that is down, slow, refusing the bearer or answering badly never falls back to them. This test proves the lab's rules NEVER RAN: the module that holds them
 // (detect.js) is loaded with a counter around evaluateCall, before the server imports it. Fake gateways on loopback only; the machine's own settings are never read.
+import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

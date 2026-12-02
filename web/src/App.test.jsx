@@ -75,7 +75,8 @@ describe("shell", () => {
       await tab(t.label);
       expect(within(screen.getByRole("navigation", { name: "Lab sections" })).getByRole("link", { name: t.label })).toHaveAttribute("aria-current", "page");
       expect(screen.getByTestId("banner")).toHaveTextContent(/UNVERIFIED on our tenant/);
-      expect((await screen.findAllByTestId("claim-tag", {}, T)).length).toBeGreaterThan(0);
+      if (t.id === "claude-code") { expect(document.querySelector(".banner")).toHaveTextContent(/UNVERIFIED/); expect(screen.getByTestId("claude-code-guide")).toBeInTheDocument(); }
+      else expect((await screen.findAllByTestId("claim-tag", {}, T)).length).toBeGreaterThan(0);
     }
     await tab("Evaluate");
     await userEvent.keyboard("p");
@@ -162,7 +163,9 @@ describe("shell", () => {
       cleanup(); window.location.hash = ""; await serverMode(source); await mount();
       for (const t of TABS) {
         await tab(t.label);
-        await screen.findAllByTestId("claim-tag", {}, T);
+        // The Claude Code guide makes no product claim, so it has no claim tag; its own text is what must be on screen.
+        if (t.id === "claude-code") await screen.findByTestId("claude-code-guide", {}, T);
+        else await screen.findAllByTestId("claim-tag", {}, T);
         if (t.id === "evaluate") await screen.findByTestId("verdict", {}, T);
         expect(foundOn(word), `${source} ${t.id}`).toBeNull();
         for (const el of document.querySelectorAll("[title]")) expect(el.getAttribute("title")).not.toMatch(word);

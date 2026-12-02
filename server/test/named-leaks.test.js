@@ -3,6 +3,7 @@
 //   5. /api/evaluate custom.text and /api/hook payload.prompt echoed in the audit   6. unknown or renamed keys inside payload.tool_input
 //   7. /assets and /assets/ answered 200 HTML
 // Credential-shaped values are built at run time (the scanners dislike literals).
+import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

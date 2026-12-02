@@ -1,3 +1,4 @@
+import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_AUDIT, MAX_GAPS, WORKSPACE_RE, createWorkspaces, workspaceFrom } from '../src/workspaces.js';

@@ -2,6 +2,7 @@
 // the shared module directly: whatever the lab changes in the adapter (mark style, opaque values, size limit) is judged by the same rows.
 // leaks.json: the secret of every probe must not survive, masking must be idempotent and a cut of the answer must not show the start of the secret.
 // ordinary.json: every string must come out unchanged and must not look like a credential.
+import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

@@ -1,6 +1,7 @@
 // The HTTP edge (shared-masker docs/EXPRESS-RECIPE.md): 415 for a charset other than utf-8, 405 with Allow from one route table, the page shell for
 // PAGE ADDRESSES only, a workspace rule that refuses credential-looking ids before any state exists, a catch-all error handler that never echoes input,
 // and masking at WRITE time for state that outlives the request. Credential-shaped values are built at run time (the scanners dislike literals).
+import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -46,7 +47,7 @@ async function captured(fn) {
   return seen.join('\n');
 }
 
-test('415: a charset other than utf-8 is refused with a fixed body on all 11 routes and the page, and the typed value is never echoed or logged', async () => {
+test('415: a charset other than utf-8 is refused with a fixed body on all 12 routes and the page, and the typed value is never echoed or logged', async () => {
   assert.equal(GET_ROUTES.length + POST_ROUTES.length, 12);
   await withApp(async (url) => {
     const printed = await captured(async () => {

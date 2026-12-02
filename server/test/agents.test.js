@@ -1,3 +1,4 @@
+import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AGENTS, AGENT_IDS, KINDS, nativeOutcome, nativeRequest, parsePayload, respond, unreachableOutcome } from '../src/agents.js';

@@ -37,6 +37,7 @@ import { REAL_SCENARIO_IDS } from './realAgent/scenarios.js';
 import { SESSION_ID, SIZE_LIMITS, createTerminalManager, inDocker } from './realAgent/terminalSession.js';
 import { boundedWait } from './realAgent/wait.js';
 import { createClaudeChat } from './claudeChat.js';
+import { createClaudeAgent } from './claudeAgent.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST = process.env.WEB_DIST || path.resolve(HERE, '../../web/dist');
@@ -48,6 +49,7 @@ const ROUTES = {
   '/api/real-agent/status': ['GET'], '/api/real-agent/run': ['POST'],
   '/api/real-agent/terminal': ['POST'], '/api/real-agent/stream': ['GET'], '/api/real-agent/keys': ['POST'], '/api/real-agent/stop': ['POST'],
   '/api/claude-chat': ['GET', 'POST'],
+  '/api/claude-agent': ['GET', 'POST'],
   '/api/config': ['POST'], '/api/evaluate': ['POST'], '/api/provenance': ['POST'], '/api/hook': ['POST'], '/api/reset': ['POST'],
 };
 const METHODS = buildMethodTable(ROUTES);
@@ -66,7 +68,7 @@ const fail = (res, status, code, headers = {}) => res.set(headers).status(status
 const CONFIG = process.env.CUSTOMER_CONFIG || path.resolve(HERE, '../../customer.config.json');
 
 // `gatewayConfig` reads the AI Gateway settings. The process entry point (index.js) passes the ones it started with, because its network guard was built from them.
-export function createApp({ source = defaultMode(), retired = retiredMode(process.env), gatewayConfig = null, health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), claudeChat = createClaudeChat({ env }), realAgent = null, realTerminals = undefined } = {}) {
+export function createApp({ source = defaultMode(), retired = retiredMode(process.env), gatewayConfig = null, health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), claudeChat = createClaudeChat({ env }), claudeAgent = createClaudeAgent({ env }), realAgent = null, realTerminals = undefined } = {}) {
   // The runtime server-side mode (rule 19). `picked` starts where the lab opens (CODING_AGENTS_LAB_MODE) and the header's toggle switches it. The mode that RUNS is mock while Real
   // cannot run (only one gateway setting set).
   let picked = source;
@@ -105,7 +107,7 @@ export function createApp({ source = defaultMode(), retired = retiredMode(proces
   const api = express.Router();
   // A hook event can carry a long tool result; the hook trims every field to its head and tail (trim.js) and the gateway scans the first
   // and last 4000 characters of a field. Everything else is small.
-  api.use((req, res, next) => express.json({ limit: req.path === '/hook' ? '256kb' : '16kb' })(req, res, next));
+  api.use((req, res, next) => express.json({ limit: req.path === '/hook' ? '256kb' : req.path === '/claude-agent' ? '64kb' : '16kb' })(req, res, next));
   api.use((req, res, next) => {
     if (!DECIDING_ROUTES.has(req.path.replace(/\/+$/, '').toLowerCase()) || !asksForDecider(req)) return next();
     runLog.turnedAway('no_decider_choice');
@@ -135,6 +137,17 @@ export function createApp({ source = defaultMode(), retired = retiredMode(proces
     noStore(res);
     if (!objectBody(req)) return res.status(400).json({ error: 'bad_request', message: 'A JSON object is required.' });
     const result = await claudeChat.send(id, req.body);
+    return res.status(result.status).json(result.body);
+  });
+
+  // A separate lab-built agent loop: the browser supplies virtual files and performs the tools. The
+  // server mediates real model replies but has no file or shell tools and starts no conversation itself.
+  api.get('/claude-agent', (_req, res) => { noStore(res); res.json(claudeAgent.status()); });
+  api.post('/claude-agent', async (req, res) => {
+    const id = ws(req, res); if (!id) return;
+    noStore(res);
+    if (!objectBody(req)) return res.status(400).json({ error: 'bad_request', message: 'A JSON object is required.' });
+    const result = await claudeAgent.send(id, req.body);
     return res.status(result.status).json(result.body);
   });
 
@@ -341,7 +354,7 @@ export function createApp({ source = defaultMode(), retired = retiredMode(proces
     }
   });
   // Reset clears this workspace's audit trail, recorded gaps and run records only (all three live in the workspace's state).
-  api.post('/reset', (req, res) => { const id = ws(req, res); if (!id) return; noStore(res); workspaces.reset(id); claudeChat.reset(id); return res.json({ reset: 'ok', workspace: id }); });
+  api.post('/reset', (req, res) => { const id = ws(req, res); if (!id) return; noStore(res); workspaces.reset(id); claudeChat.reset(id); claudeAgent.reset(id); return res.json({ reset: 'ok', workspace: id }); });
   app.use('/api', api);
 
   if (fs.existsSync(path.join(webDist, 'index.html'))) {

@@ -1,6 +1,7 @@
 // The lab NEVER writes a person's own agent configuration or settings (home folder, /Library, /etc). The only thing it writes is a real-agent run's own per-run
 // configuration, inside the throwaway os.tmpdir()/coding-agents-lab-run-* folder, through server/src/realAgent/runDir.js. Generated configuration is displayed and
 // downloadable text only. This pins all of that in the source.
+import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

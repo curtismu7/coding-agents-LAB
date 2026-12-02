@@ -3,6 +3,7 @@
 // Every probe goes to two slots (round robin) and the first probe of every family goes to every slot, so each slot sees a spread of every family. The five
 // Typed-action slots plus typed "down" see every 20th probe. The 338 structured probes go to 8 structured slots.
 // The probe secret must be absent from every answer (status line, headers, body), from the state read back afterwards and from stdout and stderr.
+import './isolate.js';
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
@@ -59,6 +60,7 @@ const cfgAt = (slot, make) => (row) => probe(slot, row, 'POST', '/api/config', {
 const chatAt = (slot, make) => (row) => probe(slot, row, 'POST', '/api/claude-chat', { body: make(row.input) }); // unconfigured: fixed answers, no upstream
 const getAt = (slot, make, headers) => (row) => probe(slot, row, 'GET', make(row.input, enc(row.input)), { headers: headers ? headers(row.input) : {} });
 const realRunAt = (slot, body) => (row) => probe(slot, row, 'POST', '/api/real-agent/run', { body: body(row.input), headers: { 'x-workspace': CW } });
+const agentAt = (slot, make) => (row) => probe(slot, row, 'POST', '/api/claude-agent', { body: make(row.input), headers: { 'x-workspace': CW } }); // unconfigured: fixed answers, no upstream
 const scMock = { mode: 'mock', agent: 'cursor', scenario: 'destructive-shell' };
 const hi = () => ({ hook_event_name: 'UserPromptSubmit', prompt: 'hi' });
 const TEXT_SLOTS = [
@@ -67,6 +69,9 @@ const TEXT_SLOTS = [
   chatAt('chat roles and unknown fields', (p) => ({ messages: [{ role: p, content: p }], [p]: p })),
   chatAt('chat body string', (p) => p),
   chatAt('chat history', (p) => ({ messages: p, confirmExternal: true })),
+  agentAt('agent prompt', (p) => ({ messages: [{ role: 'user', content: p }], workspace: [{ path: 'sandbox:/safe.js', content: p }], confirmExternal: true })),
+  agentAt('agent consent, path and tool name', (p) => ({ messages: [{ role: 'user', content: p }, { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_a', name: p, input: { path: p } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_a', content: p }] }], workspace: [{ path: p, content: p }], confirmExternal: p })),
+  agentAt('agent unknown fields', (p) => ({ messages: p, workspace: p, confirmExternal: true, [p]: p })),
   provAt('prov scenario', (p) => ({ scenario: p })), provAt('prov vertical', (p) => ({ scenario: 'agent-push', vertical: p })), provAt('prov down', (p) => ({ scenario: 'agent-push', down: p })),
   provAt('prov config Gateways', (p) => ({ scenario: 'agent-push', down: true, config: { Enabled: true, Gateways: [p] } })), provAt('prov extra keys', (p) => ({ scenario: 'agent-push', [p]: p })), provAt('prov body string', (p) => p),
   evalAt('eval scenario', (p) => ({ mode: 'mock', agent: 'cursor', scenario: p })), evalAt('eval agent', (p) => ({ mode: 'mock', agent: p, scenario: 'destructive-shell' })),
@@ -100,7 +105,7 @@ const TEXT_SLOTS = [
   realRunAt('real run config Gateways', (p) => ({ agent: 'claude-code', scenario: 'benign', mode: 'mock', config: { Enabled: true, Gateways: [p] } })), realRunAt('real run extra key', (p) => ({ agent: 'claude-code', scenario: 'benign', mode: 'mock', [p]: p })),
   realRunAt('real run custom text', (p) => ({ agent: 'claude-code', scenario: 'benign', mode: 'mock', custom: { kind: 'shell', text: p }, command: p, prompt: p })), realRunAt('real run body array', (p) => [p]), realRunAt('real run body string', (p) => p),
   getAt('story query', (p, q) => `/api/story?vertical=${q}&name=${q}&x=${q}&${q}=${q}`), getAt('diagram query', (p, q) => `/api/diagram?name=${q}&vertical=${q}`), getAt('audit query', (p, q) => `/api/audit?x=${q}&${q}=${q}`, () => ({ 'x-workspace': CW })),
-  getAt('gaps query', (p, q) => `/api/gaps?x=${q}`, () => ({ 'x-workspace': CW })), getAt('info query', (p, q) => `/api/info?x=${q}`), getAt('sources query', (p, q) => `/api/sources?x=${q}`), getAt('health query', (p, q) => `/api/health?x=${q}`), getAt('claude chat status query', (p, q) => `/api/claude-chat?x=${q}`),
+  getAt('gaps query', (p, q) => `/api/gaps?x=${q}`, () => ({ 'x-workspace': CW })), getAt('info query', (p, q) => `/api/info?x=${q}`), getAt('sources query', (p, q) => `/api/sources?x=${q}`), getAt('health query', (p, q) => `/api/health?x=${q}`), getAt('claude chat status query', (p, q) => `/api/claude-chat?x=${q}`), getAt('claude agent status query', (p, q) => `/api/claude-agent?x=${q}`),
   getAt('header x-lab-vertical', () => '/api/story', (p) => ({ 'x-lab-vertical': hdr(p) })), getAt('header x-workspace story', () => '/api/story', (p) => ({ 'x-workspace': hdr(p) })), getAt('header x-workspace audit', () => '/api/audit', (p) => ({ 'x-workspace': hdr(p) })),
   getAt('header traceparent', () => '/api/story', (p) => ({ traceparent: hdr(p) })), getAt('header referer cookie authorization', () => '/api/story', (p) => ({ referer: hdr(p), cookie: hdr(p), authorization: hdr(p) })),
   getAt('header user-agent forwarded', () => '/api/story', (p) => ({ 'user-agent': hdr(p), 'x-forwarded-for': hdr(p) })), getAt('header origin', () => '/api/story', (p) => ({ origin: `https://${hdr(p).replace(/[^a-z0-9.@:-]/gi, '')}.example` })),

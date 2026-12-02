@@ -30,6 +30,24 @@ describe("lab-drawn Claude terminal", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it("keeps simulated tool orchestration separate from text-only chat and scripted hooks", async () => {
+    await mount();
+    const post = vi.spyOn(api, "postJson").mockResolvedValue({ ok: true, body: { content: [{ type: "text", text: "Simulated tool answer." }], stopReason: "end_turn", model: "claude-test" } });
+    await userEvent.selectOptions(screen.getByTestId("claude-source"), "agent");
+    expect(screen.getByTestId("claude-agent")).toBeInTheDocument();
+    expect(screen.queryByTestId("claude-draft")).toBeNull();
+    await userEvent.click(screen.getByTestId("agent-submit"));
+    expect(post).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByTestId("agent-consent"));
+    await act(async () => { screen.getByTestId("agent-submit").click(); });
+    expect(await screen.findByText("Simulated tool answer.")).toBeInTheDocument();
+    expect(post).toHaveBeenCalledWith("/api/claude-agent", expect.objectContaining({ confirmExternal: true }), expect.anything());
+    await userEvent.selectOptions(screen.getByTestId("claude-source"), "scripted");
+    expect(screen.queryByTestId("claude-agent")).toBeNull();
+    await userEvent.click(screen.getByTestId("claude-fill"));
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
   it("shows one scripted result even when the same evaluation is rendered again", async () => {
     vi.spyOn(api, "getJson").mockResolvedValue(configured);
     const runScenario = vi.fn().mockResolvedValue(null);

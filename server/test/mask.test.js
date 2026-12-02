@@ -1,4 +1,5 @@
 // Masking is a heuristic; these pin the shapes it must catch and the sentences it must leave readable. Numbers in the assertions are literals.
+import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MARK, TOO_LONG, cut, maskDeep, maskText, redact } from '../src/mask.js';

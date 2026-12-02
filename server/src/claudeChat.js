@@ -7,7 +7,7 @@
 // errors stay on the server and are never logged. fetchFn and the clocks are injectable for offline tests.
 import { maskText } from './mask.js';
 
-export const CLAUDE_API_KEY = 'CODING_AGENTS_LAB_CLAUDE_API_KEY';
+export const CLAUDE_API_KEY = 'ANTHROPIC_API_KEY';
 export const CLAUDE_MODEL_KEY = 'CODING_AGENTS_LAB_CLAUDE_MODEL';
 export const CLAUDE_HOST = 'api.anthropic.com';
 export const CLAUDE_URL = `https://${CLAUDE_HOST}/v1/messages`;
@@ -104,10 +104,14 @@ export function createClaudeChat({ env = process.env, fetchFn = fetch, timeoutMs
       if (!body) throw new Error('missing upstream body');
       const reader = body.getReader();
       const decoder = new TextDecoder();
-      raw = ''; let done = false;
-      while (!done) { // cap bytes as well as decoded characters, without buffering an unbounded response
+      raw = ''; let done = false; let bytes = 0;
+      while (!done) { // cap bytes before decoding, without buffering an unbounded response
         const part = await reader.read(); done = part.done;
-        if (part.value) { if ((raw += decoder.decode(part.value, { stream: !done })).length > MAX_REPLY_BYTES) { await reader.cancel(); throw new Error('upstream response too large'); } }
+        if (part.value) {
+          bytes += part.value.byteLength;
+          if (bytes > MAX_REPLY_BYTES) { await reader.cancel(); throw new Error('upstream response too large'); }
+          raw += decoder.decode(part.value, { stream: !done });
+        }
       }
       raw += decoder.decode();
       if (raw.length > MAX_REPLY_BYTES) throw new Error('upstream response too large');

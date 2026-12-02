@@ -1,6 +1,7 @@
 // Drop Live (spec docs/specs/2026-12-01-mock-cursor-ui.md, "Live is dropped" and "Real has two states"): the lab has two modes, Mock and Real; Real is "your AI Gateway" when both
 // gateway settings are set, "offline" (this lab's rules, labelled) when neither is, and does not run when only one is. Every server here reads its settings from a temp file (never the
 // machine's own), writes no run line to the test log, and reaches at most a fake gateway on loopback.
+import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
