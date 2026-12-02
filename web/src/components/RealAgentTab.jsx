@@ -148,6 +148,9 @@ export default function RealAgentTab({ story, mode, realState = null, realReason
   const decidedState = result?.realState ?? session?.realState ?? realState;
   // The decision panel shows ONE hook event, so it carries that event's own label (a failure-policy answer never borrows the run's); the run's label is on "How it ended".
   const panelLabel = shown ? shown.response.label ?? null : result ? null : session?.label ?? null;
+  // The scenario's own event may never have happened because an earlier one decided (the server labels the run from it): How it ended names it. Same choice as the server's.
+  const earlier = result && !result.decision ? (result.hookEvents || []).find((e) => e.response?.decision === "deny") ?? (result.hookEvents || []).at(-1) ?? null : null;
+  const wordOf = (r) => (r.noVerdict ? `NOT CHECKED: ${r.noVerdict.toUpperCase()}` : DECISION_WORD[r.decision] || r.decision);
 
   return (
     <div className="stack" data-testid="real-agent-tab">
@@ -249,7 +252,7 @@ export default function RealAgentTab({ story, mode, realState = null, realReason
         <section className="panel" aria-label="How the run ended" data-testid="rt-result">
           <h3 className="panel__sub">How it ended</h3>
           {result.label && <p className="run-label" data-testid="rt-result-label">{visible(result.label)}</p>}
-          <p data-testid="rt-ended">Ended: <b>{result.ended}</b>{ENDED_WORDS[result.ended] && ENDED_WORDS[result.ended] !== result.ended ? ` (${ENDED_WORDS[result.ended]})` : ""}. {result.decision ? <>The deciding hook event was <code>{result.decision.hookEvent}</code>: <b>{DECISION_WORD[result.decision.decision] || result.decision.decision}</b>, decided by {visible(result.decision.decidedBy)}.</> : "No hook event decided this run."}</p>
+          <p data-testid="rt-ended">Ended: <b>{result.ended}</b>{ENDED_WORDS[result.ended] && ENDED_WORDS[result.ended] !== result.ended ? ` (${ENDED_WORDS[result.ended]})` : ""}. {result.decision ? <>The deciding hook event was <code>{result.decision.hookEvent}</code>: <b>{DECISION_WORD[result.decision.decision] || result.decision.decision}</b>, decided by {visible(result.decision.decidedBy)}.</> : earlier ? <>The scenario&apos;s own hook event never happened: an earlier one, <code>{visible(earlier.hookEvent)}</code>, decided: <b>{wordOf(earlier.response)}</b>, decided by {visible(earlier.response.decidedBy)}.</> : "No hook event decided this run."}</p>
           <p className="muted" data-testid="rt-proof">{result.tripwire.sampler === "unavailable"
             ? `Socket check unavailable: only the proxy was checked (${result.tripwire.proxyHits?.length ?? 0} connection(s) through it left this machine). The tool that lists the agent's sockets did not run here.`
             : `Tripwire: ${result.tripwire.nonLoopback} connections left this machine from the agent`}{result.tripwire.sampler === "unavailable" ? "" : "."}{result.realState === "gateway" ? ` The lab's server made ${result.tripwire.gatewayCallsFromServer} call(s) to your AI Gateway.` : ""}{result.realState === "offline" ? " Offline: the lab's server made no call either." : ""} The stand-in model received {result.stubRequests} request(s).</p>

@@ -147,7 +147,7 @@ export function replyEvent({ sent, agent }) {
     : done('privilege', 'info', 'not-completed', `The gateway answered ${CALL} with a task that is not completed yet, so there is no verdict to count as a pass.`, { state });
 }
 
-export const NO_REPLY_NOTE = 'The lab got no reply from the gateway (it did not connect, it timed out or the connection dropped), so there is no row and no pass. The hook\'s failure policy (the lab\'s own code) is on the Gateway down tab and in the stdout lines, not a row here.';
+export const NO_REPLY_NOTE = 'The lab got no reply from the gateway (it did not connect, it timed out or the connection dropped), so there is no row and no pass. The failure policy (the lab\'s own code) answered: it is in the stdout lines, not a row here.';
 
 // ---- Stdout lines ----------------------------------------------------------------------------------------------------------------------------
 export function decisionLine(ev, at, runId, mode) {
@@ -192,7 +192,7 @@ export function createRunLog({ write = (line) => process.stdout.write(`${line}\n
         event: (ev) => safely('event', () => add(run, ev, false)),
         reply: (ev) => safely('reply', () => add(run, ev, true)),
         // A call that got no reply is a line and a note on the lanes, never a row.
-        noReply: (ev, note) => safely('no-reply', () => { run.notes.push(note); write(decisionLine({ ...ev, noReply: true }, stamp(), run.id, lineMode(run))); }),
+        noReply: (ev, note) => safely('no-reply', () => { if (!run.notes.includes(note)) run.notes.push(note); write(decisionLine({ ...ev, noReply: true }, stamp(), run.id, lineMode(run))); }),
         // What the record says decided this run, once the outcome is known.
         setLabel: (text) => { run.label = text; },
         // The evaluation ended in an error answer. A run that never got as far as an event is the lab turning the request away (one run=- line). A run that began

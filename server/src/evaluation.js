@@ -88,43 +88,49 @@ export function dialogFor({ agent, call, outcome, reason }) {
 }
 
 // ---- Raw hops with W3C traceparent. ------------------------------------------------------------------------------------------
-// `inProcess` is an evaluation the server did itself (a typed action, or Real offline): the hops say what happened, with no hook and no POST in them.
-export function buildHops({ trace, agent, hookRequest, native, evaluation, down, mode, inProcess = false }) {
-  const a = agentById(agent);
-  const ids = [trace.span(), trace.span(), trace.span(), trace.span()];
-  const tp = ids.map((id) => formatTraceparent(trace.traceId, id));
-  if (inProcess) {
-    return [
-      { n: 1, from: 'agent', to: 'rules', label: `The lab reads ${a.name}'s event in the server's own process: no hook script ran and nothing was posted`, traceparent: tp[0], request: `EVENT (${mode}, in process)\n${JSON.stringify(hookRequest, null, 2)}`, response: down ? 'nothing was evaluated: the gateway is set to unreachable' : `decision: ${evaluation.decision}\nreason code: ${evaluation.reasonCode}\ndecided by: ${evaluation.decidedBy}` },
-      { n: 2, from: 'rules', to: 'agent', label: down ? "The failure policy's answer, written in the agent's own shape" : "The answer, written by the lab in the agent's own shape", traceparent: tp[1], request: `ANSWER (${mode}, in process)`, response: JSON.stringify(native ?? {}, null, 2) },
-    ];
+// The hops say what happened. Only Mock's recorded table is an ILLUSTRATION of the hook flow (nothing runs), and every one of its hops says "Simulated". Everything else is what
+// this server did itself: no hook script runs on the Evaluate and Gateway down tabs and nothing is posted to /api/hook. `from` and `to` name who really did each stage
+// ('server' is this lab's server); the Diagram tab places each hop on the arrow that stands for that stage.
+function hopList(trace) {
+  const hops = [];
+  const add = (from, to, label, request, response) => { hops.push({ n: hops.length + 1, from, to, label, traceparent: formatTraceparent(trace.traceId, trace.span()), request, response }); };
+  return { hops, add };
+}
+const decisionText = (evaluation) => (evaluation ? `decision: ${evaluation.decision}\nreason code: ${evaluation.reasonCode}\ndecided by: ${evaluation.decidedBy}` : '(no evaluation)');
+const answerText = (native) => JSON.stringify(native ?? {}, null, 2);
+
+// Mock, a scripted action: the table is read. The hops illustrate the flow a managed hook would run.
+export function buildTableHops({ trace, agent, hookRequest, native, evaluation, down = false }) {
+  const a = agentById(agent); const { hops, add } = hopList(trace);
+  add('agent', 'hook', `Simulated: ${a.name} would write this event to its hook`, `SIMULATED (nothing ran)\n${JSON.stringify(hookRequest, null, 2)}`, '(simulated: the lab read its recorded table)');
+  if (down) add('hook', 'gateway', 'Simulated: a hook would find the gateway unreachable', 'SIMULATED: no request was made', 'nothing was sent and nothing answered');
+  else {
+    add('hook', 'gateway', 'Simulated: a hook would post the event with the device identity', 'SIMULATED: nothing was posted', '(simulated)');
+    add('gateway', 'rules', 'Simulated: the recorded table row, generated from the same detection and policy', 'SIMULATED: the table was read, no rule ran now', decisionText(evaluation));
   }
-  const hops = [
-    { n: 1, from: 'agent', to: 'hook', label: `${a.name} writes the event to the hook's stdin`, traceparent: tp[0], request: `stdin of hooks/lab-hook.mjs --agent ${agent}\n${JSON.stringify(hookRequest, null, 2)}`, response: '(the hook reads it, finds the action, and asks the gateway)' },
-  ];
-  if (down) {
-    hops.push({ n: 2, from: 'hook', to: 'gateway', label: 'Hook tries the gateway: unreachable', traceparent: tp[1], request: `POST http://127.0.0.1:1/api/hook (nothing listens)\ntraceparent: ${tp[1]}`, response: 'connection refused (or timed out)' });
-  } else {
-    hops.push({ n: 2, from: 'hook', to: 'gateway', label: 'Hook posts the event with the device identity', traceparent: tp[1], request: `POST /api/hook (loopback)\ntraceparent: ${tp[1]}\ncontent-type: application/json\n\n{ "agent": "${agent}", "certSubject": "<MOCK certificate subject>", "payload": <the event above> }`, response: `200 OK\ntraceparent: ${tp[1]}` });
-    hops.push({ n: 3, from: 'gateway', to: 'rules', label: 'Gateway evaluates with the same detection and policy', traceparent: tp[2], request: `RULES (${mode}, in process)\ntraceparent: ${tp[2]}`, response: evaluation ? `decision: ${evaluation.decision}\nreason code: ${evaluation.reasonCode}\ndecided by: ${evaluation.decidedBy}` : '(no evaluation)' });
-  }
-  hops.push({ n: hops.length + 1, from: 'hook', to: 'agent', label: down ? 'Hook answers by its own failure policy' : 'Hook prints the agent-native answer', traceparent: tp[3], request: `stdout of the hook (exit code 0)`, response: JSON.stringify(native ?? {}, null, 2) });
+  add('hook', 'agent', down ? 'Simulated: the hook would answer by its failure policy' : 'Simulated: the native answer a hook would print', 'SIMULATED: no hook ran', answerText(native));
   return hops;
 }
 
-// Raw hops for Real with a gateway: the lab forwards the event to your AI Gateway. The request shows the
-// A2A JSON-RPC body (the bearer is never in any hop). sent comes from aiguard.sendToAiGuard.
-export function buildRealHops({ trace, agent, hookRequest, native, sent, evaluation, mode }) {
-  const a = agentById(agent);
-  const ids = [trace.span(), trace.span(), trace.span(), trace.span(), trace.span()];
-  const tp = ids.map((id) => formatTraceparent(trace.traceId, id));
-  return [
-    { n: 1, from: 'agent', to: 'hook', label: `${a.name} writes the event to the hook's stdin`, traceparent: tp[0], request: `stdin of hooks/lab-hook.mjs --agent ${agent}\n${JSON.stringify(hookRequest, null, 2)}`, response: '(the hook reads it and asks the lab gateway)' },
-    { n: 2, from: 'hook', to: 'gateway', label: 'Hook posts the event with the device identity', traceparent: tp[1], request: `POST /api/hook (loopback)\ntraceparent: ${tp[1]}\ncontent-type: application/json\n\n{ "agent": "${agent}", "certSubject": "<MOCK certificate subject>", "payload": <the event above> }`, response: `200 OK\ntraceparent: ${tp[1]}` },
-    { n: 3, from: 'gateway', to: 'aiguard', label: 'The lab gateway forwards the event to your AI Gateway (Bearer auth, key never shown)', traceparent: tp[2], request: `POST <AIGATEWAY>/message/send\ntraceparent: ${tp[2]}\nauthorization: Bearer <write-only>\n\n${JSON.stringify({ jsonrpc: '2.0', method: 'message/send', params: { metadata: { codingAgent: agent, developer: '<the device certificate subject>', device: '<the device id>' }, message: { role: 'user', parts: [{ kind: 'text', text: '<the event text>' }] } } }, null, 2)}`, response: `HTTP ${sent.status}\n${sent.raw ? sent.raw.slice(0, 800) : '(empty)'}` },
-    { n: 4, from: 'gateway', to: 'rules', label: evaluation?.noVerdict ? 'The answer holds no verdict' : 'The answer is mapped to a decision', traceparent: tp[3], request: `MAPPING (lab-invented)\ntraceparent: ${tp[3]}`, response: evaluation ? `${evaluation.noVerdict ? `no decision: the gateway gave no verdict\nfailure policy: ${evaluation.noVerdict}` : `decision: ${evaluation.decision}`}\nreason code: ${evaluation.reasonCode}\ndecided by: ${evaluation.decidedBy}` : '(no mapping)' },
-    { n: 5, from: 'hook', to: 'agent', label: 'Hook prints the agent-native answer', traceparent: tp[4], request: `stdout of the hook (exit code 0)`, response: JSON.stringify(native ?? {}, null, 2) },
-  ];
+// This server did everything itself: a typed action in Mock, Real offline, or the Gateway down tab (nothing is called there).
+export function buildServerHops({ trace, agent, hookRequest, native, evaluation, mode, down = false }) {
+  const a = agentById(agent); const { hops, add } = hopList(trace);
+  add('agent', 'server', `The lab reads ${a.name}'s event in the server's own process: no hook script ran and nothing was posted`, `EVENT (${mode}, in process)\n${JSON.stringify(hookRequest, null, 2)}`, '(read by the server)');
+  if (!down) add('server', 'rules', "This lab's rules judge it, in the same process", `RULES (${mode}, in process)`, decisionText(evaluation));
+  add('server', 'agent', down ? "The gateway is set to unreachable, so nothing was called: the failure policy answers, written by the lab in the agent's own shape" : "The answer, written by the lab in the agent's own shape", `ANSWER (${mode}, in process)`, answerText(native));
+  return hops;
+}
+
+// Real with a gateway: this server calls your AI Gateway itself. The request shows the A2A JSON-RPC body (the bearer is never in any hop). `sent` comes from
+// aiguard.sendToAiGuard, or is null when no reply came.
+export function buildGatewayHops({ trace, agent, hookRequest, native, sent, evaluation }) {
+  const a = agentById(agent); const { hops, add } = hopList(trace);
+  add('agent', 'server', `The lab reads ${a.name}'s event in the server's own process: no hook script ran and nothing was posted to the lab`, `EVENT (real, in process)\n${JSON.stringify(hookRequest, null, 2)}`, '(read by the server)');
+  const body = JSON.stringify({ jsonrpc: '2.0', method: 'message/send', params: { metadata: { codingAgent: agent, developer: '<the device certificate subject>', device: '<the device id>' }, message: { role: 'user', parts: [{ kind: 'text', text: '<the event text>' }] } } }, null, 2);
+  add('server', 'aiguard', "The lab's server sends the event to your AI Gateway (Bearer auth, key never shown)", `POST <AIGATEWAY>/message/send\nauthorization: Bearer <write-only>\n\n${body}`, sent ? `HTTP ${sent.status}\n${sent.raw ? sent.raw.slice(0, 800) : '(empty)'}` : 'no reply (it did not connect, it timed out or the connection dropped)');
+  if (sent) add('gateway', 'rules', evaluation?.noVerdict ? 'The answer holds no verdict' : 'The answer is mapped to a decision', 'MAPPING (lab-invented, in process)', evaluation ? `${evaluation.noVerdict ? `no decision: the gateway gave no verdict\nfailure policy: ${evaluation.noVerdict}` : `decision: ${evaluation.decision}`}\nreason code: ${evaluation.reasonCode}\ndecided by: ${evaluation.decidedBy}` : '(no mapping)');
+  add('server', 'agent', evaluation?.noVerdict ? "The failure policy's answer, written by the lab in the agent's own shape" : "The answer, written by the lab in the agent's own shape", 'ANSWER (real, in process)', answerText(native));
+  return hops;
 }
 
 export { mockCertSubject, identityFrom, unreachableOutcome };

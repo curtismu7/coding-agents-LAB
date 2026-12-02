@@ -10,7 +10,7 @@ import { handleHook } from '../service.js';
 import { newTrace, formatTraceparent } from '../trace.js';
 import { OFFLINE_LABEL, decisionLabel, sendToAiGuard } from '../aiguard.js';
 import { GATEWAY_TIMEOUT_MS } from './constants.js';
-import { NO_REPLY_NOTE, hookAnswerEvent, policyEvent, replyEvent, safely } from '../runObs.js';
+import { NO_REPLY_NOTE, failurePolicyEvent, hookAnswerEvent, policyEvent, replyEvent, safely } from '../runObs.js';
 
 const readJson = (req) => new Promise((resolve) => { const c = []; let n = 0; req.on('data', (d) => { n += d.length; if (n < 600_000) c.push(d); }); req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(c).toString('utf8'))); } catch { resolve(null); } }); });
 
@@ -19,7 +19,8 @@ async function decideReal({ body, cast, ws, workspaces, run, failClosed, cfg, fe
   const who = identityFrom(mockCertSubject(cast));
   const call = parsePayload(agent, payload);
   if (!call) return maskDeep({ handled: false, native: {}, decision: 'allow', reasonCode: 'IGNORED-EVENT', reason: 'Not an event the lab evaluates.', findings: [], identity: who, traceId: trace.traceId, source: 'AI Gateway' });
-  const failure = (u, decidedBy) => {
+  const failure = (u, decidedBy, status) => {
+    safely('failure-policy', () => run.event(failurePolicyEvent({ agent, kind: call.kind, failClosed, refused: u.refused, status }))); // a line of this run, never a row of a gateway record
     const gap = { agent, kind: call.kind, identity: who.identity, device: who.device, failClosed, outcome: u.refused ? 'refused' : 'proceeded', reasonCode: u.reasonCode, reason: u.reason };
     workspaces.addGap(ws, { ...gap, mode: 'real' });
     return maskDeep({ handled: true, kind: call.kind, native: respond(agent, call.kind, u.native, u.reason), decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy, outcome: { native: u.native, covered: true, refused: u.refused }, identity: who, traceId: trace.traceId, source: 'lab failure policy', label: decisionLabel('gateway', { noVerdict: true }), gap, noVerdict: u.refused ? 'refused' : 'proceeded' }); // nobody checked the action: the page never draws it as ALLOW or DENY
@@ -34,7 +35,7 @@ async function decideReal({ body, cast, ws, workspaces, run, failClosed, cfg, fe
   safely('reply', () => run.reply(replyEvent({ sent, agent })));
   const m = sent.mapped;
   // No recognized verdict (HTTP 401, 403 or 5xx, an unrecognized JSON-RPC error, a task not completed yet): information, never an allow. The hook's failure policy answers.
-  if (!m || m.decision === 'info') return failure(answeredOutcome(agent, call.kind, sent.status, failClosed, m?.reasonCode === 'INFO-AIGUARD-NOT-COMPLETED'), 'the hook\'s failure policy (the gateway gave no verdict)');
+  if (!m || m.decision === 'info') return failure(answeredOutcome(agent, call.kind, sent.status, failClosed, m?.reasonCode === 'INFO-AIGUARD-NOT-COMPLETED'), 'the hook\'s failure policy (the gateway gave no verdict)', sent.status);
   const outcome = nativeOutcome(agent, call.kind, m.decision);
   const reason = `${m.decidedBy}.`;
   workspaces.addAudit(ws, { agent, kind: call.kind, identity: who.identity, device: who.device, decision: m.decision, reasonCode: m.reasonCode, nativeDecision: outcome.native, traceId: trace.traceId, mode: 'real' });

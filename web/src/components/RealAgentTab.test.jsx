@@ -445,3 +445,28 @@ describe("real agent tab: review of PR #48", () => {
     expect(screen.getByTestId("rt-result-label")).toHaveTextContent("Decided by your AI Gateway");
   });
 });
+
+describe("real agent tab: second review", () => {
+  const run = async (end, hooks) => {
+    status(AVAILABLE);
+    handlers["/api/real-agent/terminal"] = () => json({ id: "rt-0123456789abcdef", scenario: "hidden-instructions", mode: "real", realState: "gateway", state: "starting", source: "AI Gateway", version: "2.1.319", cols: 100, rows: 30 });
+    handlers["/api/real-agent/stream"] = () => new Response(sse([["end", { mode: "real", realState: "gateway", decision: null, hookEvents: hooks, tripwire: { nonLoopback: 0, sampler: "ok", gatewayCallsFromServer: 1 }, stubRequests: 0, obs: { began: false }, ...end }]]));
+    handlers["/api/audit"] = () => json({ audit: [] });
+    render(<RealAgentTab {...props} realState="gateway" />);
+    await userEvent.click(await screen.findByTestId("ra-run"));
+    return screen.findByTestId("rt-ended");
+  };
+  it("3: when an earlier event decided, How it ended says so and names it", async () => {
+    const ended = await run({ ended: "refused_before_deciding_event", label: "Decided by your AI Gateway" }, [{ hookEvent: "UserPromptSubmit", response: { decision: "deny", decidedBy: "your AI Guard (real gateway)" } }]);
+    expect(ended).toHaveTextContent("The scenario's own hook event never happened: an earlier one, UserPromptSubmit, decided: DENY, decided by your AI Guard (real gateway).");
+    expect(ended).not.toHaveTextContent("No hook event decided");
+  });
+  it("3: a failure-policy answer there is NOT CHECKED, not a DENY or ALLOW", async () => {
+    const ended = await run({ ended: "refused_before_deciding_event", label: "No verdict from your AI Gateway: the failure policy answered" }, [{ hookEvent: "UserPromptSubmit", response: { decision: "deny", noVerdict: "refused", decidedBy: "the hook's failure policy (the AI Guard service did not answer)" } }]);
+    expect(ended).toHaveTextContent("UserPromptSubmit, decided: NOT CHECKED: REFUSED");
+  });
+  it("3: with no hook event at all it still says nothing decided", async () => {
+    const ended = await run({ ended: "no_decision", label: "Your AI Gateway answers the hook; no hook decision in this run" }, []);
+    expect(ended).toHaveTextContent("No hook event decided this run.");
+  });
+});

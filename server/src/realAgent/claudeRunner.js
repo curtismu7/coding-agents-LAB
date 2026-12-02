@@ -20,7 +20,7 @@ import { FINAL_SENTENCE, createStubModel } from './stubModel.js';
 import { createTripwire } from './tripwire.js';
 import { DEAD_GATEWAY } from '../live.js';
 import { decisionLabel, realNotConfiguredReason, realStateOf, runLabel } from '../aiguard.js';
-import { safely } from '../runObs.js';
+import { failurePolicyEvent, safely } from '../runObs.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HOOK = path.resolve(HERE, '../../../hooks/lab-hook.mjs');
@@ -261,7 +261,10 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
         const u = unreachableOutcome(AGENT_ID, sc.kind, failClosed);
         const who = identityFrom(mockCertSubject(cast));
         gap = { agent: AGENT_ID, kind: sc.kind, identity: who.identity, device: who.device, failClosed, outcome: u.refused ? 'refused' : 'proceeded', reasonCode: u.reasonCode, reason: u.reason, summary: summarize(sc.kind === 'prompt' ? { kind: 'prompt', text: '(scripted prompt)' } : { kind: 'shell', command: '(scripted step)' }) };
-        if (hookFired > 0) workspaces.addGap(ws, { ...gap, scenario, mode: offline ? 'offline' : mode });
+        if (hookFired > 0) {
+          workspaces.addGap(ws, { ...gap, scenario, mode: offline ? 'offline' : mode });
+          safely('failure-policy', () => obs.event(failurePolicyEvent({ agent: AGENT_ID, kind: sc.kind, failClosed, refused: u.refused })));
+        }
         const response = { handled: true, kind: sc.kind, native: respond(AGENT_ID, sc.kind, u.native, u.reason), decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy: 'the hook\'s failure policy (the gateway was not reached)', label: decisionLabel(state, { notCalled: true }), outcome: { native: u.native, covered: true, refused: u.refused }, source: 'lab failure policy', gap };
         decisionEvents = hookResponses.map((e) => ({ hookEvent: e.hook_event ?? null, tool: String(e.hook_name || '').split(':')[1] ?? null, request: null, response: { ...response, hookOutput: trimText(e.output, 300) } }));
         key = decisionEvents.find((d) => d.hookEvent === deciding) ?? decisionEvents[0] ?? null; // a refusal at an earlier event ends the run before the deciding one

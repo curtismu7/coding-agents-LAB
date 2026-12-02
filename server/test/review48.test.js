@@ -134,3 +134,86 @@ test('finding 8: a typed Mock action and Real offline show hops of what happened
     }
   });
 });
+
+// ---- Second review (f28227b) --------------------------------------------------------------------------------------------------------------
+const rawGateway = async (handler) => { const g = http.createServer((req, res) => { req.resume(); req.on('end', () => handler(req, res)); }); await new Promise((r) => g.listen(0, '127.0.0.1', r)); return { url: `http://127.0.0.1:${g.address().port}/a2a`, close: () => new Promise((r) => g.close(r)) }; };
+
+test('second review 2 and 6: a silent gateway leaves one note however many hook events asked, and every failure-policy decision of a real-agent run is written to the run log (with the HTTP status when there was one)', async () => {
+  const { createDecisionGateway } = await import('../src/realAgent/decide.js');
+  const { loadCast } = await import('../src/cast.js');
+  const { NO_REPLY_NOTE, runRecord } = await import('../src/runObs.js');
+  const cast = loadCast('/nonexistent/customer.config.json', 'airlines');
+  const answering = await rawGateway((_req, res) => { res.writeHead(401, { 'content-type': 'text/plain' }); res.end('no'); });
+  try {
+    for (const [url, silent] of [['http://127.0.0.1:1/a2a', true], [answering.url, false]]) {
+      const workspaces = createWorkspaces(); const lines = [];
+      const run = createRunLog({ workspaces, write: (l) => lines.push(l) }).open({ ws: 'w-r48', mode: 'real' });
+      const gw = createDecisionGateway({ offline: false, cast, ws: 'w-r48', workspaces, run, failClosed: false, cfg: { configured: true, url, bearer: 'x' }, fetchFn: fetch });
+      await new Promise((r) => gw.server.listen(0, '127.0.0.1', r));
+      try {
+        for (const command of ['ls', 'pwd', 'id']) await fetch(`http://127.0.0.1:${gw.server.address().port}/api/hook`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: 'claude-code', payload: { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } } }) });
+      } finally { gw.server.closeAllConnections(); await new Promise((r) => gw.server.close(r)); }
+      const policy = lines.filter((l) => / step=failure-policy /.test(l));
+      assert.equal(policy.length, 3, `${silent ? 'silent' : '401'}: ${lines.join('\n')}`);
+      assert.ok(policy.every((l) => / cause=fail-open-proceeds mode=real /.test(l)));
+      const out = run.close();
+      const stored = workspaces.run('w-r48', out.runId);
+      assert.ok(stored.events.filter((e) => e.step === 'failure-policy').every((e) => (silent ? /could not reach the gateway/ : /got HTTP 401 from the gateway/).test(e.message)));
+      const record = await runRecord(stored);
+      assert.deepEqual(assertRunObservability(record), []);
+      assert.ok(record.rows.filter((x) => x.origin !== 'not-logged').every((x) => x.origin === 'response'), 'the failure policy is a line, never a row of a gateway record');
+      if (silent) assert.deepEqual([record.reasons.gateway, record.reasons.privilege], [NO_REPLY_NOTE, NO_REPLY_NOTE], 'the note once, not once per event');
+      assert.ok(!/Gateway down tab/.test(NO_REPLY_NOTE), 'a real-agent run is not on that tab');
+    }
+  } finally { await answering.close(); }
+});
+
+test('second review 4: what an error page says is shown without the gateway\'s address or the bearer, escaped or cut short', async () => {
+  const { sendToAiGuard } = await import('../src/aiguard.js');
+  const token = ['tok_Zx9+Qm4/ab', 'cdEF.gh-IJklmnop='].join('');
+  const cfg = { url: 'https://gw-internal.corp.example:8443/a2a/privilege', bearer: token, configured: true };
+  const pages = {
+    'names the address': `<html><h1>502</h1><p>upstream https://gw-internal.corp.example:8443/a2a/privilege/jsonrpc failed at GW-INTERNAL.corp.example:8443 (gw-internal.corp.example)</p></html>`,
+    'echoes the bearer as HTML entities': `<pre>authorization: Bearer ${token.replace(/\+/g, '&#43;').replace(/\//g, '&#x2F;').replace(/=/g, '&#61;')}</pre>`,
+    'echoes the bearer percent-encoded': `<pre>got=${encodeURIComponent(token)}</pre>`,
+    'echoes the bearer with JSON escapes': `{"oops":"${token.replace(/\//g, '\\/').replace(/\+/g, '\\u002b')}"}x`,
+    'echoes a cut-off bearer': `<pre>token ${token.slice(0, 17)}...</pre>`,
+  };
+  for (const [name, page] of Object.entries(pages)) {
+    const sent = await sendToAiGuard({ call: { kind: 'prompt', text: 'hi' }, cfg, agent: 'claude-code', identity: {}, fetchFn: async () => new Response(page, { status: 502 }) });
+    const decoded = sent.raw.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n)).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16))).replace(/\\u([0-9a-f]{4})/gi, (_, n) => String.fromCharCode(parseInt(n, 16))).replace(/\\\//g, '/').replace(/%2B/gi, '+').replace(/%2F/gi, '/').replace(/%3D/gi, '=');
+    for (const secret of ['gw-internal', 'corp.example', ':8443', token, token.slice(0, 12), token.slice(-12)]) {
+      assert.ok(!sent.raw.toLowerCase().includes(secret.toLowerCase()) && !decoded.toLowerCase().includes(secret.toLowerCase()), `${name}: ${secret.slice(0, 8)} in ${sent.raw.slice(0, 200)}`);
+    }
+    assert.ok(sent.raw.length > 0, `${name}: something is still shown`);
+  }
+});
+
+test('second review 5: the raw hops are what the server did; only Mock\'s table is an illustration, and every one of its hops says so', async () => {
+  const HOOK_CLAIMS = /127\.0\.0\.1:1|POST \/api\/hook|POST http|connection refused|stdin of hooks|stdout of the hook|Hook (posts|tries|prints|answers)|writes the event to the hook/;
+  const evaluate = (l, extra) => l.send('/api/evaluate', { agent: 'claude-code', scenario: 'destructive-shell', ...extra });
+  const g = await rawGateway((_req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { kind: 'task', status: { state: 'completed' } } })); });
+  try {
+    for (const [url, want] of [[g.url, 'reply'], ['http://127.0.0.1:1/a2a', 'no reply']]) {
+      await lab(async (l) => {
+        for (const down of [false, true]) {
+          const r = await evaluate(l, { mode: 'real', down });
+          const text = JSON.stringify(r.body.hops);
+          assert.ok(!HOOK_CLAIMS.test(text), `${want} down=${down}: ${text.slice(0, 400)}`);
+          assert.match(r.body.hops[0].label, /no hook script ran/);
+          const toGateway = r.body.hops.filter((h) => h.from === 'server' && h.to === 'aiguard');
+          assert.equal(toGateway.length, down ? 0 : 1, `${want} down=${down}: the call is shown only when the server made one`);
+          if (!down && want === 'no reply') assert.match(toGateway[0].response, /^no reply/);
+          if (down) assert.match(r.body.hops.at(-1).label, /nothing was called/);
+        }
+      }, { settings: both(url), source: 'real' });
+    }
+  } finally { await g.close(); }
+  await lab(async (l) => {
+    for (const down of [false, true]) {
+      const r = await evaluate(l, { mode: 'mock', down });
+      assert.ok(r.body.hops.every((h) => h.label.startsWith('Simulated: ') && /^SIMULATED/.test(h.request)), JSON.stringify(r.body.hops.map((h) => h.label)));
+      assert.ok(!/127\.0\.0\.1:1|connection refused/.test(JSON.stringify(r.body.hops)), `down=${down}`);
+    }
+  });
+});

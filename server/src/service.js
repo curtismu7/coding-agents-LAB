@@ -6,11 +6,10 @@ import { InputError } from './errors.js';
 import { trimPayload } from './trim.js';
 import { SCENARIOS } from './data.js';
 import { maskDeep, maskText } from './mask.js';
-import { buildHops, ctxFor, dialogFor, gatewayEvaluate, gatewayFromPayload, identityFrom, mockCertSubject, scenarioCall, summarize } from './evaluation.js';
+import { buildGatewayHops, buildServerHops, buildTableHops, ctxFor, dialogFor, gatewayEvaluate, gatewayFromPayload, identityFrom, mockCertSubject, scenarioCall, summarize } from './evaluation.js';
 import { MAX_SUBJECT } from './identity.js';
 import { formatTraceparent, newTrace } from './trace.js';
 import { aiGuardConfig, decisionLabel, realNotConfiguredReason, realStateOf, sendToAiGuard } from './aiguard.js';
-import { buildRealHops } from './evaluation.js';
 import { NO_REPLY_NOTE, NO_RUN, failurePolicyEvent, hookAnswerEvent, personEvent, policyEvent, replyEvent, safely } from './runObs.js';
 
 export const MAX_CUSTOM = 2000;
@@ -107,7 +106,8 @@ async function evaluateInner({ mode, state, cfg, cast, vertical, agent, scenario
     workspaces.addGap(ws, { ...gap, scenario: scenarioId, mode: hopMode });
     run.event(failurePolicyEvent({ agent, kind: call.kind, failClosed: !!config.FailClosed, refused: gap.outcome === 'refused' }));
     evaluation = { decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy: 'the hook\'s failure policy (the gateway was not reached)', noVerdict: u.refused ? 'refused' : 'proceeded' };
-    hops = buildHops({ trace, agent, hookRequest: shownRequest, native, evaluation, down: true, mode: hopMode, inProcess: offline || typed });
+    const parts = { trace, agent, hookRequest: shownRequest, native, evaluation, down: true };
+    hops = mode === 'mock' && !typed ? buildTableHops(parts) : buildServerHops({ ...parts, mode: hopMode });
     const dialog = dialogFor({ agent, call: shown ?? call, outcome, reason: evaluation.reason });
     return { ...base, ...labelled({ notCalled: true }), covered: true, installed: true, hookRequest: shownRequest, evaluation, outcome, native, dialog, gap, hops };
   } else if (offline || typed) {
@@ -120,7 +120,7 @@ async function evaluateInner({ mode, state, cfg, cast, vertical, agent, scenario
     run.event(policyEvent({ evaluation, agent, kind: call.kind, by: 'rules' }));
     run.event(hookAnswerEvent({ agent, kind: call.kind, event: chn.event, outcome, engine: evaluation.decision, by: 'rules' }));
     workspaces.addAudit(ws, { agent, kind: call.kind, identity: identity.identity, device: identity.device, decision: evaluation.decision, reasonCode: evaluation.reasonCode, nativeDecision: outcome.native, summary: summarize(g.call), traceId: trace.traceId, mode: hopMode });
-    hops = buildHops({ trace, agent, hookRequest: shownRequest, native, evaluation, down: false, mode: hopMode, inProcess: true });
+    hops = buildServerHops({ trace, agent, hookRequest: shownRequest, native, evaluation, mode: hopMode });
   } else if (mode === 'real') {
     // Real with a gateway: the hook event goes to your AI Gateway (Privilege AI Guard in the decision path). Gateway always wins: a failure here is the failure policy, never the lab's rules.
     const traceparent = formatTraceparent(trace.traceId, trace.span());
@@ -137,7 +137,7 @@ async function evaluateInner({ mode, state, cfg, cast, vertical, agent, scenario
       gap = { agent, kind: call.kind, identity: identity.identity, device: identity.device, failClosed: !!config.FailClosed, outcome: u.refused ? 'refused' : 'proceeded', reasonCode: u.reasonCode, reason: u.reason, summary: summarize(call).slice(0, 100) };
       workspaces.addGap(ws, { ...gap, scenario: scenarioId, mode });
       run.event(failurePolicyEvent({ agent, kind: call.kind, failClosed: !!config.FailClosed, refused: gap.outcome === 'refused' }));
-      hops = buildHops({ trace, agent, hookRequest: shownRequest, native, evaluation, down: true, mode: 'real' });
+      hops = buildGatewayHops({ trace, agent, hookRequest: shownRequest, native, sent: null, evaluation });
       const dialog2 = dialogFor({ agent, call: shown ?? call, outcome, reason: evaluation.reason });
       return { ...base, ...labelled({ noVerdict: true }), covered: true, installed: true, hookRequest: shownRequest, evaluation, outcome, native, dialog: dialog2, gap, hops, real: { attempted: true, reached: false } };
     }
@@ -154,7 +154,7 @@ async function evaluateInner({ mode, state, cfg, cast, vertical, agent, scenario
       workspaces.addGap(ws, { ...gap, scenario: scenarioId, mode });
       run.event(failurePolicyEvent({ agent, kind: call.kind, failClosed: !!config.FailClosed, refused: gap.outcome === 'refused', status: sent.status }));
       evaluation = { decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy: 'the hook\'s failure policy (the gateway gave no verdict)', noVerdict: u.refused ? 'refused' : 'proceeded' };
-      hops = buildRealHops({ trace, agent, hookRequest: shownRequest, native, sent, evaluation, mode: 'real' });
+      hops = buildGatewayHops({ trace, agent, hookRequest: shownRequest, native, sent, evaluation });
       return { ...base, ...labelled({ noVerdict: true }), covered: true, installed: true, hookRequest: shownRequest, evaluation, outcome, native, dialog: dialogFor({ agent, call: shown ?? call, outcome, reason: evaluation.reason }), gap, hops, real: { attempted: true, reached: true } };
     }
     // The lab's own rules still run, as a comparison layer, and are shown beside the real answer.
@@ -163,7 +163,7 @@ async function evaluateInner({ mode, state, cfg, cast, vertical, agent, scenario
     native = respond(agent, call.kind, outcome.native, `${m.decidedBy}. ${reasonOf(m.reasonCode, sent)}`);
     evaluation = { decision: m.decision, reasonCode: m.reasonCode, reason: `${m.decidedBy}. ${reasonOf(m.reasonCode, sent)}`, findings: labRules.evaluation.findings.map((f) => ({ ...f, labOnly: true })), decidedBy: m.decidedBy, labRules: labRules.evaluation.decision };
     workspaces.addAudit(ws, { agent, kind: call.kind, identity: identity.identity, device: identity.device, decision: m.decision, reasonCode: m.reasonCode, nativeDecision: outcome.native, summary: summarize(call), traceId: trace.traceId, mode });
-    hops = buildRealHops({ trace, agent, hookRequest: shownRequest, native, sent, evaluation, mode: 'real' });
+    hops = buildGatewayHops({ trace, agent, hookRequest: shownRequest, native, sent, evaluation });
     return { ...base, ...labelled(), covered: true, installed: true, hookRequest: shownRequest, evaluation, outcome, native, dialog: dialogFor({ agent, call: shown ?? call, outcome, reason: evaluation.reason }), gap: null, hops, real: { attempted: true, reached: true } };
   } else {
     const row = table?.[vertical]?.[scenarioId]?.[agent];
@@ -173,7 +173,7 @@ async function evaluateInner({ mode, state, cfg, cast, vertical, agent, scenario
     run.event(policyEvent({ evaluation, agent, kind: call.kind, by: 'table' }));
     run.event(hookAnswerEvent({ agent, kind: call.kind, event: chn.event, outcome, engine: evaluation.decision, by: 'table' }));
     workspaces.addAudit(ws, { agent, kind: call.kind, identity: identity.identity, device: identity.device, decision: row.decision, reasonCode: row.reasonCode, nativeDecision: outcome.native, summary: summarize(call), traceId: trace.traceId, mode });
-    hops = buildHops({ trace, agent, hookRequest: shownRequest, native, evaluation, down: false, mode });
+    hops = buildTableHops({ trace, agent, hookRequest: shownRequest, native, evaluation });
   }
   const dialog = dialogFor({ agent, call: shown ?? call, outcome, reason: evaluation.reason });
   return { ...base, ...labelled(), covered: true, installed: true, hookRequest: shownRequest, evaluation, outcome, native, dialog, gap, hops };

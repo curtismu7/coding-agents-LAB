@@ -15,6 +15,7 @@
 // blocked and recorded. No value from a visitor ever builds a URL.
 import { AGENT_IDS } from './agents.js';
 import { loadSharedEnv, realEnvPath } from './sharedEnv.js';
+import { maskText } from './mask.js';
 
 export const AIGUARD_URL_KEY = 'CODING_AGENTS_LAB_AIGATEWAY_URL';
 export const AIGUARD_BEARER_KEY = 'CODING_AGENTS_LAB_AIGATEWAY_BEARER';
@@ -137,6 +138,37 @@ export function mapGatewayAnswer({ body, status, sentText }) {
 
 export const mapAnswer = mapGatewayAnswer; // shorter alias for callers
 
+// ---- What the gateway said, as the page may show it -------------------------------------------------------------
+// An error page can name the address the lab called and echo the request's headers, escaped or cut short. Escapes are decoded first, then the configured URL, host and bearer
+// (whole, or any leading part of 8 characters or more) are cut out, then the family's masker runs, and only then is the text cut to length.
+const unescaped = (text) => text
+  .replace(/&#(\d{1,7});/g, (m, n) => (Number(n) <= 0x10ffff ? String.fromCodePoint(Number(n)) : m))
+  .replace(/&#x([0-9a-f]{1,6});/gi, (m, n) => (parseInt(n, 16) <= 0x10ffff ? String.fromCodePoint(parseInt(n, 16)) : m))
+  .replace(/\\u([0-9a-f]{4})/gi, (_, n) => String.fromCharCode(parseInt(n, 16)))
+  .replace(/\\\//g, '/')
+  .replace(/%([0-9a-f]{2})/gi, (m, n) => (parseInt(n, 16) < 0x80 ? String.fromCharCode(parseInt(n, 16)) : m));
+
+function cutSecret(text, secret, mark, min = 8) {
+  if (!secret) return text;
+  if (secret.length <= min) return text.split(secret).join(mark);
+  const head = secret.slice(0, min);
+  let out = ''; let from = 0;
+  for (let at = text.indexOf(head); at >= 0; at = text.indexOf(head, from)) {
+    let end = min; while (end < secret.length && text[at + end] === secret[end]) end += 1;
+    out += text.slice(from, at) + mark; from = at + end;
+  }
+  return out + text.slice(from);
+}
+
+export function shownReply(raw, cfg) {
+  let text = unescaped(String(raw ?? '').slice(0, 20_000));
+  let url = null; try { url = new URL(jsonRpcUrl(cfg.url)); } catch { /* not a URL */ }
+  const addresses = [jsonRpcUrl(cfg.url), cfg.url, url?.host, url?.hostname].filter(Boolean).sort((a, b) => b.length - a.length);
+  for (const a of addresses) text = text.replace(new RegExp(a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '<gateway address, not shown>');
+  text = cutSecret(text, cfg.bearer, '<bearer, not shown>');
+  return maskText(text).slice(0, 2000);
+}
+
 // ---- The outbound call --------------------------------------------------------------------------------------------
 // fetchFn is injectable for tests. The URL is built ONLY from the configured endpoint, never from input.
 export async function sendToAiGuard({ call, cfg, traceparent, fetchFn = fetch, timeoutMs = 30000, agent, identity }) {
@@ -166,10 +198,8 @@ export async function sendToAiGuard({ call, cfg, traceparent, fetchFn = fetch, t
   const raw = await response.text();
   let parsed = null;
   try { parsed = JSON.parse(raw); } catch { /* non-JSON */ }
-  // The status is read whatever the body is (a 401 or 502 as plain text is still the gateway's answer). The raw text is shown in the hops, and an error page may echo the
-  // request's headers, so the bearer is cut out of it.
-  const shown = cfg.bearer ? raw.split(cfg.bearer).join('<bearer, not shown>') : raw;
-  return { status: response.status, body: parsed, raw: shown.slice(0, 2000), mapped: mapGatewayAnswer({ body: parsed, status: response.status, sentText: text }) };
+  // The status is read whatever the body is (a 401 or 502 as plain text is still the gateway's answer). The raw text goes into the hops, so it is cleaned first (shownReply).
+  return { status: response.status, body: parsed, raw: shownReply(raw, cfg), mapped: mapGatewayAnswer({ body: parsed, status: response.status, sentText: text }) };
 }
 
 // ---- Which agents Real mode covers --------------------------------------------------------------------------------
