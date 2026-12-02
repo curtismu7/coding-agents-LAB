@@ -7,6 +7,8 @@ import { post, rawHttp, withServer } from './helpers.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createApp, startHttpServer } from '../src/app.js';
+import { createHealth } from '../src/health.js';
 
 // A server whose Real config is OFF even on a machine whose shared settings file has the keys: an empty
 // STANDALONE_ENV isolates the test from the author's machine (the aiGuardConfig reads it strictly).
@@ -55,7 +57,7 @@ test('GET /api/info and /api/story: simulated, release 2026-11-02, UNVERIFIED, e
   await withInfoIsolated(async (url) => {
     const info = await (await fetch(`${url}/api/info`)).json();
     const { realReason, ...infoRest } = info;
-    assert.deepEqual(infoRest, { mode: 'mock', modes: ['mock', 'live', 'real'], simulated: true, release: '2026-11-02', unverified: true, realAvailable: false, source: 'mock' });
+    assert.deepEqual(infoRest, { mode: 'mock', modes: ['mock', 'live', 'real'], simulated: true, release: '2026-11-02', unverified: true, realAvailable: false, source: 'mock', liveAvailable: false });
     assert.ok(typeof realReason === 'string' && realReason.includes('CODING_AGENTS_LAB_AIGATEWAY_URL'), 'the how-to names the key');
     assert.ok(!/Bearer\s+\S/.test(realReason), 'no value is shown');
     for (const v of ['airlines', 'finance', 'health', 'retail']) {
@@ -400,4 +402,18 @@ test('rule 19: POST /api/mode {source} switches the server-side mode at runtime;
       assert.ok(!(await r.text()).includes('zzz-secret-value'));
     }
   });
+});
+
+test('mode: only a lab started in Live offers Live again after Mock; any other lab refuses it', async () => {
+  for (const [source, status, offers] of [['live', 200, true], ['mock', 400, false]]) {
+    const { server, url } = await startHttpServer({ port: 0, host: '127.0.0.1', app: createApp({ source, health: createHealth({ runChecks: async () => [], intervalMs: 3_600_000 }), configFile: '/nonexistent/customer.config.json' }) });
+    const base = url.replace(/\/$/, '');
+    const post = (s) => fetch(`${base}/api/mode`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ source: s }) });
+    try {
+      assert.equal((await (await fetch(`${base}/api/info`)).json()).liveAvailable, offers);
+      assert.equal((await post('mock')).status, 200);
+      assert.equal((await post('live')).status, status);
+      assert.equal((await (await fetch(`${base}/api/mode`)).json()).source, offers ? 'live' : 'mock');
+    } finally { await new Promise((r) => server.close(r)); }
+  }
 });

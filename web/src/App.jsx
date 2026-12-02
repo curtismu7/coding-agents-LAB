@@ -59,6 +59,7 @@ export default function App() {
   const [resetMsg, setResetMsg] = useState("");
   const [realAvailable, setRealAvailable] = useState(false);
   const [modeNote, setModeNote] = useState("");
+  const [liveAvailable, setLiveAvailable] = useState(false); // the server was started in Live
   const [theme, setTheme] = useState(initialTheme);
   const [fontStep, setFontStep] = useState(initialFont);
   const pickTheme = (next) => {
@@ -79,6 +80,7 @@ export default function App() {
       if (saved === "live") setModeNote("This browser had the old Live mode saved. The page opened in Mock.");
       else if (saved === "real" && want === "mock") setModeNote("Real is not configured on this server (or the server did not answer), so the page opened in Mock.");
       setRealAvailable(i?.realAvailable === true);
+      setLiveAvailable(i?.liveAvailable === true);
     };
     getJson("/api/info").then(open, () => open(null));
   }, []);
@@ -92,8 +94,9 @@ export default function App() {
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
   }, []);
-  const applyMode = (m) => { setModeState(m); setModeNote(""); try { window.localStorage.setItem(MODE_KEY, m); } catch { /* storage blocked */ } };
-  // Rule 19: the Mock/Real toggle POSTs the source to the server's runtime mode, then reloads the story data.
+  // Live is never saved (a saved "live" means the old Real button, above): without a saved word a reload follows the server.
+  const applyMode = (m) => { setModeState(m); setModeNote(""); try { if (m === "live") window.localStorage.removeItem(MODE_KEY); else window.localStorage.setItem(MODE_KEY, m); } catch { /* storage blocked */ } };
+  // Rule 19: the header's mode control POSTs the source to the server's runtime mode, then reloads the story data.
   // A refusal (Real without the AI Gateway settings, the 409 body) is data, not an exception; it is shown as an error.
   const switchSource = useCallback(async (source) => {
     if (source === mode) return;
@@ -122,6 +125,18 @@ export default function App() {
   }, [story]);
 
   const banner = story && mode ? story.banner[mode] : BANNER_UNKNOWN;
+  // The shared menu's control knows Mock and Real only (vendored), so a lab started in Live draws its own with the same chrome and
+  // the shared one is left out: the mode shown is the mode that runs.
+  const liveModeControl = liveAvailable && (
+    <label className="top-menu__ctl top-menu__theme">
+      Mode
+      <select className="top-menu__mode" aria-label="Mock, Live or Real" data-testid="mode-select" value={mode || "live"} onChange={(e) => switchSource(e.target.value)}>
+        <option value="mock">Mock</option>
+        <option value="live">Live</option>
+        <option value="real" data-testid="mode-real" disabled={!realAvailable} title={realAvailable ? undefined : realWhy}>Real</option>
+      </select>
+    </label>
+  );
   const ready = story && mode && config;
   return (
     <div className={`app${presenter ? " app--presenter" : ""}`}>
@@ -138,7 +153,8 @@ export default function App() {
           ))}
         </nav>
         <TopMenu
-          mode={{ value: mode === "real" ? "real" : "mock", onChange: switchSource, realAvailable, realHint: realWhy }}
+          mode={liveAvailable ? undefined : { value: mode === "real" ? "real" : "mock", onChange: switchSource, realAvailable, realHint: realWhy }}
+          extra={liveModeControl || undefined}
           vertical={{ value: vertical, onChange: setVertical, options: story ? story.verticals : ["airlines"] }}
           theme={{ value: theme, onChange: pickTheme }}
           fontSize={{ value: fontStep, onChange: setFontStep }}
@@ -167,7 +183,7 @@ export default function App() {
               )}
               {tab === "agents" && <AgentsTab story={story} />}
               {tab === "evaluate" && <EvaluateTab key={vertical} story={story} mode={mode} config={config} resetSignal={resetSignal} onRun={setLastRun} />}
-              {tab === "real-agent" && <RealAgentTab key={vertical} story={story} mode={mode} config={config} realAvailable={realAvailable || mode === "real"} resetSignal={resetSignal} />}
+              {tab === "real-agent" && <RealAgentTab key={vertical} story={story} mode={mode} config={config} realAvailable={realAvailable || mode === "real"} liveAvailable={liveAvailable} resetSignal={resetSignal} />}
               {tab === "gateway" && <GatewayTab key={vertical} story={story} mode={mode} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
               {tab === "provenance" && <ProvenanceTab key={vertical} story={story} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
               {tab === "config" && <ConfigTab story={story} config={config} setConfig={setConfig} resetSignal={resetSignal} />}

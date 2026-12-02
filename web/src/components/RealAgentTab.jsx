@@ -52,7 +52,7 @@ export function Unavailable({ status }) {
   );
 }
 
-export default function RealAgentTab({ story, mode, config, realAvailable, resetSignal }) {
+export default function RealAgentTab({ story, mode, config, realAvailable, resetSignal, liveAvailable = false }) {
   const [status, setStatus] = useState(null);
   const [scenario, setScenario] = useState(story.scenarios[0].id);
   const [source, setSource] = useState(mode === "real" ? "real" : "live");
@@ -156,9 +156,11 @@ export default function RealAgentTab({ story, mode, config, realAvailable, reset
       {status && !ready && !blockedMock && agent?.reason !== "mock" && <Unavailable status={agent || {}} />}
       {blockedMock && (
         <div className="panel rt-notice" data-testid="mock-notice" role="status">
-          <p><b>Mock never starts an agent.</b> The page is in Mock, so nothing runs here and the table stays as it is. {realAvailable
+          <p><b>Mock never starts an agent.</b> The page is in Mock, so nothing runs here and the table stays as it is. {liveAvailable
+            ? "Switch the header to Live to run Claude Code with this lab's own rules, offline."
+            : realAvailable
             ? "Switch the header to Real to run Claude Code for real: the hook decision then comes from the AI Gateway, or from this lab's rules (offline) if you pick that below."
-            : "The header's Real is off because the AI Gateway settings are incomplete, so Claude Code cannot be run from the header here. To run it with this lab's own rules, offline, start the lab with CODING_AGENTS_LAB_MODE=live (the page then opens in a mode that is not Mock)."}</p>
+            : "The header's Real is off because the AI Gateway settings are incomplete, so Claude Code cannot be run from the header here. To run it with this lab's own rules, offline, start the lab with CODING_AGENTS_LAB_MODE=live (the page then opens in Live, and the header offers it)."}</p>
         </div>
       )}
 

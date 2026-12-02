@@ -101,7 +101,7 @@ Other variables: `VITE_PORT` (Vite dev server, default 7151, `npm run dev -w web
 
 ## Mock and live modes
 
-The header has a **Mock / Real** toggle on every page, and the banner and the mode chip show the mode that runs. Mock reads the table; an action you type yourself runs the real hook script on this machine (the Live engine), and the page says so. Live, which spawns the real hook script for every evaluation, opens only with `CODING_AGENTS_LAB_MODE=live`. Real sends the hook event to the tenant's live AI Gateway (Privilege AI Guard in the decision path; see the Settings file section). The Gateway down tab uses a real unreachable loopback port in Live and the same failure policy from the table in Mock.
+The header has a **Mock / Real** toggle on every page, and the banner and the mode chip show the mode that runs. Mock reads the table; an action you type yourself runs the real hook script on this machine (the Live engine), and the page says so. Live, which spawns the real hook script for every evaluation, opens only with `CODING_AGENTS_LAB_MODE=live`; a lab started that way shows **Mock / Live / Real** in the header. Real sends the hook event to the tenant's live AI Gateway (Privilege AI Guard in the decision path; see the Settings file section). The Gateway down tab uses a real unreachable loopback port in Live and the same failure policy from the table in Mock.
 
 ## The intent encoder (Triton) beside the lab
 
@@ -191,7 +191,7 @@ npm test    # server (node --test), web (vitest, drives the UI against the real 
 
 The shared checks are run by hand, because the scripts are not shipped into this repo's CI: `bash <AI-DEMO-Standalone>/scripts/check-drift.sh .`, `bash <AI-DEMO-Standalone>/scripts/check-css.sh .` and `node <demo-kit-base>/scripts/conformance.mjs . --new`. Conformance reports two rule-18 FAILs on purpose: the deferred SE k8s manifests, and a heuristic that greps for `process.env.MODE` (this lab reads `CODING_AGENTS_LAB_MODE` instead, because the shared settings file is read by every app).
 
-On Node 26: 577 tests pass (327 server, 217 web, 33 scripts), plus 18 real-program tests in `npm run test:real-agents` (needs claude). The server count includes the shared corpus tests (6 tests over 3754 leak probes and 1926 ordinary strings, run in `corpus.test.js`) and the corpus sweep (`corpus-sweep.test.js`, about two minutes: 15124 requests to a real server process).
+On Node 26: 579 tests pass (328 server, 218 web, 33 scripts), plus 18 real-program tests in `npm run test:real-agents` (needs claude). The server count includes the shared corpus tests (6 tests over 3754 leak probes and 1926 ordinary strings, run in `corpus.test.js`) and the corpus sweep (`corpus-sweep.test.js`, about two minutes: 15124 requests to a real server process).
 
 ## Troubleshooting
 

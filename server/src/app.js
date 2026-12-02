@@ -63,6 +63,7 @@ const CONFIG = process.env.CUSTOMER_CONFIG || path.resolve(HERE, '../../customer
 export function createApp({ source = defaultMode(), health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), claudeChat = createClaudeChat({ env }), realAgent = null, realTerminals = undefined } = {}) {
   // The runtime server-side mode (rule 19): the source the toggle switches. It starts at the configured default.
   let currentSource = () => source; // `source` is where the lab opens (CODING_AGENTS_LAB_MODE); the header's toggle switches it
+  const liveAvailable = source === 'live'; // only a lab started in Live offers Live in the header, so it can be chosen again after Mock
   // The real-agent runner is made here (not in the parameter list) so it can ask THIS app's current source right before it spawns anything: Mock never starts an agent.
   if (!realAgent) realAgent = createClaudeRunner({ env, workspaces, runLog, aiGuard: () => aiGuardConfig(env), allowStart: () => currentSource() !== 'mock' });
   if (realTerminals === undefined) realTerminals = realAgent.gate ? createTerminalManager({ runner: realAgent }) : null;
@@ -105,7 +106,7 @@ export function createApp({ source = defaultMode(), health = createHealth(), con
   api.get('/diagram', (req, res) => { labData(res); res.json(buildDiagram(castFor(req), DIAGRAM_NAMES.includes(req.query.name) ? req.query.name : 'hook-flow')); });
   // The documentation each "documented" shape was read from: plain text for a presenter to copy. The lab never fetches them.
   api.get('/sources', (_req, res) => { labData(res); res.json(SOURCES); });
-  api.get('/info', (_req, res) => { labData(res); const src = currentSource(); res.json({ mode: src, modes: ['mock', 'live', 'real'], simulated: true, release: '2026-11-02', unverified: true, source: src, realAvailable: aiGuardConfig().configured, realReason: realNotConfiguredReason() }); });
+  api.get('/info', (_req, res) => { labData(res); const src = currentSource(); res.json({ mode: src, modes: ['mock', 'live', 'real'], simulated: true, release: '2026-11-02', unverified: true, source: src, liveAvailable, realAvailable: aiGuardConfig().configured, realReason: realNotConfiguredReason() }); });
 
   // Optional API-backed conversation, wholly separate from the hook engine and every audit/run record.
   // Only configuration status is public; the owner key and upstream request/response diagnostics are not.
@@ -119,14 +120,15 @@ export function createApp({ source = defaultMode(), health = createHealth(), con
   });
 
   // Rule 19: the Mock/Real toggle's runtime server-side mode. source "real" is refused 409 while the AI Gateway
-  // settings are incomplete; "mock" and "live" (the local engine, loopback-only) always switch.
-  const rule19View = () => ({ source: currentSource(), realAvailable: aiGuardConfig().configured, realReason: realNotConfiguredReason() });
+  // settings are incomplete; "mock" always switches, and "live" (the local engine, loopback-only)
+  // switches only on a lab that was started in Live (CODING_AGENTS_LAB_MODE=live).
+  const rule19View = () => ({ source: currentSource(), liveAvailable, realAvailable: aiGuardConfig().configured, realReason: realNotConfiguredReason() });
   api.get('/mode', (_req, res) => { labData(res); res.json(rule19View()); });
   api.post('/mode', async (req, res, next) => {
     try {
       labData(res);
       const b = req.body !== null && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-      if (Object.keys(b).length !== 1 || !['mock', 'real'].includes(b.source)) return fail(res, 400, 'bad_mode');
+      if (Object.keys(b).length !== 1 || !(liveAvailable ? ['mock', 'live', 'real'] : ['mock', 'real']).includes(b.source)) return fail(res, 400, 'bad_mode');
       if (b.source === 'real' && !aiGuardConfig().configured) return res.status(409).json({ error: 'real_not_available', message: realNotConfiguredReason() });
       currentSource = () => b.source; // runtime server-side state: every later read sees the switched mode
       // Mock never runs an agent: a switch to Mock stops every real agent now (all workspaces share the server's source), on the server, whatever page asked.

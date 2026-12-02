@@ -527,10 +527,10 @@ const evaluateBodies = () => {
   undo.push(() => { globalThis.fetch = inner; });
   return bodies;
 };
-// A server that opens in Live (CODING_AGENTS_LAB_MODE=live): the header has no Live, so only the server can start the page there.
+// A server that opens in Live (CODING_AGENTS_LAB_MODE=live), faked on /api/info as that server answers it.
 const openInLive = () => {
   const inner = globalThis.fetch;
-  globalThis.fetch = async (u, init) => { const r = await inner(u, init); return String(u).endsWith("/api/info") ? new Response(JSON.stringify({ ...(await r.json()), mode: "live" }), { status: r.status, headers: { "content-type": "application/json" } }) : r; };
+  globalThis.fetch = async (u, init) => { const r = await inner(u, init); return String(u).endsWith("/api/info") ? new Response(JSON.stringify({ ...(await r.json()), mode: "live", liveAvailable: true }), { status: r.status, headers: { "content-type": "application/json" } }) : r; };
   undo.push(() => { globalThis.fetch = inner; });
 };
 const undo = [];
@@ -553,7 +553,7 @@ describe("evaluate tab, Live", () => {
     openInLive();
     await evaluate0();
     expect(screen.getByTestId("mode")).toHaveTextContent("Mode: live");
-    expect(screen.getByTestId("mode-select")).toHaveValue("mock"); // the local engine is never shown as Real
+    expect(screen.getByTestId("mode-select")).toHaveValue("live"); // the local engine is shown as Live, never as Real
     await click("sc-destructive-shell");
     await waitFor(() => expect(screen.getByTestId("verdict-word")).toHaveTextContent("DENY"), T);
     expect(screen.getByTestId("evaluate-mode-note")).toHaveTextContent(/real hook script/);

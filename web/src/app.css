@@ -222,3 +222,6 @@ summary { cursor: pointer; font-weight: 700; font-size: 14px; }
 .push-pane { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font-family: var(--font-mono); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .prov-steps { margin: 0; padding-left: 22px; line-height: 1.5; overflow-wrap: anywhere; }
 .prov-steps li + li { margin-top: 6px; }
+
+/* The lab-drawn mode control (a lab started in Live) sits where the shared one does: first in the menu's top row. */
+.top-menu__row > .top-menu__extra { order: -1; }
