@@ -68,6 +68,7 @@ export default function App() {
   const [savedLive] = useState(savedOldLive);
   const shown = useRef(null); // what the page shows now, for the sync to compare with
   const switching = useRef(false);
+  const switches = useRef(0); // a mode check started before a switch is out of date, even if its answer arrives after the switch finished
   const [theme, setTheme] = useState(initialTheme);
   const [fontStep, setFontStep] = useState(initialFont);
   const pickTheme = (next) => {
@@ -104,8 +105,9 @@ export default function App() {
   // Another tab, or new settings after a restart, can change what the server runs: ask again on a timer and whenever the page is looked at.
   const sync = useCallback(async () => {
     if (!shown.current || switching.current) return;
+    const asked = switches.current;
     const view = await getJson("/api/mode").catch(() => null);
-    if (!view || switching.current) return;
+    if (!view || switching.current || asked !== switches.current) return;
     const before = shown.current;
     if (view.source !== before.mode) setModeNote(`The server is now in ${MODE_WORD[view.source] || "Mock"}: it was switched elsewhere, or its settings changed.`);
     else if (view.source === "real" && view.realState !== before.state) setModeNote("The lab's Real settings changed.");
@@ -130,7 +132,7 @@ export default function App() {
   // note beside the mode, not an error: the page stays as it is, in the mode the server runs.
   const switchSource = useCallback(async (source) => {
     if (source === mode) return;
-    switching.current = true;
+    switching.current = true; switches.current += 1;
     const r = await setMode(source).catch(() => null);
     switching.current = false;
     if (!r?.ok) { setModeNote(r?.body?.message || r?.body?.detail || `Could not switch to ${MODE_WORD[source] || source}. The page stays in the mode the server runs.`); sync(); return; }

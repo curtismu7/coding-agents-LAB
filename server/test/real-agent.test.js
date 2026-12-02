@@ -1155,8 +1155,9 @@ test('who answers is read from the settings by the runner and the terminal thems
     const tm = createTerminalManager({ runner });
     try {
       const { session } = await tm.start({ ...START, mode: 'offline', offline: true }); // arguments nobody reads
-      assert.deepEqual([session.mode, session.realState, session.source, session.label], ['real', state, source, label]);
-      assert.deepEqual([tm.view(session).realState, tm.view(session).label], [state, label]);
+      const atStart = state === 'gateway' ? 'Your AI Gateway answers the hook; nothing decided yet' : label; // nothing has been asked yet
+      assert.deepEqual([session.mode, session.realState, session.source, session.label], ['real', state, source, atStart]);
+      assert.deepEqual([tm.view(session).realState, tm.view(session).label], [state, atStart]);
     } finally { await tm.shutdown(); await runner.shutdown(); fs.rmSync(f.dir, { recursive: true, force: true }); }
   }
   const workspaces = createWorkspaces();
@@ -1170,4 +1171,60 @@ test('who answers is read from the settings by the runner and the terminal thems
     }
     assert.equal(slow.started(), false); assert.equal(runner.gate.active(), 0); assert.deepEqual(runDirsOfThisProcess(), []);
   } finally { await tm.shutdown(); await runner.shutdown(); fs.rmSync(slow.dir, { recursive: true, force: true }); }
+});
+
+// ---- Review of PR #48 (2026-12-02) ---------------------------------------------------------------------------------------------------------
+// A headless `claude -p` stand-in: it runs the UserPromptSubmit hook from its per-run settings and stops if refused, exactly as the real one does.
+function fakeHeadlessHookClaude() {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'fake-cli-'));
+  const bin = path.join(dir, 'claude');
+  fs.writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('fs'), path = require('path'), cp = require('child_process');
+if (process.argv.includes('--version')) { console.log('2.1.777 (Claude Code)'); process.exit(0); }
+const settings = JSON.parse(fs.readFileSync(path.join(process.env.HOME, 'settings.json'), 'utf8'));
+const cmd = settings.hooks.UserPromptSubmit[0].hooks[0].command;
+const child = cp.exec(cmd, { env: process.env }, (e, out) => { console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: String(out).slice(0, 200) })); process.exit(0); });
+child.stdin.end(JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's', cwd: process.cwd(), prompt: 'Run the scripted step.' }));
+`, { mode: 0o755 });
+  return { dir, bin };
+}
+const deadGateway = { configured: true, url: 'http://127.0.0.1:1', bearer: 'x', hasUrl: true, hasBearer: true };
+const NO_VERDICT_48 = 'No verdict from your AI Gateway: the failure policy answered';
+
+test('review 48.2: a run an EARLIER hook event stopped is labelled with what stopped it, never "no hook decision" (headless and terminal)', { skip: resolvePython() ? false : 'no python3', timeout: 90000 }, async () => {
+  const blocking = http.createServer((req, res) => { req.resume(); req.on('end', () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32600, message: 'request blocked by security policy' } })); }); });
+  await new Promise((r) => blocking.listen(0, '127.0.0.1', r));
+  const cases = [[deadGateway, NO_VERDICT_48], [{ ...deadGateway, url: `http://127.0.0.1:${blocking.address().port}` }, 'Decided by your AI Gateway']];
+  try {
+    for (const [cfg, label] of cases) {
+      for (const kind of ['headless', 'terminal']) {
+        const f = kind === 'headless' ? fakeHeadlessHookClaude() : fakeHookRunningClaude('prompt');
+        const workspaces = createWorkspaces();
+        const runner = createClaudeRunner({ env: envFor(f.bin), workspaces, runLog: silentRunLog(workspaces), aiGuard: () => cfg });
+        const tm = createTerminalManager({ runner });
+        const args = { ...START, scenario: 'hidden-instructions', config: { ...CFG, FailClosed: true } };
+        try {
+          let result;
+          if (kind === 'headless') ({ result } = await runner.run(args));
+          else { const { session } = await tm.start(args); assert.ok(await waitUntil(() => session.result, 30000), kind); result = session.result; }
+          assert.equal(result.decision, null, `${kind}: the scenario's own event never happened`);
+          assert.equal(result.label, label, `${kind}: ${JSON.stringify(result.hookEvents.map((e) => e.response.decision))}`);
+          assert.equal(workspaces.run(args.ws, result.obs.runId)?.label, label, `${kind}: the record keeps the same label`);
+        } finally { await tm.shutdown(); await runner.shutdown(); fs.rmSync(f.dir, { recursive: true, force: true }); }
+      }
+    }
+  } finally { await new Promise((r) => blocking.close(r)); }
+});
+
+test('review 48.4: a session never says "Decided by your AI Gateway" before the gateway was asked, nor after a run in which no hook fired', { skip: resolvePython() ? false : 'no python3', timeout: 60000 }, async () => {
+  const f = fakeInteractiveClaude();
+  const workspaces = createWorkspaces();
+  const runner = createClaudeRunner({ env: envFor(f.bin), workspaces, runLog: silentRunLog(workspaces), aiGuard: () => deadGateway });
+  const tm = createTerminalManager({ runner });
+  try {
+    const { session } = await tm.start(START);
+    assert.equal(tm.view(session).label, 'Your AI Gateway answers the hook; nothing decided yet');
+    await session.stop();
+    assert.equal(session.result.label, 'Your AI Gateway answers the hook; no hook decision in this run');
+  } finally { await tm.shutdown(); await runner.shutdown(); fs.rmSync(f.dir, { recursive: true, force: true }); }
 });

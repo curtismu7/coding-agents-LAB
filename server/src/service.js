@@ -107,7 +107,7 @@ async function evaluateInner({ mode, state, cfg, cast, vertical, agent, scenario
     workspaces.addGap(ws, { ...gap, scenario: scenarioId, mode: hopMode });
     run.event(failurePolicyEvent({ agent, kind: call.kind, failClosed: !!config.FailClosed, refused: gap.outcome === 'refused' }));
     evaluation = { decision: u.refused ? 'deny' : 'allow', reasonCode: u.reasonCode, reason: u.reason, findings: [], decidedBy: 'the hook\'s failure policy (the gateway was not reached)', noVerdict: u.refused ? 'refused' : 'proceeded' };
-    hops = buildHops({ trace, agent, hookRequest: shownRequest, native, evaluation, down: true, mode: hopMode });
+    hops = buildHops({ trace, agent, hookRequest: shownRequest, native, evaluation, down: true, mode: hopMode, inProcess: offline || typed });
     const dialog = dialogFor({ agent, call: shown ?? call, outcome, reason: evaluation.reason });
     return { ...base, ...labelled({ notCalled: true }), covered: true, installed: true, hookRequest: shownRequest, evaluation, outcome, native, dialog, gap, hops };
   } else if (offline || typed) {
@@ -120,7 +120,7 @@ async function evaluateInner({ mode, state, cfg, cast, vertical, agent, scenario
     run.event(policyEvent({ evaluation, agent, kind: call.kind, by: 'rules' }));
     run.event(hookAnswerEvent({ agent, kind: call.kind, event: chn.event, outcome, engine: evaluation.decision, by: 'rules' }));
     workspaces.addAudit(ws, { agent, kind: call.kind, identity: identity.identity, device: identity.device, decision: evaluation.decision, reasonCode: evaluation.reasonCode, nativeDecision: outcome.native, summary: summarize(g.call), traceId: trace.traceId, mode: hopMode });
-    hops = buildHops({ trace, agent, hookRequest: shownRequest, native, evaluation, down: false, mode: hopMode });
+    hops = buildHops({ trace, agent, hookRequest: shownRequest, native, evaluation, down: false, mode: hopMode, inProcess: true });
   } else if (mode === 'real') {
     // Real with a gateway: the hook event goes to your AI Gateway (Privilege AI Guard in the decision path). Gateway always wins: a failure here is the failure policy, never the lab's rules.
     const traceparent = formatTraceparent(trace.traceId, trace.span());
@@ -142,13 +142,12 @@ async function evaluateInner({ mode, state, cfg, cast, vertical, agent, scenario
       return { ...base, ...labelled({ noVerdict: true }), covered: true, installed: true, hookRequest: shownRequest, evaluation, outcome, native, dialog: dialog2, gap, hops, real: { attempted: true, reached: false } };
     }
     const m = sent.mapped;
-    if (!m) throw new InputError('real_unmapped', 'the AI Guard service answered in a shape this lab does not map (see the raw answer in the hops)'); // turned away: no reply row, no run id
     run.reply(replyEvent({ sent, agent })); // stamped the moment the reply was in hand
-    if (m.decision === 'info') {
-      // HTTP 401, 403 or 5xx, or a task that is not completed yet: the gateway answered and gave no verdict (a credential check or a fault). The row is information. The action gets the lab's own
+    if (!m || m.decision === 'info') {
+      // HTTP 401, 403 or 5xx, a task not completed yet, or a reply the lab cannot read or map: the gateway answered and gave no verdict. The row is information. The action gets the lab's own
       // failure policy: FailClosed refuses where the hook can refuse (the lab's stop), otherwise it proceeds and the lab records a gap. The gateway was
       // reached, so nothing here says unreachable, and no AI Guard decision is made or audited.
-      const u = answeredOutcome(agent, call.kind, sent.status, !!config.FailClosed, m.reasonCode === 'INFO-AIGUARD-NOT-COMPLETED');
+      const u = answeredOutcome(agent, call.kind, sent.status, !!config.FailClosed, m?.reasonCode === 'INFO-AIGUARD-NOT-COMPLETED');
       outcome = { native: u.native, covered: true, refused: u.refused };
       native = respond(agent, call.kind, u.native, u.reason);
       gap = { agent, kind: call.kind, identity: identity.identity, device: identity.device, failClosed: !!config.FailClosed, outcome: u.refused ? 'refused' : 'proceeded', reasonCode: u.reasonCode, reason: u.reason, summary: summarize(call).slice(0, 100) };

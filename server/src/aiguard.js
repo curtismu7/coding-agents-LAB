@@ -62,6 +62,14 @@ export const OFFLINE_LABEL = "Offline: decided by this lab's rules, not your AI 
 export const NO_VERDICT_LABEL = 'No verdict from your AI Gateway: the failure policy answered';
 export const NOT_CALLED_LABEL = 'Your AI Gateway was not called: the failure policy answered';
 export const UNDECIDED_LABEL = 'Your AI Gateway answers the hook; no hook decision in this run';
+export const PENDING_LABEL = 'Your AI Gateway answers the hook; nothing decided yet';
+// The label of a whole real-agent run. `row` is the answer to the scenario's own hook event; that event may never have happened because an EARLIER one stopped the run, so then
+// the label comes from the refusal, else from the last answer the lab gave. `events` are the run's { response } records.
+export function runLabel(offline, row, events) {
+  if (offline) return OFFLINE_LABEL;
+  const decided = row ?? events.map((e) => e.response).find((r) => r?.decision === 'deny') ?? events.at(-1)?.response;
+  return decided?.label ?? UNDECIDED_LABEL;
+}
 // The label of one decision in Real. It comes from the state and the outcome of THAT run, so a later change of settings never relabels it.
 export function decisionLabel(state, { noVerdict = false, notCalled = false } = {}) {
   if (state === 'offline') return OFFLINE_LABEL;
@@ -158,7 +166,10 @@ export async function sendToAiGuard({ call, cfg, traceparent, fetchFn = fetch, t
   const raw = await response.text();
   let parsed = null;
   try { parsed = JSON.parse(raw); } catch { /* non-JSON */ }
-  return { status: response.status, body: parsed, raw: raw.slice(0, 2000), mapped: parsed ? mapGatewayAnswer({ body: parsed, status: response.status, sentText: text }) : null };
+  // The status is read whatever the body is (a 401 or 502 as plain text is still the gateway's answer). The raw text is shown in the hops, and an error page may echo the
+  // request's headers, so the bearer is cut out of it.
+  const shown = cfg.bearer ? raw.split(cfg.bearer).join('<bearer, not shown>') : raw;
+  return { status: response.status, body: parsed, raw: shown.slice(0, 2000), mapped: mapGatewayAnswer({ body: parsed, status: response.status, sentText: text }) };
 }
 
 // ---- Which agents Real mode covers --------------------------------------------------------------------------------

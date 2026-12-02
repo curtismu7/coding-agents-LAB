@@ -20,7 +20,7 @@ import { DECIDING_EVENT, buildScenario } from './scenarios.js';
 import { Screen } from './screen.js';
 import { scrubDeep } from './scrub.js';
 import { listenAll } from './wait.js';
-import { OFFLINE_LABEL, UNDECIDED_LABEL, decisionLabel, realNotConfiguredReason, realStateOf } from '../aiguard.js';
+import { OFFLINE_LABEL, PENDING_LABEL, UNDECIDED_LABEL, realNotConfiguredReason, realStateOf, runLabel } from '../aiguard.js';
 import { FINAL_SENTENCE, createStubModel } from './stubModel.js';
 import { createTripwire } from './tripwire.js';
 
@@ -172,7 +172,7 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
       const covered = isCovered(config, AGENT_ID);
       const stub = createStubModel({ toolUse: sc.toolUse });
       const s = {
-        id: `rt-${crypto.randomBytes(8).toString('hex')}`, runDir: rd.dir, ws, scenario, mode, realState, label: decisionLabel(realState), version, state: 'starting', source: offline ? 'lab rules' : 'AI Gateway', startedAt: Date.now(),
+        id: `rt-${crypto.randomBytes(8).toString('hex')}`, runDir: rd.dir, ws, scenario, mode, realState, label: offline ? OFFLINE_LABEL : PENDING_LABEL, version, state: 'starting', source: offline ? 'lab rules' : 'AI Gateway', startedAt: Date.now(),
         cols, rows, chunks: [], bytes: 0, subs: new Set(), decisions: [], result: null, screen: new Screen(rows, cols), asking: false, stopRequested: false,
       };
       const emit = (event, data) => { const line = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const r of s.subs) { try { r.write(line); } catch { /* closed */ } } };
@@ -226,7 +226,7 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
           const key = events.find((e) => e.hookEvent === DECIDING_EVENT[scenario]) ?? null; const row = key?.response;
           const screenText = s.screen.all();
           s.asking = false;
-          const label = row?.label ?? (offline ? OFFLINE_LABEL : UNDECIDED_LABEL);
+          const label = runLabel(offline, row, events);
           s.label = label;
           obs.setLabel?.(label);
           result = scrubDeep(maskDeep({
@@ -239,7 +239,7 @@ export function createTerminalManager({ runner, limitMs = SESSION_LIMIT_MS, keep
           }), rd.dir);
         } catch {
           // Building the answer failed: the run still ends, with a fixed answer, and the agent, the folder and the run slot are still cleaned up below.
-          result = { agent: AGENT_ID, real: true, mode, realState, label: s.label, scenario, ended: 'internal_error', error: 'internal', hookEvents: [], decision: null, tripwire: { nonLoopback: 0, sampler: 'unavailable' }, stubRequests: 0 };
+          result = { agent: AGENT_ID, real: true, mode, realState, label: offline ? OFFLINE_LABEL : UNDECIDED_LABEL, scenario, ended: 'internal_error', error: 'internal', hookEvents: [], decision: null, tripwire: { nonLoopback: 0, sampler: 'unavailable' }, stubRequests: 0 };
         } finally {
           try { await cleanup(); } catch { /* cleanup frees the slot in its own finally */ }
         }

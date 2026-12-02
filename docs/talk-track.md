@@ -46,7 +46,7 @@ Mock is a table, and an action you type yourself is judged by this lab's own rul
 
 ## Real gateway observations
 
-Real mode sends each supported synthetic hook event to the configured AI Gateway. A recognized policy-block message maps to a gateway deny and a completed task can map to a gateway allow; an unrecognized JSON-RPC error has no verdict and never becomes an allow. A later lab FailClosed refusal is labelled as the lab's policy. The 2026-11-30 matrix observed six blocks, 35 inconclusive replies, and one locally uncovered channel. It did not run an installed agent or any original tool.
+With both gateway settings set, Real sends each supported synthetic hook event to the configured AI Gateway; offline it sends nothing. A recognized policy-block message maps to a gateway deny and a completed task can map to a gateway allow; an unrecognized JSON-RPC error has no verdict and never becomes an allow. A later lab FailClosed refusal is labelled as the lab's policy. The 2026-11-30 matrix observed six blocks, 35 inconclusive replies, and one locally uncovered channel. It did not run an installed agent or any original tool.
 
 ## The intent encoder (Triton) and how Privilege uses it
 

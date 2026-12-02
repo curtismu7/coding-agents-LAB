@@ -146,7 +146,8 @@ export default function RealAgentTab({ story, mode, realState = null, realReason
   }, [blockedMock, realState]); // eslint-disable-line react-hooks/exhaustive-deps
   // Who answered THIS run: from the run itself once there is one, from the settings before that.
   const decidedState = result?.realState ?? session?.realState ?? realState;
-  const runLabel = result?.label ?? shown?.response.label ?? session?.label ?? null;
+  // The decision panel shows ONE hook event, so it carries that event's own label (a failure-policy answer never borrows the run's); the run's label is on "How it ended".
+  const panelLabel = shown ? shown.response.label ?? null : result ? null : session?.label ?? null;
 
   return (
     <div className="stack" data-testid="real-agent-tab">
@@ -229,7 +230,7 @@ export default function RealAgentTab({ story, mode, realState = null, realReason
         </section>
         <section className="panel" aria-label="The decision" data-testid="rt-decision">
           <h3 className="panel__sub">2. The decision <span className="tag" data-testid="rt-source">{shown?.response.source || sourceWord(decidedState)}</span></h3>
-          {runLabel && <p className="run-label" data-testid="rt-label">{visible(runLabel)}</p>}
+          {panelLabel && <p className="run-label" data-testid="rt-label">{visible(panelLabel)}</p>}
           {shown ? (
             <>
               <Verdict evaluation={shown.response} />

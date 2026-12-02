@@ -16,7 +16,7 @@ test('a port outside 7150-7199 fails, and a wildcard bind needs the opt-in', asy
 
 test('the mode must be mock or real; mock is the default; an old live setting opens mock and says so; a bare MODE (another app\'s) is ignored', async () => {
   assert.equal((await runChecks({ env: { CODING_AGENTS_LAB_MODE: 'prod' } })).find((c) => c.id === 'mode').level, 'fail');
-  assert.equal((await runChecks({ env: { CODING_AGENTS_LAB_MODE: 'real' } })).find((c) => c.id === 'mode').level, 'pass');
+  assert.equal((await runChecks({ env: { CODING_AGENTS_LAB_MODE: 'real', STANDALONE_ENV: '/nonexistent/none.env' } })).find((c) => c.id === 'mode').level, 'pass');
   const old = (await runChecks({ env: { CODING_AGENTS_LAB_MODE: 'live' } })).find((c) => c.id === 'mode');
   assert.equal(old.level, 'info'); assert.match(old.detail, /opens in Mock/);
   const { modeFrom } = await import('../src/config.js');

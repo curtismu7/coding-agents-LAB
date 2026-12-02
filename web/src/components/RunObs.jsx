@@ -8,7 +8,7 @@ import { workspaceFetch } from "../workspace";
 // Where this lab's run leaves logs and where they can stream (the README says the same).
 export const LOG_STREAMS = [
   { product: "Coding Agents LAB (this lab's container)", lives: "its stdout: one line per decision the lab makes or reply it receives (an agent id, a step, a result, a rule id, the mode and a run id), never typed text, a credential or a gateway address", streams: "nowhere today: the family log collector's source list does not name this container, so it would need an entry first. The SIEM time would then be Docker's wall-clock time for the line, a little after the time the lab stamped" },
-  { product: "Privilege AI Gateway (Real)", lives: "its own log, and for the hosted gateway the Privilege SIEM index ping-siem-events-v2", streams: "the Privilege SIEM export. This lab does not read it, so a Real record holds only the reply the lab received" },
+  { product: "Privilege AI Gateway (Real)", lives: "its own log, and for the hosted gateway the Privilege SIEM index ping-siem-events-v2", streams: "the Privilege SIEM export. This lab does not read it, so a Real record made with a gateway holds only the reply the lab received" },
 ];
 
 const TITLE = "What each layer logged for this run";

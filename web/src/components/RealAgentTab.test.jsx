@@ -427,3 +427,21 @@ describe("real agent tab: a switch made elsewhere (the server stops the agent be
     expect(screen.queryByTestId("ra-error")).toBeNull();
   });
 });
+
+describe("real agent tab: review of PR #48", () => {
+  it("finding 3: the decision panel shows the selected event's own label; the run's label stays on How it ended", async () => {
+    status(AVAILABLE);
+    const ev = (hookEvent, label, extra) => ["hook", { hookEvent, tool: null, request: { hook_event_name: hookEvent }, response: { decision: "allow", reasonCode: "X", reason: "r", decidedBy: "d", findings: [], outcome: { native: "allow" }, native: {}, label, ...extra } }];
+    const NONE = "No verdict from your AI Gateway: the failure policy answered";
+    handlers["/api/real-agent/terminal"] = () => json({ id: "rt-0123456789abcdef", scenario: "secret-prompt", mode: "real", realState: "gateway", label: "Your AI Gateway answers the hook; nothing decided yet", state: "starting", source: "AI Gateway", version: "2.1.319", cols: 100, rows: 30 });
+    handlers["/api/real-agent/stream"] = () => new Response(sse([ev("UserPromptSubmit", NONE, { noVerdict: "proceeded", source: "lab failure policy" }), ev("PreToolUse", "Decided by your AI Gateway", { source: "AI Gateway" }), ["end", { ended: "completed", mode: "real", realState: "gateway", label: "Decided by your AI Gateway", decision: null, tripwire: { nonLoopback: 0, sampler: "ok", gatewayCallsFromServer: 2 }, stubRequests: 1, obs: { began: false } }]]));
+    handlers["/api/audit"] = () => json({ audit: [] });
+    render(<RealAgentTab {...props} realState="gateway" />);
+    await userEvent.click(await screen.findByTestId("ra-run"));
+    await screen.findByTestId("rt-result");
+    await userEvent.click(screen.getByTestId("rt-hook-0"));
+    expect(screen.getByTestId("rt-label")).toHaveTextContent(NONE);
+    expect(screen.getByTestId("rt-label")).not.toHaveTextContent("Decided by");
+    expect(screen.getByTestId("rt-result-label")).toHaveTextContent("Decided by your AI Gateway");
+  });
+});

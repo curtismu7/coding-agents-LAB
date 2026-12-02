@@ -14,6 +14,7 @@ import { DIAGRAM_NAMES, buildDiagram } from './diagramData.js';
 import { MOCK_TABLE } from './mockTable.js';
 import { HOOK_PATH } from './live.js';
 import { retiredMode } from './config.js';
+import { aiGuardConfig, realNotConfiguredReason, realStateOf } from './aiguard.js';
 import { settingsPath } from './settings.js';
 
 export const settingsFile = (env = process.env) => (env.STANDALONE_ENV ? env.STANDALONE_ENV : settingsPath(env));
@@ -28,7 +29,12 @@ export async function runChecks({ env = process.env, cast = DEFAULT_CAST } = {})
   try {
     const mode = modeFrom(env);
     if (retiredMode(env)) add('mode', 'info', 'CODING_AGENTS_LAB_MODE asks for the removed Live mode: the lab opens in Mock. Set mock or real, or remove it');
-    else add('mode', 'pass', `${mode} is the opening mode (mock is the default); the header offers Mock and Real (Real is your AI Gateway when both its settings are set, offline when neither is)`);
+    else if (mode === 'real') {
+      // The same rule the lab runs: with only one gateway setting it cannot open in Real.
+      const cfg = aiGuardConfig(env); const state = realStateOf(cfg);
+      if (state === 'blocked') add('mode', 'info', `CODING_AGENTS_LAB_MODE asks for Real, but the lab opens in Mock. ${realNotConfiguredReason(cfg)}`);
+      else add('mode', 'pass', `real is the opening mode: ${state === 'offline' ? "Real runs offline here (neither gateway setting is set: this lab's rules)" : 'Real runs through your AI Gateway here (both its settings are set)'}`);
+    } else add('mode', 'pass', 'mock is the opening mode (the default); the header offers Mock and Real (Real is your AI Gateway when both its settings are set, offline when neither is)');
   }
   catch (e) { add('mode', 'fail', e.message); }
 
@@ -86,7 +92,7 @@ export async function runChecks({ env = process.env, cast = DEFAULT_CAST } = {})
   const ng = await netguardSelfTest();
   add('netguard', ng.ok ? 'pass' : 'fail', ng.ok ? `blocked fetch, socket, socket-by-IP, dns lookup, dns resolve and udp to a non-loopback host (${ng.blocked}/6)` : ng.detail);
 
-  add('tenant', 'pass', 'default modes use no tenant, credentials or outbound network; optional owner-configured Real mode sends synthetic requests to your AI Gateway. No agent configuration of a person is written (a real-agent run writes its own only in a throwaway folder); broader product claims remain unverified');
+  add('tenant', 'pass', 'default modes use no tenant, credentials or outbound network; Real with both gateway settings sends synthetic requests to your AI Gateway. No agent configuration of a person is written (a real-agent run writes its own only in a throwaway folder); broader product claims remain unverified');
   return checks;
 }
 

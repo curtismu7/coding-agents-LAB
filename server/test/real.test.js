@@ -123,15 +123,16 @@ test('real mode with only one setting: a fixed 400 reason that names the missing
   }
 });
 
-test('real mode: an unmapped answer shape is a fixed 400, and the raw body is in the hops, never the error', async () => {
+test('real mode: an unmapped answer shape is the failure policy, never an allow, and the raw body is in the hops', async () => {
   for (const body of [{ hello: true }, { jsonrpc: '2.0', id: 'x', error: { code: -32601, message: 'method not found' } }]) {
     await withStub(body, async (url) => withRealEnv(url, async () => {
       await withServer(async (api) => {
-        const r = await post(api, '/api/evaluate', { mode: 'real', agent: 'claude-code', scenario: 'benign' });
-        assert.equal(r.status, 400);
+        const r = await post(api, '/api/evaluate', { mode: 'real', agent: 'claude-code', scenario: 'benign', config: { Enabled: true, FailClosed: true } });
+        assert.equal(r.status, 200);
         const answer = await r.json();
-        assert.equal(answer.error, 'real_unmapped');
-        assert.ok(!/ALLOW-AIGUARD-ERROR/.test(JSON.stringify(answer)), 'no inconclusive gateway reply is an allow');
+        assert.deepEqual([answer.evaluation.noVerdict, answer.evaluation.decision], ['refused', 'deny']);
+        assert.ok(!/ALLOW-AIGUARD/.test(JSON.stringify(answer)), 'no inconclusive gateway reply is an allow');
+        assert.ok(JSON.stringify(answer.hops).includes(body.hello ? 'hello' : 'method not found'), 'what the gateway sent is in the hops');
       }, { source: 'real' });
     }));
   }

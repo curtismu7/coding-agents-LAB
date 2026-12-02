@@ -841,6 +841,39 @@ describe("a switch leaves nothing stale", () => {
   }, 60000);
 });
 
+describe("review of PR #48", () => {
+  it("finding 7: a mode check already in flight cannot undo a switch made meanwhile", async () => {
+    await mount();
+    let release; let held = false; const prior = globalThis.fetch;
+    globalThis.fetch = async (u, init = {}) => {
+      if (String(u).endsWith("/api/mode") && (init.method || "GET") === "GET" && !held) { held = true; const answer = await prior(u, init); return new Promise((r) => { release = () => r(answer); }); }
+      return prior(u, init);
+    };
+    undo.push(() => { globalThis.fetch = prior; });
+    await act(async () => { window.dispatchEvent(new Event("focus")); await new Promise((r) => setTimeout(r, 200)); }); // the check has its (Mock) answer and is waiting
+    expect(held).toBe(true);
+    await userEvent.selectOptions(screen.getByTestId("mode-select"), "real");
+    await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("Mode: real"), T);
+    await act(async () => { release(); await new Promise((r) => setTimeout(r, 200)); });
+    expect(screen.getByTestId("mode")).toHaveTextContent("Mode: real");
+    expect(screen.getByTestId("mode-select")).toHaveValue("real");
+  }, 30000);
+
+  it("finding 9: no text says a hook event leaves this machine in Real unless both gateway settings are named", async () => {
+    await mount();
+    await tab("Config");
+    const help = document.getElementById("gw-help");
+    expect(help).toHaveTextContent(/Only in Real with both gateway settings does a hook event leave this machine/);
+    expect(help).toHaveTextContent(/Mock and Real offline send nothing/);
+    await tab("Talk track");
+    expect(document.body.textContent).toMatch(/With both gateway settings set, Real sends each supported synthetic hook event/);
+    expect(document.body.textContent).not.toMatch(/Real mode sends each/);
+    await tab("Evaluate");
+    await screen.findByTestId("verdict", {}, T);
+    expect(screen.getByTestId("scan-limit")).not.toHaveTextContent(/gateway/i); // offline and Mock have no gateway that scans
+  }, 60000);
+});
+
 describe("provenance tab", () => {
   it("empty state; an agent push gets the trailer, the developer's own push none; labels say what is lab-invented and not modelled", async () => {
     await mount();

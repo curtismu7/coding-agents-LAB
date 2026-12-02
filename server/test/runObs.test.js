@@ -243,18 +243,10 @@ test('Real: a reply is one `response` row at the time the lab had it, in the lan
     ['the same message with an HTTP 400 status', { status: 400, body: BLOCKED }, 'deny', ['privilege', 'refused', 'policy-stop', 'stopped']],
     ['a completed task with no marker, after a slow reply', { body: COMPLETED(), delayMs: 150 }, 'allow', ['privilege', 'allowed', 'completed', 'passed']],
     ['a completed task with a redaction marker (the lab\'s reading)', { body: REDACTED }, 'deny', ['privilege', 'info', 'redaction-marker', 'unclear']],
-    ['a JSON-RPC error that is not the block message', { body: OTHER_ERROR }, 'allow', ['gateway', 'info', 'error-reply', 'unclear'], 400],
   ];
-  for (const [label, reply, decision, [layer, outcome, cause, result], httpStatus = 200] of kinds) {
+  for (const [label, reply, decision, [layer, outcome, cause, result]] of kinds) {
     const r = await realRun(reply);
-    assert.equal(r.status, httpStatus, label);
-    if (httpStatus !== 200) {
-      assert.equal(r.answer.error, 'real_unmapped', label);
-      assert.equal(r.answer.evaluation, undefined, `${label}: no allow decision for an inconclusive response`);
-      assert.equal(r.record, null, label);
-      assert.match(r.lines[0], / cause=real_unmapped mode=- run=-$/, label);
-      continue;
-    }
+    assert.equal(r.status, 200, label);
     assert.equal(r.answer.evaluation.decision, decision, label);
     const rec = r.record;
     assert.deepEqual(assertRunObservability(rec), [], label);
@@ -398,20 +390,23 @@ test('Real: a FailClosed refusal of an HTTP 401 is only ever the lab\'s own stop
   assert.match(r.lines[1], / step=failure-policy layer=agent actor=copilot result=unclear cause=fail-closed-cannot-stop mode=real run=/);
 });
 
-test('Real: what the lab cannot map (an unreadable body, an unknown shape) is a fixed 400 with one run=- line and no record: no run id, no reply line, and never a refusal by the gateway', async () => {
+test('Real: what the lab cannot map (an unreadable body, an unknown shape, an unrecognized JSON-RPC error) is the failure policy with one information row: never a pass and never a refusal by the gateway', async () => {
   const cases = [
-    ['a body that is not JSON', { body: '<html>not json</html>', type: 'text/html' }],
-    ['a shape the lab does not map', { body: { hello: true } }],
+    ['a body that is not JSON', { body: '<html>not json</html>', type: 'text/html' }, 'unreadable-reply'],
+    ['a shape the lab does not map', { body: { hello: true } }, 'unreadable-reply'],
+    ['a JSON-RPC error that is not the block message', { body: OTHER_ERROR }, 'error-reply'],
   ];
-  for (const [label, reply] of cases) {
+  for (const [label, reply, cause] of cases) {
     const r = await realRun(reply);
-    assert.equal(r.status, 400, label);
-    assert.equal(r.answer.error, 'real_unmapped');
-    assert.ok(!('obs' in r.answer), `${label}: an error answer carries no run id`);
-    assert.equal(r.lines.length, 1, `${label}: one line, and no reply line for the unmapped answer`);
-    assert.match(r.lines[0], / step=request-check layer=lab actor=- result=stopped cause=real_unmapped mode=- run=-$/, label);
-    assert.match(r.lines[0], LINE);
-    assert.ok(!/ layer=(gateway|privilege) /.test(r.lines[0]), `${label}: the gateway did not decide`);
+    assert.equal(r.status, 200, label);
+    assert.equal(r.answer.evaluation.noVerdict, 'proceeded', label);
+    assert.deepEqual(rowsOf(r.record).map((x) => [x.layer, x.outcome, x.origin]), [['gateway', 'info', 'response']], label);
+    assert.deepEqual(assertRunObservability(r.record), [], label);
+    assert.equal(r.record.summary.allowed, 0, label);
+    assert.equal(r.lines.length, 2, `${label}: the reply's line and the failure-policy line`);
+    assert.match(r.lines[0], new RegExp(` layer=gateway actor=claude-code result=unclear cause=${cause} mode=real `), label);
+    assert.match(r.lines[1], / step=failure-policy .* cause=fail-open-proceeds mode=real /, label);
+    for (const l of r.lines) { assert.match(l, LINE); noMatcherReads(l); }
   }
 });
 

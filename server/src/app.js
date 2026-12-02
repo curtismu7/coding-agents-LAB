@@ -65,17 +65,19 @@ const asksForDecider = (req) => Object.keys(req.query).some((k) => k === 'mode' 
 const fail = (res, status, code, headers = {}) => res.set(headers).status(status).json({ error: code });
 const CONFIG = process.env.CUSTOMER_CONFIG || path.resolve(HERE, '../../customer.config.json');
 
-export function createApp({ source = defaultMode(), retired = retiredMode(process.env), health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), claudeChat = createClaudeChat({ env }), realAgent = null, realTerminals = undefined } = {}) {
+// `gatewayConfig` reads the AI Gateway settings. The process entry point (index.js) passes the ones it started with, because its network guard was built from them.
+export function createApp({ source = defaultMode(), retired = retiredMode(process.env), gatewayConfig = null, health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), claudeChat = createClaudeChat({ env }), realAgent = null, realTerminals = undefined } = {}) {
   // The runtime server-side mode (rule 19). `picked` starts where the lab opens (CODING_AGENTS_LAB_MODE) and the header's toggle switches it. The mode that RUNS is mock while Real
   // cannot run (only one gateway setting set).
   let picked = source;
-  const gatewayCfg = () => aiGuardConfig(env);
+  const gatewayCfg = gatewayConfig ?? (() => aiGuardConfig(env));
+  let switched = false; // the header has switched the mode at least once since the lab opened
   const realState = () => realStateOf(gatewayCfg());
   const currentSource = () => (picked === 'real' && realState() === 'blocked' ? 'mock' : picked);
   const realView = () => { const cfg = gatewayCfg(); const state = realStateOf(cfg); return { source: currentSource(), realState: state, realAvailable: state !== 'blocked', realReason: realNotConfiguredReason(cfg) }; };
   const mockSourceNote = () => { const why = realNotConfiguredReason(gatewayCfg()); return why ? `The lab is in Mock, and Mock never starts an agent. ${why}` : 'The lab is in Mock mode, and Mock never starts an agent: switch the header to Real first.'; };
   // The real-agent runner is made here (not in the parameter list) so it can ask THIS app's current source right before it spawns anything: Mock never starts an agent.
-  if (!realAgent) realAgent = createClaudeRunner({ env, workspaces, runLog, aiGuard: () => aiGuardConfig(env), allowStart: () => currentSource() !== 'mock' });
+  if (!realAgent) realAgent = createClaudeRunner({ env, workspaces, runLog, aiGuard: () => gatewayCfg(), allowStart: () => currentSource() !== 'mock' });
   if (realTerminals === undefined) realTerminals = realAgent.gate ? createTerminalManager({ runner: realAgent }) : null;
   const app = express();
   app.locals.realAgent = realAgent; // the process entry point kills any running agent on exit
@@ -122,7 +124,7 @@ export function createApp({ source = defaultMode(), retired = retiredMode(proces
   // The documentation each "documented" shape was read from: plain text for a presenter to copy. The lab never fetches them.
   api.get('/sources', (_req, res) => { labData(res); res.json(SOURCES); });
   // `note` is one plain line the page shows when it did not open where it was asked to: an old Live setting, or Real asked for with only one gateway setting.
-  const openingNote = () => (retired ? RETIRED_NOTE : picked === 'real' && realState() === 'blocked' ? `${realNotConfiguredReason(gatewayCfg())} The lab opened in Mock.` : '');
+  const openingNote = () => (retired && !switched ? RETIRED_NOTE : picked === 'real' && realState() === 'blocked' ? `${realNotConfiguredReason(gatewayCfg())} The lab opened in Mock.` : '');
   api.get('/info', (_req, res) => { labData(res); const view = realView(); res.json({ mode: view.source, modes: MODES, simulated: true, release: '2026-11-02', unverified: true, ...view, note: openingNote() }); });
 
   // Optional API-backed conversation, wholly separate from the hook engine and every audit/run record.
@@ -145,7 +147,7 @@ export function createApp({ source = defaultMode(), retired = retiredMode(proces
       const b = req.body !== null && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
       if (Object.keys(b).length !== 1 || !MODES.includes(b.source)) return fail(res, 400, 'bad_mode');
       if (b.source === 'real' && realState() === 'blocked') return res.status(409).json({ error: 'real_not_available', message: realNotConfiguredReason(gatewayCfg()) });
-      picked = b.source; // runtime server-side state: every later read sees the switched mode
+      picked = b.source; switched = true; // runtime server-side state: every later read sees the switched mode
       // Mock never runs an agent: a switch to Mock stops every real agent now (all workspaces share the server's mode), on the server, whatever page asked.
       if (b.source === 'mock') await boundedWait(realAgent.shutdown?.(), 5000);
       return res.json(realView());

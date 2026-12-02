@@ -10,7 +10,7 @@ import { handleHook } from '../service.js';
 import { newTrace, formatTraceparent } from '../trace.js';
 import { OFFLINE_LABEL, decisionLabel, sendToAiGuard } from '../aiguard.js';
 import { GATEWAY_TIMEOUT_MS } from './constants.js';
-import { hookAnswerEvent, policyEvent, replyEvent, safely } from '../runObs.js';
+import { NO_REPLY_NOTE, hookAnswerEvent, policyEvent, replyEvent, safely } from '../runObs.js';
 
 const readJson = (req) => new Promise((resolve) => { const c = []; let n = 0; req.on('data', (d) => { n += d.length; if (n < 600_000) c.push(d); }); req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(c).toString('utf8'))); } catch { resolve(null); } }); });
 
@@ -28,6 +28,7 @@ async function decideReal({ body, cast, ws, workspaces, run, failClosed, cfg, fe
   stats.gatewayCalls++;
   // The lab gives up BEFORE the hook does (constants.js): a reply that comes after the hook has let the action through is never drawn as the decision, the call is aborted and a gap is recorded.
   try { sent = await sendToAiGuard({ call, cfg, traceparent: formatTraceparent(trace.traceId, trace.span()), agent, identity: who, fetchFn, timeoutMs: gatewayTimeoutMs }); } catch {
+    safely('no-reply', () => run.noReply({ layer: 'gateway', step: 'gateway-call', who: agent, cause: 'no-reply' }, NO_REPLY_NOTE)); // so a run whose gateway never answered still has its record, with its label
     return failure(unreachableOutcome(agent, call.kind, failClosed), 'the hook\'s failure policy (the AI Guard service did not answer)');
   }
   safely('reply', () => run.reply(replyEvent({ sent, agent })));

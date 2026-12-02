@@ -19,7 +19,7 @@ import { DECIDING_EVENT, buildScenario } from './scenarios.js';
 import { FINAL_SENTENCE, createStubModel } from './stubModel.js';
 import { createTripwire } from './tripwire.js';
 import { DEAD_GATEWAY } from '../live.js';
-import { OFFLINE_LABEL, UNDECIDED_LABEL, decisionLabel, realNotConfiguredReason, realStateOf } from '../aiguard.js';
+import { decisionLabel, realNotConfiguredReason, realStateOf, runLabel } from '../aiguard.js';
 import { safely } from '../runObs.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -275,7 +275,7 @@ export function createClaudeRunner({ env = process.env, workspaces, runLog, aiGu
       else if (covered && hookFired === 0) ended = 'agent_incompatible'; // the agent never called the hook: version drift or a refused protocol
       const row = stoppedByShutdown ? undefined : key?.response;
       // What decided THIS run, from this run's own state and outcome: kept with its answer and its record, never recomputed later.
-      const label = row?.label ?? (offline ? OFFLINE_LABEL : UNDECIDED_LABEL);
+      const label = runLabel(offline, row, stoppedByShutdown ? [] : decisionEvents);
       obs.setLabel?.(label);
       return {
         result: scrubDeep({

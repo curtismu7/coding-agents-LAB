@@ -69,6 +69,6 @@ test('no lab file outside the vendored files carries the RUN_OBS_ prefix (the we
   const readme = read('README.md');
   assert.match(readme, /The gateway sweep tested no installed coding agent and no original tool action/);
   assert.match(readme, /six recognizable policy blocks, one locally uncovered channel and 35 inconclusive replies/);
-  assert.match(readme, /An evaluation that ends in an error answer keeps its stdout lines and has no record/);
+  assert.match(readme, /A reply the lab cannot read or map .* is treated like those below: an information row, the failure policy, a gap/);
   assert.match(readme, /Reset clears this workspace's run records/);
 });

@@ -88,10 +88,17 @@ export function dialogFor({ agent, call, outcome, reason }) {
 }
 
 // ---- Raw hops with W3C traceparent. ------------------------------------------------------------------------------------------
-export function buildHops({ trace, agent, hookRequest, native, evaluation, down, mode }) {
+// `inProcess` is an evaluation the server did itself (a typed action, or Real offline): the hops say what happened, with no hook and no POST in them.
+export function buildHops({ trace, agent, hookRequest, native, evaluation, down, mode, inProcess = false }) {
   const a = agentById(agent);
   const ids = [trace.span(), trace.span(), trace.span(), trace.span()];
   const tp = ids.map((id) => formatTraceparent(trace.traceId, id));
+  if (inProcess) {
+    return [
+      { n: 1, from: 'agent', to: 'rules', label: `The lab reads ${a.name}'s event in the server's own process: no hook script ran and nothing was posted`, traceparent: tp[0], request: `EVENT (${mode}, in process)\n${JSON.stringify(hookRequest, null, 2)}`, response: down ? 'nothing was evaluated: the gateway is set to unreachable' : `decision: ${evaluation.decision}\nreason code: ${evaluation.reasonCode}\ndecided by: ${evaluation.decidedBy}` },
+      { n: 2, from: 'rules', to: 'agent', label: down ? "The failure policy's answer, written in the agent's own shape" : "The answer, written by the lab in the agent's own shape", traceparent: tp[1], request: `ANSWER (${mode}, in process)`, response: JSON.stringify(native ?? {}, null, 2) },
+    ];
+  }
   const hops = [
     { n: 1, from: 'agent', to: 'hook', label: `${a.name} writes the event to the hook's stdin`, traceparent: tp[0], request: `stdin of hooks/lab-hook.mjs --agent ${agent}\n${JSON.stringify(hookRequest, null, 2)}`, response: '(the hook reads it, finds the action, and asks the gateway)' },
   ];
