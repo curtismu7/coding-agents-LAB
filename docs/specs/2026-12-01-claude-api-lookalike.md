@@ -6,7 +6,7 @@
 Give a presenter an interactive, lab-drawn Claude Code-shaped terminal whose replies can come from the real Claude Messages API. It demonstrates a text-only model conversation, not an installed client or native-client hook interoperability. The existing offline scripted lab and its policy outcomes are unchanged.
 
 ## Acceptance criteria (each one a runnable check)
-1. Without a `CODING_AGENTS_LAB_CLAUDE_API_KEY`, `GET /api/claude-chat` reports `configured: false`; a send is 409 `claude_not_configured`; tests intercept all network attempts.
+1. Without the shared `ANTHROPIC_API_KEY`, `GET /api/claude-chat` reports `configured: false`; a send is 409 `claude_not_configured`; tests intercept all network attempts.
 2. With an owner-supplied key and `{messages: [{role:"user", content:"..."}], confirmExternal: true}`, `POST /api/claude-chat` calls only `https://api.anthropic.com/v1/messages` using `x-api-key`, `anthropic-version: 2023-06-01`, default model `claude-haiku-4-5-20251001`, `max_tokens: 600`, no tools or server-side tools, stateless bounded history. Reply exposes only model text, model ID and stop reason, not the credential, request ID or arbitrary headers.
 3. Without literal `confirmExternal: true`, the endpoint is 409 and calls no upstream. A user is told that prompts and earlier browser-held turns go to Anthropic; the terminal displays "lab-drawn" and "Claude API reply" and never claims an installed client, file/shell execution, an actual permission prompt or a policy decision.
 4. History is accepted only as an array of at most eight alternating user/assistant text messages, each 1..4000 characters, total at most 16000 characters, last role user. No server-stored conversation; Reset is irrelevant to the browser's in-memory transcript.

@@ -46,7 +46,7 @@ async function captured(fn) {
   return seen.join('\n');
 }
 
-test('415: a charset other than utf-8 is refused with a fixed body on all 11 routes and the page, and the typed value is never echoed or logged', async () => {
+test('415: a charset other than utf-8 is refused with a fixed body on all 12 routes and the page, and the typed value is never echoed or logged', async () => {
   assert.equal(GET_ROUTES.length + POST_ROUTES.length, 12);
   await withApp(async (url) => {
     const printed = await captured(async () => {

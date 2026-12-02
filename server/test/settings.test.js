@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SETTINGS_KEYS, applySharedSettings, readSharedSettings } from '../src/settings.js';
+import { claudeChatConfig, claudeNetguardAllowlist } from '../src/claudeChat.js';
 
 const withFile = (text, fn) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ca-set-'));
@@ -11,14 +12,26 @@ const withFile = (text, fn) => {
   try { return fn(f); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 };
 
-test('only this lab\'s own key is taken from the shared settings file; every other key stays out', () => {
-  assert.deepEqual(SETTINGS_KEYS, ['CODING_AGENTS_LAB_MODE', 'CODING_AGENTS_LAB_CLAUDE_API_KEY', 'CODING_AGENTS_LAB_CLAUDE_MODEL']);
-  withFile('PINGONE_CLIENT_SECRET=hunter2hunter2\nMODE=live\nPORT=9999\nCODING_AGENTS_LAB_MODE=live\nCODING_AGENTS_LAB_CLAUDE_API_KEY=synthetic-owner-key\nCODING_AGENTS_LAB_CLAUDE_MODEL=claude-test-model\n# a comment\nOTHER_APP_TOKEN="x y"\n', (f) => {
-    assert.deepEqual(readSharedSettings(f), { CODING_AGENTS_LAB_MODE: 'live', CODING_AGENTS_LAB_CLAUDE_API_KEY: 'synthetic-owner-key', CODING_AGENTS_LAB_CLAUDE_MODEL: 'claude-test-model' });
+test('the one shared Anthropic key is taken with the lab settings; old and unrelated keys stay out', () => {
+  assert.deepEqual(SETTINGS_KEYS, ['CODING_AGENTS_LAB_MODE', 'ANTHROPIC_API_KEY', 'CODING_AGENTS_LAB_CLAUDE_MODEL']);
+  withFile('PINGONE_CLIENT_SECRET=hunter2hunter2\nMODE=live\nPORT=9999\nCODING_AGENTS_LAB_MODE=live\nANTHROPIC_API_KEY=synthetic-owner-key\nCODING_AGENTS_LAB_CLAUDE_API_KEY=retired-duplicate\nCODING_AGENTS_LAB_CLAUDE_MODEL=claude-test-model\n# a comment\nOTHER_APP_TOKEN="x y"\n', (f) => {
+    assert.deepEqual(readSharedSettings(f), { CODING_AGENTS_LAB_MODE: 'live', ANTHROPIC_API_KEY: 'synthetic-owner-key', CODING_AGENTS_LAB_CLAUDE_MODEL: 'claude-test-model' });
     const env = { HOME: '/x' };
     applySharedSettings(env, f);
-    assert.deepEqual(Object.keys(env).sort(), ['CODING_AGENTS_LAB_CLAUDE_API_KEY', 'CODING_AGENTS_LAB_CLAUDE_MODEL', 'CODING_AGENTS_LAB_MODE', 'HOME']);
+    assert.deepEqual(Object.keys(env).sort(), ['ANTHROPIC_API_KEY', 'CODING_AGENTS_LAB_CLAUDE_MODEL', 'CODING_AGENTS_LAB_MODE', 'HOME']);
     assert.equal(env.CODING_AGENTS_LAB_MODE, 'live');
+    assert.equal(env.CODING_AGENTS_LAB_CLAUDE_API_KEY, undefined);
+  });
+});
+
+test('the retired lab-specific key alone cannot enable the API or its network exception', () => {
+  const retired = { STANDALONE_ENV: '/nonexistent/none.env', CODING_AGENTS_LAB_CLAUDE_API_KEY: 'synthetic-retired-key' };
+  assert.equal(claudeChatConfig(retired).configured, false);
+  assert.deepEqual(claudeNetguardAllowlist(retired), []);
+  withFile('CODING_AGENTS_LAB_CLAUDE_API_KEY=synthetic-retired-key\n', (f) => {
+    const env = applySharedSettings({}, f);
+    assert.equal(claudeChatConfig(env).configured, false);
+    assert.deepEqual(claudeNetguardAllowlist(env), []);
   });
 });
 

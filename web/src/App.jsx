@@ -9,6 +9,7 @@ import ProvenanceTab from "./components/ProvenanceTab";
 import ConfigTab from "./components/ConfigTab";
 import DiagramTab from "./components/DiagramTab";
 import TalkTrack from "./components/TalkTrack";
+import ClaudeCodeGuide from "./components/ClaudeCodeGuide";
 import HelpDialog from "./help-dialog/HelpDialog";
 import { HELP_SECTIONS } from "./helpContent";
 import { getJson, resetWorkspace, setMode } from "./api";
@@ -16,6 +17,7 @@ import { getJson, resetWorkspace, setMode } from "./api";
 export const TABS = [
   { id: "agents", label: "Agents" },
   { id: "evaluate", label: "Evaluate" },
+  { id: "claude-code", label: "Run with Claude Code" },
   { id: "gateway", label: "Gateway down" },
   { id: "provenance", label: "Provenance" },
   { id: "config", label: "Config" },
@@ -116,7 +118,7 @@ export default function App() {
     const ok = await resetWorkspace().catch(() => false);
     setConfig(story ? structuredClone(story.defaultConfig) : null);
     setResetSignal((n) => n + 1);
-    setResetMsg(ok ? "Reset: your workspace's audit trail, recorded gaps and run records are cleared, the config is back to default and the diagram is back in place." : "Reset failed on the server; the view was reset.");
+    setResetMsg(ok ? "Reset: your workspace's audit trail, recorded gaps and run records are cleared, the config is back to default, the diagram is back in place and the virtual Claude project and conversation are reset." : "Reset failed on the server; the view was reset.");
   }, [story]);
 
   const banner = story && mode ? story.banner[mode] : BANNER_UNKNOWN;
@@ -170,6 +172,7 @@ export default function App() {
               {tab === "config" && <ConfigTab story={story} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
               {tab === "diagram" && <DiagramTab vertical={vertical} resetSignal={resetSignal} run={lastRun} />}
               {tab === "talk" && <TalkTrack talk={story.talkTrack} />}
+              {tab === "claude-code" && <ClaudeCodeGuide />}
             </>
           )}
         </div>

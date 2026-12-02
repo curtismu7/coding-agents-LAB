@@ -4,7 +4,7 @@ import { CLAUDE_DEFAULT_MODEL, CLAUDE_HOST, CLAUDE_MODEL_KEY, CLAUDE_URL, claude
 import { post, withServer } from './helpers.js';
 
 const key = ['test', 'only', 'not', 'a', 'credential'].join('-');
-const env = { STANDALONE_ENV: '/nonexistent/none.env', CODING_AGENTS_LAB_CLAUDE_API_KEY: key };
+const env = { STANDALONE_ENV: '/nonexistent/none.env', ANTHROPIC_API_KEY: key };
 const user = (content = 'Explain a small JavaScript retry helper.') => ({ role: 'user', content });
 const input = (messages = [user()], confirmExternal = true) => ({ messages, confirmExternal });
 const response = (body = 'Here is a bounded retry helper.', status = 200, model = CLAUDE_DEFAULT_MODEL) => new Response(JSON.stringify({ type: 'message', role: 'assistant', model, stop_reason: 'end_turn', content: [{ type: 'text', text: body }] }), { status, headers: { 'content-type': 'application/json' } });
@@ -163,10 +163,11 @@ test('one app-wide flight, bounded hourly use per workspace, no retries and no r
   assert.equal(count, 4); // alpha before and after Reset plus beta's two successes; beta's third is refused before transport
 });
 
-test('an upstream response is capped before it can buffer unbounded bytes', async () => {
-  const reader = { reads: 0, async read() { this.reads += 1; return this.reads === 1 ? { done: false, value: new Uint8Array(256 * 1024 + 1) } : { done: true }; }, async cancel() {} };
+test('an upstream response is cancelled before it can decode more than the byte limit', async () => {
+  let cancelled = false;
+  const reader = { reads: 0, async read() { this.reads += 1; return this.reads === 1 ? { done: false, value: new Uint8Array(256 * 1024 + 1) } : { done: true }; }, async cancel() { cancelled = true; } };
   const result = await createClaudeChat({ env, fetchFn: async () => ({ ok: true, body: { getReader: () => reader } }) }).send('w-test', okBody());
-  assert.equal(result.status, 502); assert.equal(result.body.error, 'claude_upstream'); assert.equal(reader.reads, 1);
+  assert.equal(result.status, 502); assert.equal(result.body.error, 'claude_upstream'); assert.equal(reader.reads, 1); assert.equal(cancelled, true);
 });
 
 test('model text is plain, bounded and goes through the shared credential masker', async () => {

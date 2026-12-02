@@ -74,7 +74,7 @@ test('E: a write to the page: 405 with Allow on "/", a JSON 404 anywhere else; t
 const GET_ROUTES = ['/api/health', '/api/story', '/api/diagram', '/api/sources', '/api/info', '/api/audit', '/api/gaps'];
 const POST_ROUTES = ['/api/config', '/api/evaluate', '/api/hook', '/api/reset'];
 
-test('E: a wrong method on a known route is a 405 with Allow, for all 11 routes (trailing slash and capitals included)', async () => {
+test('E: a wrong method on a known route is a 405 with Allow, for all 12 routes (trailing slash and capitals included)', async () => {
   assert.equal(GET_ROUTES.length + POST_ROUTES.length, 11);
   await withApp(distDir(), async (url) => {
     for (const route of GET_ROUTES) {

@@ -62,7 +62,8 @@ describe("shell", () => {
       await tab(t.label);
       expect(within(screen.getByRole("navigation", { name: "Lab sections" })).getByRole("link", { name: t.label })).toHaveAttribute("aria-current", "page");
       expect(screen.getByTestId("banner")).toHaveTextContent(/UNVERIFIED on our tenant/);
-      expect((await screen.findAllByTestId("claim-tag", {}, T)).length).toBeGreaterThan(0);
+      if (t.id === "claude-code") { expect(document.querySelector(".banner")).toHaveTextContent(/UNVERIFIED/); expect(screen.getByTestId("claude-code-guide")).toBeInTheDocument(); }
+      else expect((await screen.findAllByTestId("claim-tag", {}, T)).length).toBeGreaterThan(0);
     }
     await tab("Evaluate");
     await userEvent.keyboard("p");

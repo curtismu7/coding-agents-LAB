@@ -16,7 +16,7 @@ services:
       CODING_AGENTS_LAB_MODE: ${CODING_AGENTS_LAB_MODE:-mock}
       LAB_ALLOWED_HOSTS: ${LAB_ALLOWED_HOSTS:-coding-agents-lab.local.ping-devops.com}
     # Real mode needs the owner-set AI Gateway endpoint + bearer (shared settings file, rule 19/94).
-    # Optional owner-set CODING_AGENTS_LAB_CLAUDE_API_KEY permits only api.anthropic.com, in addition to the gateway host.
+    # Optional owner-set shared ANTHROPIC_API_KEY permits only api.anthropic.com, in addition to the gateway host.
     env_file:
       - path: ${STANDALONE_ENV:-/Users/cmuir/Development/.env}
         required: false

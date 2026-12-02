@@ -32,6 +32,7 @@ import { aiGuardConfig, realNotConfiguredReason } from './aiguard.js';
 import { RunObsError } from './runObservability.js';
 import { RUN_ID, createRunLog, runRecord } from './runObs.js';
 import { createClaudeChat } from './claudeChat.js';
+import { createClaudeAgent } from './claudeAgent.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST = process.env.WEB_DIST || path.resolve(HERE, '../../web/dist');
@@ -41,6 +42,7 @@ const ROUTES = {
   '/': ['GET'],
   '/api/health': ['GET'], '/api/story': ['GET'], '/api/diagram': ['GET'], '/api/sources': ['GET'], '/api/info': ['GET'], '/api/mode': ['GET', 'POST'], '/api/audit': ['GET'], '/api/gaps': ['GET'], '/api/run-observability': ['GET'],
   '/api/claude-chat': ['GET', 'POST'],
+  '/api/claude-agent': ['GET', 'POST'],
   '/api/config': ['POST'], '/api/evaluate': ['POST'], '/api/provenance': ['POST'], '/api/hook': ['POST'], '/api/reset': ['POST'],
 };
 const METHODS = buildMethodTable(ROUTES);
@@ -48,7 +50,7 @@ const METHODS = buildMethodTable(ROUTES);
 const fail = (res, status, code, headers = {}) => res.set(headers).status(status).json({ error: code });
 const CONFIG = process.env.CUSTOMER_CONFIG || path.resolve(HERE, '../../customer.config.json');
 
-export function createApp({ health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), claudeChat = createClaudeChat({ env }) } = {}) {
+export function createApp({ health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), claudeChat = createClaudeChat({ env }), claudeAgent = createClaudeAgent({ env }) } = {}) {
   // The runtime server-side mode (rule 19): the source the toggle switches. It starts at the configured default.
   let currentSource = () => defaultMode();
   const app = express();
@@ -75,7 +77,7 @@ export function createApp({ health = createHealth(), configFile = CONFIG, worksp
   const api = express.Router();
   // A hook event can carry a long tool result; the hook trims every field to its head and tail (trim.js) and the gateway scans the first
   // and last 4000 characters of a field. Everything else is small.
-  api.use((req, res, next) => express.json({ limit: req.path === '/hook' ? '256kb' : '16kb' })(req, res, next));
+  api.use((req, res, next) => express.json({ limit: req.path === '/hook' ? '256kb' : req.path === '/claude-agent' ? '64kb' : '16kb' })(req, res, next));
   api.use('/health', health.router);
   api.get('/shelf', (_req, res) => { labData(res); res.json(shelfInfo(env)); });
   const verticalOf = (req) => verticalFrom(req.body?.vertical ?? req.query.vertical ?? req.headers['x-lab-vertical']);
@@ -98,6 +100,17 @@ export function createApp({ health = createHealth(), configFile = CONFIG, worksp
     noStore(res);
     if (!objectBody(req)) return res.status(400).json({ error: 'bad_request', message: 'A JSON object is required.' });
     const result = await claudeChat.send(id, req.body);
+    return res.status(result.status).json(result.body);
+  });
+
+  // A separate lab-built agent loop: the browser supplies virtual files and performs the tools. The
+  // server mediates real model replies but has no file or shell tools and starts no conversation itself.
+  api.get('/claude-agent', (_req, res) => { noStore(res); res.json(claudeAgent.status()); });
+  api.post('/claude-agent', async (req, res) => {
+    const id = ws(req, res); if (!id) return;
+    noStore(res);
+    if (!objectBody(req)) return res.status(400).json({ error: 'bad_request', message: 'A JSON object is required.' });
+    const result = await claudeAgent.send(id, req.body);
     return res.status(result.status).json(result.body);
   });
 
@@ -202,7 +215,7 @@ export function createApp({ health = createHealth(), configFile = CONFIG, worksp
     }
   });
   // Reset clears this workspace's audit trail, recorded gaps and run records only (all three live in the workspace's state).
-  api.post('/reset', (req, res) => { const id = ws(req, res); if (!id) return; noStore(res); workspaces.reset(id); claudeChat.reset(id); return res.json({ reset: 'ok', workspace: id }); });
+  api.post('/reset', (req, res) => { const id = ws(req, res); if (!id) return; noStore(res); workspaces.reset(id); claudeChat.reset(id); claudeAgent.reset(id); return res.json({ reset: 'ok', workspace: id }); });
   app.use('/api', api);
 
   if (fs.existsSync(path.join(webDist, 'index.html'))) {
