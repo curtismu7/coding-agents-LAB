@@ -1,4 +1,5 @@
 // The certificate subject and the one-line summaries: masked whole before they are split, hashed or cut.
+import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';

@@ -1,4 +1,5 @@
 // The Provenance card (docs/specs/2026-12-01-provenance.md). Expected values are written by hand, not computed by the engine under test.
+import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_CAST } from '../src/cast.js';

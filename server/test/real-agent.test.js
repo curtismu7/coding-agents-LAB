@@ -1,6 +1,7 @@
 // Real agents, the part that needs no `claude` program: the environment allowlist, the scenario table, the run gate, the sweep, the transcript cap, the
 // route's refusals (nothing is spawned for any of them), the failure paths of the runner, and the Real-mode decision gateway against a fake AI Gateway.
 // The runs of the real program are in test/real-agents/matrix.spec.js (npm run test:real-agents).
+import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

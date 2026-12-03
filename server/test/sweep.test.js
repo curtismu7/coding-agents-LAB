@@ -1,6 +1,7 @@
 // The masking sweep: credential-shaped text is typed into EVERY free-text field, key name, path segment, query, header and error-path input
 // of every endpoint, against a REAL server process (so stdout and stderr can be read too). Two probe secrets must be absent from every answer,
 // from the state read back afterwards (audit, gaps) and from the server's own stdout and stderr.
+import './isolate.js';
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
@@ -120,10 +121,14 @@ test('sweep: the other body fields and the query, header and cookie inputs of ev
     await hit('claude role and keys', 'POST', '/api/claude-chat', { body: { messages: [{ role: p, content: p }], [p]: p } });
     await hit('claude history', 'POST', '/api/claude-chat', { body: { messages: p, confirmExternal: true } });
     await hit('claude status', 'GET', `/api/claude-chat?vertical=${q}&${q}=${q}`, { headers: { 'x-workspace': hdr(p) } });
+    await hit('agent prompt and virtual files', 'POST', '/api/claude-agent', { body: { messages: [{ role: 'user', content: p }], workspace: [{ path: 'sandbox:/safe.js', content: p }], confirmExternal: true } });
+    await hit('agent consent, tool path and name', 'POST', '/api/claude-agent', { body: { messages: [{ role: 'user', content: p }, { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_a', name: p, input: { path: p } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_a', content: p }] }], workspace: [{ path: p, content: p }], confirmExternal: p } });
+    await hit('agent extra fields', 'POST', '/api/claude-agent', { body: { messages: p, workspace: p, confirmExternal: true, [p]: p } });
+    await hit('agent status', 'GET', `/api/claude-agent?${q}=${q}`, { headers: { 'x-workspace': hdr(p) } });
     await hit('invalid json', 'POST', '/api/evaluate', { raw: `{"a": "${p.replace(/["\\\u0000-\u001f]/g, '')}` , headers: { 'content-type': 'application/json' } });
     await hit('text body', 'POST', '/api/evaluate', { raw: p, headers: { 'content-type': 'text/plain' } });
     await hit('form body', 'POST', '/api/evaluate', { raw: `a=${q}`, headers: { 'content-type': 'application/x-www-form-urlencoded' } });
-    for (const [pathPart, method] of [['story', 'GET'], ['diagram', 'GET'], ['sources', 'GET'], ['info', 'GET'], ['audit', 'GET'], ['gaps', 'GET'], ['health', 'GET'], ['claude-chat', 'GET']]) {
+    for (const [pathPart, method] of [['story', 'GET'], ['diagram', 'GET'], ['sources', 'GET'], ['info', 'GET'], ['audit', 'GET'], ['gaps', 'GET'], ['health', 'GET'], ['claude-chat', 'GET'], ['claude-agent', 'GET']]) {
       await hit('query', method, `/api/${pathPart}?vertical=${q}&name=${q}&x=${q}&${q}=${q}`);
       await hit('vertical header', method, `/api/${pathPart}`, { headers: { 'x-lab-vertical': hdr(p) } });
       await hit('workspace header', method, `/api/${pathPart}`, { headers: { 'x-workspace': hdr(p) } });

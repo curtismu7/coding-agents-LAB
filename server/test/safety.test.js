@@ -1,3 +1,4 @@
+import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isLoopbackHost, assertBindAllowed, bindHost, portProblem, resolvePort, isReservedHost, scanHosts, scanKeys, cleanText, hostCheck, sameOriginWrites } from '../src/safety.js';

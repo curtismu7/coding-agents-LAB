@@ -1,5 +1,6 @@
 // The Real-mode engine: config from the shared settings file, the A2A text, and the answer mapping.
 // The mapping was MEASURED on the real gateway (2026-11-06); these tests pin the measured shapes.
+import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

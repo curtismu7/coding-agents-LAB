@@ -1,3 +1,4 @@
+import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HOOK_POST_LIMIT, trimPayload, trimStrings } from '../src/trim.js';

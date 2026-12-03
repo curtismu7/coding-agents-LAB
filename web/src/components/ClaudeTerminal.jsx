@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, postJson } from "../api";
 import { visible } from "../safeText";
 import "./ClaudeTerminal.css";
+import ClaudeSandbox from "./ClaudeSandbox";
 
 // A terminal drawn by this lab. Script turns are the existing Mock hook evaluation; API turns are
-// text-only Claude Messages replies after consent on every send. Neither runs an installed client.
+// confirmed Claude Messages replies. The optional agent source is a separate lab loop with virtual tools.
 export default function ClaudeTerminal({ scenarios = [], result = null, runScenario, running = false, activeScenario = "", customOn = false, resetSignal = 0 }) {
   const promptScenarios = scenarios.filter((s) => s.kind === "prompt");
   const [source, setSource] = useState("scripted");
@@ -56,6 +57,7 @@ export default function ClaudeTerminal({ scenarios = [], result = null, runScena
 
   async function send(event) {
     event.preventDefault();
+    if (source !== "api") return;
     const text = draft.trim();
     if (!text || busy || !confirmed) return;
     const own = new AbortController(); controller.current = own;
@@ -80,14 +82,14 @@ export default function ClaudeTerminal({ scenarios = [], result = null, runScena
       <div className="ct-sourcebar">
         <label>Reply source
           <select value={source} onChange={(e) => changeSource(e.target.value)} data-testid="claude-source">
-            <option value="scripted">Scripted · offline</option><option value="api">Claude API · external</option>
+            <option value="scripted">Scripted · offline</option><option value="api">Claude API · text only · external</option><option value="agent">Real Claude · simulated tools</option>
           </select>
         </label>
         {source === "scripted" ? <><label htmlFor="ct-script">Prompt script<select id="ct-script" value={script} onChange={(e) => setScript(e.target.value)} disabled={busy} data-testid="claude-script">{promptScenarios.map((s) => <option value={s.id} key={s.id}>{s.title}</option>)}</select></label><button type="button" disabled={busy || scriptRunning || !script} onClick={fillScript} className="primary" data-testid="claude-fill">Fill script</button></> : <span className={status?.configured ? "ct-configured" : "ct-unavailable"} data-testid="claude-config">{status?.configured ? `Server configured · ${visible(status.model)}` : "Owner API key not configured · scripted replies still work"}</span>}
       </div>
-      <div className="ct-disclaimer"><strong>Drawn by this lab—not a Claude Code screenshot.</strong> No installed agent, shell, files, MCP, tools or native-client connection. {source === "scripted" ? "Fill script evaluates the existing Mock prompt through the lab’s hook simulation. It is not a model conversation." : "Replies are AI-generated model text, never hook verdicts or policy decisions. Conversation history stays in this browser until you choose to send it."}</div>
-      <div className="ct-transcript" aria-live="polite" data-testid="claude-transcript">
-        {source === "scripted" ? <>
+      <div className="ct-disclaimer"><strong>Drawn by this lab—not a Claude Code screenshot.</strong> This is not an installed client, a repository connection or a hook verdict. {source === "scripted" ? "Fill script evaluates the existing Mock prompt through the lab’s hook simulation. It is not a model conversation." : source === "agent" ? "The model and its tool requests are real. Only three virtual-file tools are offered; the browser executes them against browser-held files. No host files, shell, MCP or policy engine are involved. Every model submission needs fresh consent and every write needs separate approval." : "Text-only AI-generated model replies: no tools, files, shell or agent loop. Conversation history stays in this browser until you choose to send it."}</div>
+      <div className="ct-transcript" aria-live="polite" aria-busy={sending} data-testid="claude-transcript">
+        {source === "agent" ? <ClaudeSandbox key={`agent-${resetSignal}`} resetSignal={resetSignal} /> : source === "scripted" ? <>
           <p className="ct-welcome"><span>❯</span> Choose a prompt, then Fill script.<small>The fixed result appears below and in the existing evaluation panels. Nothing is sent to a model.</small></p>
           {scriptTurn && <div className="ct-script-turn" data-testid="claude-script-turn"><p className="ct-user">❯ {visible(scriptTurn.hookRequest?.prompt || scriptTurn.call?.summary)}</p><div className={`ct-hook${scriptTurn.outcome.native === "deny" ? " ct-hook--denied" : ""}`}><span>Scripted hook response</span><code>{visible(scriptTurn.channel.event)} → {visible(scriptTurn.outcome.native.toUpperCase())}</code><p>{visible(scriptTurn.evaluation.reason)}</p><small>{scriptTurn.outcome.native === "deny" ? "The simulated prompt stopped at the hook. No model reply or original tool action occurred." : "The existing Mock hook allowed this scripted prompt. No model was called and no tool ran."}</small></div></div>}
           {scriptPending && <p role="status">Evaluating the scripted hook event…</p>}
@@ -104,7 +106,7 @@ export default function ClaudeTerminal({ scenarios = [], result = null, runScena
         <div className="ct-compose-foot"><span>{draft.length}/4000 · each send needs fresh consent</span><button type="submit" disabled={busy || !confirmed || !draft.trim()} className="primary" data-testid="claude-send">{sending ? "Sending…" : "Send to Claude API"}</button></div>
       </form>}
       {error && <p className="ct-error" role="alert" data-testid="claude-error">{visible(error)}</p>}
-      <footer className="ct-status"><span>{source === "scripted" ? "MOCK hook simulation · offline" : "Claude Messages API · external only when sent"}</span><span>No agent · no tools · no policy decision</span></footer>
+      <footer className="ct-status"><span>{source === "scripted" ? "MOCK hook simulation · offline" : "Claude Messages API · external only when sent"}</span><span>{source === "agent" ? "Lab agent loop · simulated tools" : "No agent · no tools"} · no policy decision</span></footer>
     </section>
   );
 }

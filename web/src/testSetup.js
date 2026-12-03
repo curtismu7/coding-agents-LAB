@@ -1,3 +1,5 @@
+// First: cut the run off from the owner's gateway settings and API key (the web tests start the lab's real server).
+import "../../server/test/isolate.js";
 import "@testing-library/jest-dom/vitest";
 
 // React Flow measures the DOM; jsdom has no layout, so give it the few browser APIs it reads.

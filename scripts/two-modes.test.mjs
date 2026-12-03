@@ -1,5 +1,6 @@
 // The third mode is gone (spec docs/specs/2026-12-01-mock-cursor-ui.md, "Live is dropped"): its name is in no text a person reads about the lab. The page itself is checked in
 // web/src/App.test.jsx (every tab and the help), and the API in server/test/drop-live.test.js.
+import '../server/test/isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

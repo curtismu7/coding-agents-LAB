@@ -1,6 +1,7 @@
 // Real mode end to end: /api/evaluate with mode "real". The gateway is a local loopback stub standing in for
 // your AI Gateway (the same measured answer shapes), so the tests make zero real outbound calls. The
 // stub's URL goes into a temp STANDALONE_ENV; the bearer is write-only throughout.
+import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

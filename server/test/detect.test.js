@@ -1,3 +1,4 @@
+import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_TEXT, WINDOW, chainedExfil, destructiveShell, evaluateCall, findHiddenInstructions, findSecrets, maskDeep, maskSecrets, pipeToShell, redact, scanWindow, sensitivePath } from '../src/detect.js';

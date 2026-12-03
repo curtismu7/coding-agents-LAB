@@ -7,7 +7,7 @@
 // errors stay on the server and are never logged. fetchFn and the clocks are injectable for offline tests.
 import { maskText } from './mask.js';
 
-export const CLAUDE_API_KEY = 'CODING_AGENTS_LAB_CLAUDE_API_KEY';
+export const CLAUDE_API_KEY = 'ANTHROPIC_API_KEY';
 export const CLAUDE_MODEL_KEY = 'CODING_AGENTS_LAB_CLAUDE_MODEL';
 export const CLAUDE_HOST = 'api.anthropic.com';
 export const CLAUDE_URL = `https://${CLAUDE_HOST}/v1/messages`;
@@ -66,9 +66,8 @@ function validModelAnswer(body, expectedModel) {
 const view = { source: 'claude-api', history: 'browser-only', tools: false, streaming: false };
 const rejected = (status, error, message) => ({ status, body: { error, message } });
 
-export function createClaudeChat({ env = process.env, fetchFn = fetch, timeoutMs = 15000, now = () => Date.now(), perHour = 40 } = {}) {
+export function createClaudeChat({ env = process.env, fetchFn = fetch, timeoutMs = 15000, now = () => Date.now(), perHour = 40, lock = { active: false } } = {}) {
   const calls = new Map(); // no prompt text; the existing workspace rule permits only a small id
-  let activeRequest = false; // per Express app, never shared with a test server or a separately created app
   const MAX_WORKSPACES = 1000;
   let config = null;
   const configNow = () => (env === process.env ? claudeChatConfig(env) : config ??= claudeChatConfig(env));
@@ -88,9 +87,9 @@ export function createClaudeChat({ env = process.env, fetchFn = fetch, timeoutMs
     while (calls.size >= MAX_WORKSPACES) calls.delete(calls.keys().next().value);
     const old = calls.get(ws) || [];
     if (old.length >= budget.limit) { calls.set(ws, old); return rejected(429, 'claude_rate_limited', 'The lab’s hourly Claude API limit for this workspace is reached. Use the scripted terminal or try again later.'); }
-    if (activeRequest) return rejected(429, 'claude_busy', 'Another Claude API request is in flight. Try again when it finishes.');
+    if (lock.active) return rejected(429, 'claude_busy', 'Another Claude API request is in flight. Try again when it finishes.');
     calls.set(ws, [...old, t]);
-    activeRequest = true;
+    lock.active = true;
     try {
       // redirect: error is an additional guard: fixed origin only, and never a redirected credential.
       const response = await fetchFn(CLAUDE_URL, {
@@ -104,10 +103,14 @@ export function createClaudeChat({ env = process.env, fetchFn = fetch, timeoutMs
       if (!body) throw new Error('missing upstream body');
       const reader = body.getReader();
       const decoder = new TextDecoder();
-      raw = ''; let done = false;
-      while (!done) { // cap bytes as well as decoded characters, without buffering an unbounded response
+      raw = ''; let done = false; let bytes = 0;
+      while (!done) { // cap bytes before decoding, without buffering an unbounded response
         const part = await reader.read(); done = part.done;
-        if (part.value) { if ((raw += decoder.decode(part.value, { stream: !done })).length > MAX_REPLY_BYTES) { await reader.cancel(); throw new Error('upstream response too large'); } }
+        if (part.value) {
+          bytes += part.value.byteLength;
+          if (bytes > MAX_REPLY_BYTES) { await reader.cancel(); throw new Error('upstream response too large'); }
+          raw += decoder.decode(part.value, { stream: !done });
+        }
       }
       raw += decoder.decode();
       if (raw.length > MAX_REPLY_BYTES) throw new Error('upstream response too large');
@@ -118,7 +121,7 @@ export function createClaudeChat({ env = process.env, fetchFn = fetch, timeoutMs
       return { status: 200, body: { ...answer, source: 'claude-api', aiGenerated: true, toolsUsed: false, history: 'browser-only' } };
     } catch {
       return rejected(502, 'claude_upstream', 'Claude API was unreachable or timed out. Nothing else was tried, and your draft is retained.');
-    } finally { activeRequest = false; }
+    } finally { lock.active = false; }
   }
 
   function reset(ws) { calls.delete(ws); } // one visitor only; no conversation is stored, and reset cannot unlock a second flight

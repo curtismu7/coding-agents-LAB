@@ -1,4 +1,5 @@
 // Independent review of PR #48 (2026-12-02): one test per finding on the server side. Settings come from temp files only, gateways are fakes on loopback, no run line goes to the test log.
+import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

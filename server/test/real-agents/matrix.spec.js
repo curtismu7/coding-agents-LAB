@@ -2,6 +2,7 @@
 // is not installed. Run:  npm run test:real-agents
 // Nothing here calls a real gateway or tenant: Real mode runs against a fake AI Gateway on loopback, and STANDALONE_ENV points nowhere so the machine's settings
 // file is never read for a value.
+import '../isolate.js';
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
