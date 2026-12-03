@@ -17,7 +17,7 @@ export const PART = 'partly';
 export const DOC_CHECKED = '2026-11-30';
 export const GEMINI_HOOK_SOURCE_ID = 'gemini-cli-versioned-hook-source';
 
-// Public-source checks, not installed-client interoperability. Live gateway observations are reported separately in docs/live-evidence.md.
+// Public-source checks, not installed-client interoperability. Gateway observations are reported separately in docs/gateway-evidence.md.
 export const EVIDENCE = {
   'claude-code': { layer: 'vendor-docs', checked: DOC_CHECKED, live: 'one policy block plus lab output replacement observed; other replies inconclusive' },
   cursor: { layer: 'vendor-docs', checked: DOC_CHECKED, live: 'one policy block plus an observe-only reply; other replies inconclusive' },

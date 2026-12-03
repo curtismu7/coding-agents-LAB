@@ -71,7 +71,7 @@ test('README follows the README standard: title ends in LAB, plain Tier and Repo
   assert.match(r.split('\n')[0], /^# .* LAB$/);
   assert.match(r, /^Tier: Demo$/m);
   assert.match(r, /^Repo: https:\/\/github.com\/curtismu7\/coding-agents-LAB$/m);
-  for (const h of ['Run from a clone', 'Settings file', 'What to do if the port is taken', 'Mock and live modes', 'Health, doctor and reset', 'Docker', 'Tests', 'Troubleshooting', 'Ownership', 'What is simulated', 'Sources']) assert.match(r, new RegExp(`^## .*${h}`, 'mi'), h);
+  for (const h of ['Run from a clone', 'Settings file', 'What to do if the port is taken', 'Mock and Real modes', 'Health, doctor and reset', 'Docker', 'Tests', 'Troubleshooting', 'Ownership', 'What is simulated', 'Sources']) assert.match(r, new RegExp(`^## .*${h}`, 'mi'), h);
   assert.match(r, /lsof -iTCP:7150 -sTCP:LISTEN -n -P/);
   assert.match(r, /PORT=<other port> npm start/);
   assert.ok(!/ping-devops|cmuir/i.test(r)); // the owner org (curtismu7) is allowed: it is the Repo line
@@ -95,7 +95,7 @@ test('the lab ships no k8s manifests (deferred by the owner, 2026-10-31)', () =>
 test('README sections follow the standard order (Troubleshooting, Sources, Ownership, Not done) and list the known detection limits; conformance is said to be run by hand', () => {
   const r = read('README.md');
   const at = (h) => r.indexOf(`\n## ${h}`);
-  const order = ['What is simulated', 'Run from a clone', 'Settings file', 'Ports, and what to do', 'Mock and live modes', 'Health, doctor and reset', 'Docker', 'Tests', 'Troubleshooting', 'Sources', 'Ownership', 'Not done'].map(at);
+  const order = ['What is simulated', 'Run from a clone', 'Settings file', 'Ports, and what to do', 'Mock and Real modes', 'Health, doctor and reset', 'Docker', 'Tests', 'Troubleshooting', 'Sources', 'Ownership', 'Not done'].map(at);
   assert.ok(order.every((i) => i > 0), order.join());
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'sections are in order');
   assert.match(r, /### Known limits of the detection rules/);

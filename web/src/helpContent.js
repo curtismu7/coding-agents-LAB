@@ -4,13 +4,13 @@ export const HELP_SECTIONS = [
     heading: "What this lab is",
     body: [
       "A simulation of how coding agents (Claude Code, Cursor, Codex, Gemini CLI, GitHub Copilot and Antigravity) run a local security hook, and what a gateway behind the hook can decide. The agents, the device identity and the actions stay simulated, except Claude Code on the Real agent tab, where the actual claude program runs for real in a throwaway folder under the OS temp directory with a scripted local model. Agent configuration is written only inside a real-agent run's throwaway folder, never in your own.",
-      "Live mode (owner-run, still local) runs a real hook script as a child process exactly as an agent would: the agent's JSON on stdin, the allow, deny or ask on stdout. It POSTs the event over loopback only. Live never leaves loopback and never touches a tenant."
+      "Two modes: Mock and Real. Mock reads a table, and judges an action you type with the lab's own rules. Real is your AI Gateway when its URL and bearer are both set. With neither set Real runs offline: this lab's own rules answer the hook, nothing leaves the machine, and every result says so. With only one set Real does not run."
     ]
   },
   {
     heading: "Public sources vs simulation vs tenant evidence",
     body: [
-      "PUBLIC SOURCE: vendor hook contracts were checked 2026-11-30 and tagged documented; lab protocol rehearsal and the narrowly scoped live gateway observations are separate evidence layers, not installed-client verification.",
+      "PUBLIC SOURCE: vendor hook contracts were checked 2026-11-30 and tagged documented; lab protocol rehearsal and the narrowly scoped real gateway observations are separate evidence layers, not installed-client verification.",
       "SIMULATED: the six agents' behaviour, the gateway's detection rules (known gaps are listed in the README — shell quoting tricks, paraphrases and middle-of-field secrets are not seen), and every decision in Mock mode.",
       "UNVERIFIED: broader product claims remain Ping release claims (release 2026-11-02). The 2026-11-30 synthetic sweep observed six recognizable gateway policy blocks, 35 inconclusive replies and one locally uncovered channel. That sweep did not test managed deployment, verified identity, an installed editor or original tool-action prevention."
     ]
@@ -19,13 +19,13 @@ export const HELP_SECTIONS = [
     heading: "How to use the page",
     body: [
       "Tabs: Agents, Evaluate, Gateway down, Provenance, Config, Diagram, Talk track. Provenance: one mock git push through the lab's own mock proxy; an agent's push gets a trailer line naming the agent, the developer's own push gets none, and an unreachable proxy continues and records a gap or refuses under FailClosed (the key and the line form are lab-invented).",
-      "Agents: pick one of the six agents, then one kind of action; you see the managed configuration it reads, the request it writes to the hook, and the hook's native answer. Evaluate: pick an Agent and one of the Action buttons, then Run through the hook; you see the gateway's evaluation and the same answer drawn as the agent's own permission dialog. Gateway down: toggle Gateway: reachable / Gateway: unreachable and FailClosed true (refuse) / false (keep working), then Run the action.",
+      "Agents: pick one of the six agents, then one kind of action; you see the managed configuration it reads, the request it writes to the hook, and the hook's native answer. Evaluate: pick an Agent and one of the Action buttons and it runs; you see the evaluation and the same answer drawn as the agent's own permission dialog. Gateway down: toggle Gateway: reachable / Gateway: unreachable and FailClosed true (refuse) / false (keep working), then Run the action.",
       "Config: edit the CodingAgent config (Enabled, FailClosed, Agents, Gateways) and Apply JSON; the generated managed-configuration text is display-and-download only. Diagram: ReactFlow with Simulate, Pause/Resume, Next and Reset positions and walkthrough."
     ]
   },
   {
     heading: "Mode honesty",
-    body: "The header badge shows the mode: Mock (tables), Live (local engine, loopback) or Real (live AI Guard, owner-only). Until the server answers, the banner honestly says 'SIMULATED, MOCK, LIVE or REAL mode'. The header switches between Mock and Real; only the server's CODING_AGENTS_LAB_MODE=live opens the page in Live, and an action you type yourself in Mock runs the same local engine. Switching to Real needs the AI Gateway settings; if they are missing the button is disabled with the server's reason, and a refused switch stays in the old mode and says why."
+    body: "The header badge shows the mode the server runs: Mock (tables) or Real, and in Real whether your AI Gateway or this lab's rules (offline) answer. Until the server answers, the banner honestly says 'SIMULATED, MOCK or REAL mode'. The state follows the settings, never a choice on the page: both gateway settings set means your AI Gateway decides, and a gateway that fails is the failure policy, never the lab's rules; neither set means offline, labelled \"Offline: decided by this lab's rules, not your AI Gateway\"; only one set means Real is disabled and the reason names the missing setting. A refused switch stays in the old mode and says why."
   },
   {
     heading: "Masking, and what to type",

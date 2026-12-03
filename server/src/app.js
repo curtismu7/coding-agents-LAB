@@ -1,6 +1,6 @@
 // One Express app. /api = health, info, story, evaluate, hook, config, audit, gaps, diagram, API chat and reset. Server state per
 // workspace id (X-Workspace) is the audit trail and the recorded gateway gaps, so one visitor's Reset never touches another's. The
-// inbound listener is loopback-only. Outbound calls stay off for Mock/Live hooks; optional owner-set Real and API chat use
+// inbound listener is loopback-only. Outbound calls stay off in Mock and Real offline; optional owner-set Real (your AI Gateway) and API chat use
 // their fixed allowlisted upstreams. Loopback Host check and same-origin writes on everything. Serves web/dist when it exists.
 //
 // The edge follows shared-masker's docs/EXPRESS-RECIPE.md, in this order: Host check, same-origin writes, response mask (every res.json
@@ -14,7 +14,7 @@ import express from 'express';
 import { hostCheck, sameOriginWrites } from './safety.js';
 import { createHealth } from './health.js';
 import { loadCast, verticalFrom } from './cast.js';
-import { MODES, defaultMode, modeOf } from './config.js';
+import { MODES, RETIRED_NOTE, defaultMode, modeOf, retiredMode } from './config.js';
 import { buildStory } from './story.js';
 import { DIAGRAM_NAMES, buildDiagram } from './diagramData.js';
 import { InputError } from './errors.js';
@@ -29,7 +29,7 @@ import { evaluateAction, handleHook } from './service.js';
 import { PROVENANCE_IDS, runProvenance } from './provenance.js';
 import { SOURCES } from './sources.js';
 import { AGENT_IDS, agentById } from './agents.js';
-import { aiGuardConfig, realNotConfiguredReason } from './aiguard.js';
+import { aiGuardConfig, realNotConfiguredReason, realStateOf } from './aiguard.js';
 import { RunObsError } from './runObservability.js';
 import { RUN_ID, createRunLog, runRecord } from './runObs.js';
 import { createClaudeRunner } from './realAgent/claudeRunner.js';
@@ -54,17 +54,30 @@ const METHODS = buildMethodTable(ROUTES);
 // A fixed answer: a status and a code the lab wrote. Never anything the visitor sent.
 // "a, b and c" from a set of field names, so the text of a refusal can never drift from the fields the route really takes.
 const fieldList = (set) => { const a = [...set]; return a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a.at(-1)}`; };
-// The rule, in one line: a real agent starts only while the SERVER's current source (the header's toggle, rule 19) is not mock; the body's own mode then picks who decides (live = this lab's
-// rules, real = the AI Gateway), so a request that says live or real cannot start an agent while the lab is in Mock.
-const MOCK_SOURCE_NOTE = 'The lab is in Mock mode, and Mock never starts an agent: switch the header to Real first.';
+// Two rules in one place. The SERVER's mode (the header's toggle, rule 19) decides, not the request's: a real agent starts only while the server is in Real, and a Mock server never
+// calls a gateway. Who answers the hook in Real follows the settings (spec "Real has two states"): your AI Gateway when both are set, this lab's rules when neither is, nobody when
+// only one is. No request chooses it: the fields below are refused on every route that can make a decision or start an agent.
+const DECIDING_ROUTES = new Set(['/evaluate', '/hook', '/real-agent/run', '/real-agent/terminal', '/real-agent/status']);
+const DECIDER_FIELDS = new Set(['source', 'offline', 'realState', 'state', 'decider', 'rules']);
+const NO_CHOICE_NOTE = "Who decides follows the server's settings; a request cannot choose it.";
+const GATEWAY_DECIDES_NOTE = "The lab is in Real with your AI Gateway, which decides: this lab's rules and table judge nothing here. Switch the header to Mock for those.";
+const asksForDecider = (req) => Object.keys(req.query).some((k) => k === 'mode' || DECIDER_FIELDS.has(k)) || (req.body !== null && typeof req.body === 'object' && Object.keys(req.body).some((k) => DECIDER_FIELDS.has(k)));
 const fail = (res, status, code, headers = {}) => res.set(headers).status(status).json({ error: code });
 const CONFIG = process.env.CUSTOMER_CONFIG || path.resolve(HERE, '../../customer.config.json');
 
-export function createApp({ source = defaultMode(), health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), claudeChat = createClaudeChat({ env }), realAgent = null, realTerminals = undefined } = {}) {
-  // The runtime server-side mode (rule 19): the source the toggle switches. It starts at the configured default.
-  let currentSource = () => source; // `source` is where the lab opens (CODING_AGENTS_LAB_MODE); the header's toggle switches it
+// `gatewayConfig` reads the AI Gateway settings. The process entry point (index.js) passes the ones it started with, because its network guard was built from them.
+export function createApp({ source = defaultMode(), retired = retiredMode(process.env), gatewayConfig = null, health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), claudeChat = createClaudeChat({ env }), realAgent = null, realTerminals = undefined } = {}) {
+  // The runtime server-side mode (rule 19). `picked` starts where the lab opens (CODING_AGENTS_LAB_MODE) and the header's toggle switches it. The mode that RUNS is mock while Real
+  // cannot run (only one gateway setting set).
+  let picked = source;
+  const gatewayCfg = gatewayConfig ?? (() => aiGuardConfig(env));
+  let switched = false; // the header has switched the mode at least once since the lab opened
+  const realState = () => realStateOf(gatewayCfg());
+  const currentSource = () => (picked === 'real' && realState() === 'blocked' ? 'mock' : picked);
+  const realView = () => { const cfg = gatewayCfg(); const state = realStateOf(cfg); return { source: currentSource(), realState: state, realAvailable: state !== 'blocked', realReason: realNotConfiguredReason(cfg) }; };
+  const mockSourceNote = () => { const why = realNotConfiguredReason(gatewayCfg()); return why ? `The lab is in Mock, and Mock never starts an agent. ${why}` : 'The lab is in Mock mode, and Mock never starts an agent: switch the header to Real first.'; };
   // The real-agent runner is made here (not in the parameter list) so it can ask THIS app's current source right before it spawns anything: Mock never starts an agent.
-  if (!realAgent) realAgent = createClaudeRunner({ env, workspaces, runLog, aiGuard: () => aiGuardConfig(env), allowStart: () => currentSource() !== 'mock' });
+  if (!realAgent) realAgent = createClaudeRunner({ env, workspaces, runLog, aiGuard: () => gatewayCfg(), allowStart: () => currentSource() !== 'mock' });
   if (realTerminals === undefined) realTerminals = realAgent.gate ? createTerminalManager({ runner: realAgent }) : null;
   const app = express();
   app.locals.realAgent = realAgent; // the process entry point kills any running agent on exit
@@ -93,6 +106,11 @@ export function createApp({ source = defaultMode(), health = createHealth(), con
   // A hook event can carry a long tool result; the hook trims every field to its head and tail (trim.js) and the gateway scans the first
   // and last 4000 characters of a field. Everything else is small.
   api.use((req, res, next) => express.json({ limit: req.path === '/hook' ? '256kb' : '16kb' })(req, res, next));
+  api.use((req, res, next) => {
+    if (!DECIDING_ROUTES.has(req.path.replace(/\/+$/, '').toLowerCase()) || !asksForDecider(req)) return next();
+    runLog.turnedAway('no_decider_choice');
+    return res.set('Cache-Control', 'no-store').status(400).json({ error: 'no_decider_choice', detail: NO_CHOICE_NOTE });
+  });
   api.use('/health', health.router);
   api.get('/shelf', (_req, res) => { labData(res); res.json(shelfInfo(env)); });
   const verticalOf = (req) => verticalFrom(req.body?.vertical ?? req.query.vertical ?? req.headers['x-lab-vertical']);
@@ -105,7 +123,9 @@ export function createApp({ source = defaultMode(), health = createHealth(), con
   api.get('/diagram', (req, res) => { labData(res); res.json(buildDiagram(castFor(req), DIAGRAM_NAMES.includes(req.query.name) ? req.query.name : 'hook-flow')); });
   // The documentation each "documented" shape was read from: plain text for a presenter to copy. The lab never fetches them.
   api.get('/sources', (_req, res) => { labData(res); res.json(SOURCES); });
-  api.get('/info', (_req, res) => { labData(res); const src = currentSource(); res.json({ mode: src, modes: ['mock', 'live', 'real'], simulated: true, release: '2026-11-02', unverified: true, source: src, realAvailable: aiGuardConfig().configured, realReason: realNotConfiguredReason() }); });
+  // `note` is one plain line the page shows when it did not open where it was asked to: an old Live setting, or Real asked for with only one gateway setting.
+  const openingNote = () => (retired && !switched ? RETIRED_NOTE : picked === 'real' && realState() === 'blocked' ? `${realNotConfiguredReason(gatewayCfg())} The lab opened in Mock.` : '');
+  api.get('/info', (_req, res) => { labData(res); const view = realView(); res.json({ mode: view.source, modes: MODES, simulated: true, release: '2026-11-02', unverified: true, ...view, note: openingNote() }); });
 
   // Optional API-backed conversation, wholly separate from the hook engine and every audit/run record.
   // Only configuration status is public; the owner key and upstream request/response diagnostics are not.
@@ -118,20 +138,19 @@ export function createApp({ source = defaultMode(), health = createHealth(), con
     return res.status(result.status).json(result.body);
   });
 
-  // Rule 19: the Mock/Real toggle's runtime server-side mode. source "real" is refused 409 while the AI Gateway
-  // settings are incomplete; "mock" and "live" (the local engine, loopback-only) always switch.
-  const rule19View = () => ({ source: currentSource(), realAvailable: aiGuardConfig().configured, realReason: realNotConfiguredReason() });
-  api.get('/mode', (_req, res) => { labData(res); res.json(rule19View()); });
+  // Rule 19: the Mock/Real toggle's runtime server-side mode. "real" is refused 409 only while exactly one gateway setting is set: with both it runs through your AI Gateway,
+  // with neither it runs offline, and the answer says which.
+  api.get('/mode', (_req, res) => { labData(res); res.json(realView()); });
   api.post('/mode', async (req, res, next) => {
     try {
       labData(res);
       const b = req.body !== null && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-      if (Object.keys(b).length !== 1 || !['mock', 'real'].includes(b.source)) return fail(res, 400, 'bad_mode');
-      if (b.source === 'real' && !aiGuardConfig().configured) return res.status(409).json({ error: 'real_not_available', message: realNotConfiguredReason() });
-      currentSource = () => b.source; // runtime server-side state: every later read sees the switched mode
-      // Mock never runs an agent: a switch to Mock stops every real agent now (all workspaces share the server's source), on the server, whatever page asked.
+      if (Object.keys(b).length !== 1 || !MODES.includes(b.source)) return fail(res, 400, 'bad_mode');
+      if (b.source === 'real' && realState() === 'blocked') return res.status(409).json({ error: 'real_not_available', message: realNotConfiguredReason(gatewayCfg()) });
+      picked = b.source; switched = true; // runtime server-side state: every later read sees the switched mode
+      // Mock never runs an agent: a switch to Mock stops every real agent now (all workspaces share the server's mode), on the server, whatever page asked.
       if (b.source === 'mock') await boundedWait(realAgent.shutdown?.(), 5000);
-      return res.json(rule19View());
+      return res.json(realView());
     } catch (e) { return next(e); }
   });
 
@@ -151,7 +170,7 @@ export function createApp({ source = defaultMode(), health = createHealth(), con
     return res.json(maskDeep({ ok: v.ok, errors: v.errors, warnings: v.warnings, config: shown, generated: v.ok ? generateAll(shown) : [] }));
   });
 
-  // Evaluate a scripted action (both modes) or a visitor's own (Live only). The config comes with every request and is validated.
+  // Evaluate a scripted action (both modes) or a visitor's own (Mock only). The config comes with every request and is validated.
   api.post('/evaluate', async (req, res, next) => {
     const id = ws(req, res); if (!id) return;
     noStore(res);
@@ -160,13 +179,17 @@ export function createApp({ source = defaultMode(), health = createHealth(), con
     if (!objectBody(req)) return turnAway(400, 'bad_request');
     try {
       const mode = modeOf(req.body.mode);
-      if (!mode) return turnAway(400, 'bad_mode', 'mode must be mock, live or real');
+      if (!mode) return turnAway(400, 'bad_mode', 'mode must be mock or real');
+      const cfg = gatewayCfg(); const state = realStateOf(cfg);
+      if (mode === 'real' && state === 'blocked') return turnAway(400, 'real_not_configured', realNotConfiguredReason(cfg));
+      if (mode === 'real' && currentSource() !== 'real') return turnAway(409, 'lab_in_mock', 'The lab is in Mock, and Mock never calls a gateway: switch the header to Real first.');
+      if (mode === 'mock' && state === 'gateway' && currentSource() === 'real') return turnAway(409, 'gateway_decides', GATEWAY_DECIDES_NOTE);
       const v = req.body.config === undefined ? validateConfig(defaultConfig(castFor(req))) : validateConfig(req.body.config);
       if (!v.ok) return turnAway(400, 'bad_config', v.errors.map((e) => `${e.field}: ${e.message}`).join('; '));
       if (typeof req.body.agent !== 'string') return turnAway(400, 'unknown_agent', 'agent is required');
       const out = await evaluateAction({
         mode, cast: castFor(req), vertical: verticalOf(req), agent: req.body.agent, scenario: req.body.scenario, custom: req.body.custom, config: v.config,
-        down: req.body.down === true, ws: id, workspaces, runLog, table, traceparent: req.headers.traceparent, port: req.socket.localPort,
+        down: req.body.down === true, ws: id, workspaces, runLog, table, traceparent: req.headers.traceparent, cfg,
       });
       res.set('traceparent', out.hops?.[0]?.traceparent || '');
       if (req.body.scenario !== undefined) res.locals.labOwned = true; // a scripted scenario: lab data, the labelled mock credential stays visible
@@ -175,7 +198,7 @@ export function createApp({ source = defaultMode(), health = createHealth(), con
   });
 
 
-  // ---- A REAL coding agent (Live and Real only; Mock never starts anything) ----------------------------------------------------------
+  // ---- A REAL coding agent (Real only, in either state; Mock never starts anything) -------------------------------------------------
   // POST runs the actual `claude` program against a scripted stand-in model on loopback, with the lab's hook installed for that one run. There is no
   // free-typed command, path or prompt: only the seven scripted scenarios. GET says whether the program is installed here and at which version.
   api.get('/real-agent/status', async (_req, res, next) => {
@@ -197,12 +220,12 @@ export function createApp({ source = defaultMode(), health = createHealth(), con
       const v = req.body.config === undefined ? validateConfig(defaultConfig(castFor(req))) : validateConfig(req.body.config);
       if (!v.ok) return turnAway(400, 'bad_config', v.errors.map((e) => `${e.field}: ${e.message}`).join('; '));
       const mode = modeOf(req.body.mode);
-      if (mode === 'mock') return turnAway(400, 'mock_never_spawns', 'Mock mode never starts an agent: use Live or Real');
-      if (currentSource() === 'mock') return turnAway(409, 'mock_never_spawns', MOCK_SOURCE_NOTE); // the SERVER's rule, whatever the body says
-      if (!mode) return turnAway(400, 'bad_mode', 'mode must be live or real');
+      if (!mode) return turnAway(400, 'bad_mode', 'mode must be real');
+      if (mode === 'mock') return turnAway(400, 'mock_never_spawns', 'Mock mode never starts an agent: use Real');
+      if (realState() === 'blocked') return turnAway(409, 'real_not_available', realNotConfiguredReason(gatewayCfg()));
+      if (currentSource() === 'mock') return turnAway(409, 'mock_never_spawns', mockSourceNote()); // the SERVER's rule, whatever the body says
       if (req.body.down !== undefined && typeof req.body.down !== 'boolean') return turnAway(400, 'bad_request', 'down must be true or false');
-      if (mode === 'real' && !aiGuardConfig(env).configured) return turnAway(409, 'real_not_available', realNotConfiguredReason());
-      const out = await realAgent.run({ scenario: req.body.scenario, vertical: verticalOf(req), cast: castFor(req), mode, ws: id, config: v.config, down: req.body.down === true });
+      const out = await realAgent.run({ scenario: req.body.scenario, vertical: verticalOf(req), cast: castFor(req), ws: id, config: v.config, down: req.body.down === true });
       if (out.refused) { const { status, ...rest } = out.refused; runLog.turnedAway(rest.error); return res.status(status).json(rest); }
       return res.json({ ...out.result, workspace: maskText(id) });
     } catch (e) { return failure(res, next)(e); }
@@ -227,12 +250,12 @@ export function createApp({ source = defaultMode(), health = createHealth(), con
       const v = req.body.config === undefined ? validateConfig(defaultConfig(castFor(req))) : validateConfig(req.body.config);
       if (!v.ok) return turnAway(400, 'bad_config', v.errors.map((e) => `${e.field}: ${e.message}`).join('; '));
       const mode = modeOf(req.body.mode);
-      if (mode === 'mock') return turnAway(400, 'mock_never_spawns', 'Mock mode never starts an agent: use Live or Real');
-      if (currentSource() === 'mock') return turnAway(409, 'mock_never_spawns', MOCK_SOURCE_NOTE);
-      if (!mode) return turnAway(400, 'bad_mode', 'mode must be live or real');
-      if (mode === 'real' && !aiGuardConfig(env).configured) return turnAway(409, 'real_not_available', realNotConfiguredReason());
+      if (!mode) return turnAway(400, 'bad_mode', 'mode must be real');
+      if (mode === 'mock') return turnAway(400, 'mock_never_spawns', 'Mock mode never starts an agent: use Real');
+      if (realState() === 'blocked') return turnAway(409, 'real_not_available', realNotConfiguredReason(gatewayCfg()));
+      if (currentSource() === 'mock') return turnAway(409, 'mock_never_spawns', mockSourceNote());
       if ((req.body.cols !== undefined && !inRange(req.body.cols, SIZE_LIMITS.cols)) || (req.body.rows !== undefined && !inRange(req.body.rows, SIZE_LIMITS.rows))) return turnAway(400, 'bad_size', 'cols must be 60 to 160 and rows 20 to 50');
-      const out = await realTerminals.start({ scenario: req.body.scenario, vertical: verticalOf(req), cast: castFor(req), mode, ws: id, config: v.config, ...(req.body.cols ? { cols: req.body.cols } : {}), ...(req.body.rows ? { rows: req.body.rows } : {}) });
+      const out = await realTerminals.start({ scenario: req.body.scenario, vertical: verticalOf(req), cast: castFor(req), ws: id, config: v.config, ...(req.body.cols ? { cols: req.body.cols } : {}), ...(req.body.rows ? { rows: req.body.rows } : {}) });
       if (out.refused) { const { status, ...rest } = out.refused; runLog.turnedAway(rest.error); return res.status(status).json(rest); }
       return res.json({ ...realTerminals.view(out.session), workspace: maskText(id) });
     } catch (e) { return failure(res, next)(e); }
@@ -287,9 +310,12 @@ export function createApp({ source = defaultMode(), health = createHealth(), con
     const id = ws(req, res); if (!id) return;
     noStore(res);
     if (!objectBody(req)) { runLog.turnedAway('bad_request'); return res.status(400).json({ error: 'bad_request' }); }
+    // In Real with a gateway the lab's rules judge nothing, not even a hook run by hand (what it posts is typed text, so it is not forwarded to the gateway either).
+    const inReal = currentSource() === 'real';
+    if (inReal && realState() === 'gateway') { runLog.turnedAway('gateway_decides'); return res.status(409).json({ error: 'gateway_decides', detail: GATEWAY_DECIDES_NOTE }); }
     try {
       const trace = newTrace(req.headers.traceparent);
-      const out = handleHook({ ws: id, body: req.body, cast: castFor(req), workspaces, trace, runLog });
+      const out = handleHook({ ws: id, body: req.body, cast: castFor(req), workspaces, trace, mode: inReal ? 'offline' : 'mock', runLog });
       res.set('traceparent', `00-${trace.traceId}-${trace.span()}-01`);
       return res.json(out);
     } catch (e) { if (e instanceof InputError) runLog.turnedAway(e.code); return failure(res, next)(e); }
@@ -297,14 +323,14 @@ export function createApp({ source = defaultMode(), health = createHealth(), con
 
   api.get('/audit', (req, res) => { const id = ws(req, res); if (!id) return; noStore(res); res.json(workspaces.audit(id)); });
   api.get('/gaps', (req, res) => { const id = ws(req, res); if (!id) return; noStore(res); res.json(workspaces.gaps(id)); });
-  // Rule 27: the record of one run, in the mode the page is in. The run's own mode is stored with it, so a Mock or Live run is never answered as a Real reply
+  // Rule 27: the record of one run, in the mode the page is in. The run's own mode is stored with it, so a Mock run is never answered as a Real one
   // (or the other way round) after the toggle; a run that is not there, or was made in another mode, is a plain note and no record. Errors are { error, message }.
   api.get('/run-observability', async (req, res, next) => {
     const id = ws(req, res); if (!id) return;
     noStore(res);
     const refuse = (error, message) => res.status(400).json({ error, message });
     if (Object.keys(req.query).some((k) => k !== 'runId' && k !== 'mode')) return refuse('unknown_field', 'Only runId and mode are taken.');
-    if (typeof req.query.mode !== 'string' || !MODES.includes(req.query.mode)) return refuse('bad_mode', 'mode must be mock, live or real.');
+    if (typeof req.query.mode !== 'string' || !MODES.includes(req.query.mode)) return refuse('bad_mode', 'mode must be mock or real.');
     if (typeof req.query.runId !== 'string' || !RUN_ID.test(req.query.runId)) return refuse('bad_run_id', 'runId must be a run id this lab gave.');
     const run = workspaces.run(id, req.query.runId);
     if (!run) return res.json({ record: null, message: 'There is no record of that run: Reset cleared it, newer runs pushed it out, or it never began.' });

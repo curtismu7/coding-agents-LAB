@@ -6,7 +6,7 @@
 
 ## Say this first
 
-On every tab except Real agent, the agents, identities and original tool actions are simulated; on the Real agent tab (a host run) the actual Claude Code runs against a scripted local model and the other five agents stay simulated. Broader product claims remain Ping release claims unverified on our tenant. Vendor hook documentation, lab protocol rehearsal and live gateway observations are distinct: 42 synthetic combinations produced six recognizable policy-block replies, 35 inconclusive replies and one locally uncovered channel; that sweep ran no installed agent. The idea is the shape of the control: inspect at the agent hook and answer in its documented native shape, with per-channel limits visible.
+On every tab except Real agent, the agents, identities and original tool actions are simulated; on the Real agent tab (a host run) the actual Claude Code runs against a scripted local model and the other five agents stay simulated. Broader product claims remain Ping release claims unverified on our tenant. Vendor hook documentation, lab protocol rehearsal and real gateway observations are distinct: 42 synthetic combinations produced six recognizable policy-block replies, 35 inconclusive replies and one locally uncovered channel; that sweep ran no installed agent. The idea is the shape of the control: inspect at the agent hook and answer in its documented native shape, with per-channel limits visible.
 
 ## Why a hook
 
@@ -40,13 +40,13 @@ The deck says a push written by an agent can carry one trailer line, added by th
 
 The challenge: a coding agent reads the repository, takes instructions from files in it, calls internal tools and holds the developer's credentials, yet bypasses every gateway control, so prompts and source leave uninspected. Technically: prompts, shell commands, file reads, MCP calls and tool results are evaluated at the agent, through its own hook interface. For the business: source code and credentials stop leaving through coding agents without a TLS-decryption project, with one policy and one audit trail.
 
-## Mock and Live
+## Mock and Real
 
-Mock is a table. Live is real: a hook script reads the agent's JSON on stdin, posts it over loopback to this server and prints the agent's native answer, so you can type your own action and watch the whole chain. Still nothing leaves the machine.
+Mock is a table, and an action you type yourself is judged by this lab's own rules, not read from the table. Real is your AI Gateway when both of its settings are set. With neither set Real runs offline, labelled: this lab's own rules answer the hook, not your AI Gateway, and nothing leaves the machine. With only one set Real does not run.
 
 ## Real gateway observations
 
-Real mode sends each supported synthetic hook event to the configured AI Gateway. A recognized policy-block message maps to a gateway deny and a completed task can map to a gateway allow; an unrecognized JSON-RPC error has no verdict and never becomes an allow. A later lab FailClosed refusal is labelled as the lab's policy. The 2026-11-30 matrix observed six blocks, 35 inconclusive replies, and one locally uncovered channel. It did not run an installed agent or any original tool.
+With both gateway settings set, Real sends each supported synthetic hook event to the configured AI Gateway; offline it sends nothing. A recognized policy-block message maps to a gateway deny and a completed task can map to a gateway allow; an unrecognized JSON-RPC error has no verdict and never becomes an allow. A later lab FailClosed refusal is labelled as the lab's policy. The 2026-11-30 matrix observed six blocks, 35 inconclusive replies, and one locally uncovered channel. It did not run an installed agent or any original tool.
 
 ## The intent encoder (Triton) and how Privilege uses it
 

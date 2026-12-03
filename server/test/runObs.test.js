@@ -30,10 +30,11 @@ const lineRun = (l) => / run=(\S+)$/.exec(l)[1];
 const noMatcherReads = (line) => { const at = line.split(' ')[0]; for (const product of PRODUCTS) assert.equal(classify({ product, message: line, at: Date.parse(at), atExact: at }, []), null, `${product}: ${line}`); };
 
 // A recorder whose lines are collected, on a fresh workspace store.
-async function obs(fn, { clock, write } = {}) {
+// `real: true` opens the lab in Real (with no gateway settings that is Real offline).
+async function obs(fn, { clock, write, real = false } = {}) {
   const lines = []; const workspaces = createWorkspaces();
   const runLog = createRunLog({ workspaces, clock, write: write ?? ((l) => lines.push(l)) });
-  await withServer((url) => fn(url, { lines, workspaces, runLog }), { runLog, workspaces });
+  await withServer((url) => fn(url, { lines, workspaces, runLog }), { runLog, workspaces, ...(real ? { source: 'real' } : {}) });
 }
 const evaluate = async (url, body, ws = 'w-obs-a') => (await post(url, '/api/evaluate', body, W(ws))).json();
 const getJson = async (url, p, ws = 'w-obs-a') => { const r = await fetch(`${url}${p}`, { headers: { origin: url, ...W(ws) } }); return { status: r.status, headers: r.headers, body: await r.json() }; };
@@ -102,23 +103,21 @@ test('how each decision is worded: deny is refused (stopped), ask and alert are 
 });
 
 test('a run that begins no run says so: an agent with no hook event, Enabled off and an agent that is not listed write no line, store no record and return no run id', async () => {
-  await obs(async (url, { lines }) => {
-    const story = await (await fetch(`${url}/api/story`, { headers: { origin: url } })).json();
-    const off = { ...story.defaultConfig, Enabled: false };
-    const unlisted = { ...story.defaultConfig, Agents: { cursor: true } };
-    const cases = [
-      { mode: 'mock', agent: 'antigravity', scenario: 'hidden-instructions' }, // Antigravity PostToolUse has no result payload
-      { mode: 'mock', agent: 'claude-code', scenario: 'benign', config: off },
-      { mode: 'live', agent: 'claude-code', scenario: 'benign', config: unlisted },
-      { mode: 'real', agent: 'claude-code', scenario: 'benign', config: off },
-    ];
-    for (const body of cases) {
-      const r = await evaluate(url, body);
-      assert.equal(r.covered, false);
-      assert.deepEqual(r.obs, { runId: null, began: false, mode: body.mode }, JSON.stringify(body).slice(0, 60));
-    }
-    assert.deepEqual(lines, []);
-  });
+  for (const real of [false, true]) { // Mock, and Real offline
+    await obs(async (url, { lines }) => {
+      const story = await (await fetch(`${url}/api/story`, { headers: { origin: url } })).json();
+      const off = { ...story.defaultConfig, Enabled: false };
+      const unlisted = { ...story.defaultConfig, Agents: { cursor: true } };
+      const mode = real ? 'real' : 'mock';
+      for (const body of [{ agent: 'antigravity', scenario: 'hidden-instructions' }, { agent: 'claude-code', scenario: 'benign', config: off }, { agent: 'claude-code', scenario: 'benign', config: unlisted }]) { // the first: Antigravity PostToolUse has no result payload
+        const r = await evaluate(url, { mode, ...body });
+        assert.equal(r.covered, false);
+        assert.deepEqual(r.obs, { runId: null, began: false, mode, ...(real ? { offline: true } : {}) }, JSON.stringify(body).slice(0, 60));
+        assert.equal(r.label, undefined, 'nothing was decided, so nothing is labelled as decided');
+      }
+      assert.deepEqual(lines, []);
+    }, { real });
+  }
 });
 
 test('events keep the time they were stamped and the order they happened in: with a frozen clock every row and line carries that one time, in event order, with no invented spacing', async () => {
@@ -134,64 +133,50 @@ test('events keep the time they were stamped and the order they happened in: wit
   }, { clock: () => at });
 });
 
-// ---- Live: the real hook script into the lab's own gateway ---------------------------------------------------------------------------------------
-test('Live: the gateway writes its decision at the moment it makes it and it joins the run waiting for that trace; a hook run by hand is one line with no run, and a bad post is the lab turning it away', async () => {
+// ---- Real offline: the lab's own rules, in the server's own process --------------------------------------------------------------------------
+test('Real offline: the rows are simulated and in order, the lines say offline; a hook run by hand is one line with no run, and a bad post is the lab turning it away', async () => {
   await obs(async (url, { lines }) => {
-    const r = await evaluate(url, { mode: 'live', agent: 'claude-code', scenario: 'destructive-shell' });
+    const r = await evaluate(url, { mode: 'real', agent: 'claude-code', scenario: 'destructive-shell' });
     const mine = lines.filter((l) => lineRun(l) === r.obs.runId);
     assert.deepEqual(mine.map(lineStep), ['identity', 'policy-check', 'hook-answer']);
-    assert.ok(mine.every((l) => / mode=live /.test(l)));
-    const t = mine.map((l) => Date.parse(l.split(' ')[0]));
-    assert.ok(t[0] <= t[1] && t[1] <= t[2] && t[2] - t[0] > 0, 'the hook script is a real process: the decision is stamped after the identity and the answer after the decision');
-    const { record } = await recordOf(url, r.obs.runId, 'live');
+    assert.ok(mine.every((l) => / mode=offline /.test(l)));
+    const { record } = await recordOf(url, r.obs.runId, 'real');
     assert.deepEqual(assertRunObservability(record), []);
     assert.equal(record.source, 'mock');
     assert.deepEqual(rowsOf(record).map((x) => [x.layer, x.outcome, x.origin, x.atExact]), [['person', 'info', 'simulated', mine[0].split(' ')[0]], ['privilege', 'refused', 'simulated', mine[1].split(' ')[0]], ['agent', 'info', 'simulated', mine[2].split(' ')[0]]]);
-    assert.match(record.reasons.gateway, /route of the lab's own process/);
-    // by hand: nobody waits for this trace
+    assert.match(record.reasons.gateway, /^not called: offline/);
+    // by hand
     const before = lines.length;
     const payload = nativeRequest('claude-code', scenarioCall(cast, 'destructive-shell').call, ctxFor(cast));
-    const trace = `00-${'a1'.repeat(16)}-${'b2'.repeat(8)}-01`;
-    const h = await post(url, '/api/hook', { agent: 'claude-code', certSubject: mockCertSubject(cast), payload }, { traceparent: trace, ...W('w-obs-a') });
+    const h = await post(url, '/api/hook', { agent: 'claude-code', certSubject: mockCertSubject(cast), payload }, W('w-obs-a'));
     assert.equal(h.status, 200);
     assert.equal(lines.length, before + 1);
-    assert.match(lines.at(-1), / step=policy-check .* result=stopped .* mode=live run=-$/);
+    assert.match(lines.at(-1), / step=policy-check .* result=stopped .* mode=offline run=-$/);
     // a post the lab turns away: one line, no run
     const bad = await post(url, '/api/hook', { agent: 'not-an-agent', payload: {} }, W('w-obs-a'));
     assert.equal(bad.status, 400);
     assert.match(lines.at(-1), / step=request-check layer=lab actor=- result=stopped cause=unknown_agent mode=- run=-$/);
     for (const l of lines) { assert.match(l, LINE); noMatcherReads(l); }
-  });
+  }, { real: true });
 });
 
-test('the hook\'s decision joins only the run waiting for that workspace and that trace, once', () => {
+test('a posted hook\'s decision is one line that belongs to no run, even while a run of that workspace is open', () => {
   const out = [];
   const log = createRunLog({ workspaces: createWorkspaces(), write: (l) => out.push(l) });
-  const ev = policyEvent({ evaluation: { decision: 'deny', reasonCode: 'DENY-SECRET-IN-PROMPT', findings: [] }, agent: 'claude-code', kind: 'prompt', live: true });
-  const run = log.open({ ws: 'w-a', mode: 'live' });
-  run.expectHook('trace-1');
-  log.hookDecision('w-b', 'trace-1', ev); // another workspace
-  log.hookDecision('w-a', 'trace-2', ev); // another trace
-  assert.ok(out.every((l) => lineRun(l) === '-'));
-  log.hookDecision('w-a', 'trace-1', ev);
-  assert.notEqual(lineRun(out.at(-1)), '-');
-  log.hookDecision('w-a', 'trace-1', ev); // a second post for the same trace
-  assert.equal(lineRun(out.at(-1)), '-');
-  assert.equal(out.length, 4);
+  const ev = policyEvent({ evaluation: { decision: 'deny', reasonCode: 'DENY-SECRET-IN-PROMPT', findings: [] }, agent: 'claude-code', kind: 'prompt', by: 'route' });
+  const run = log.open({ ws: 'w-a', mode: 'mock' });
+  log.hookDecision(ev, 'mock');
+  assert.equal(out.length, 1);
+  assert.equal(lineRun(out[0]), '-');
   run.abandon();
-  log.hookDecision('w-a', 'trace-1', ev);
-  assert.equal(lineRun(out.at(-1)), '-', 'a run that ended is no longer waiting');
 });
 
-test('Gateway down: the hook\'s failure policy is the lab\'s own stop when it refuses (blocked) and no decision when it proceeds; Live adds a no-reply line for the call that got nothing, never a row', async () => {
+test('Gateway down: the hook\'s failure policy is the lab\'s own stop when it refuses (blocked) and no decision when it proceeds; in Mock and Real offline nothing is called, so there is no no-reply line and no gateway row', async () => {
+  for (const [mode, real] of [['mock', false], ['real', true]]) { // 'real' with no gateway settings is offline
   await obs(async (url, { lines }) => {
     const story = await (await fetch(`${url}/api/story`, { headers: { origin: url } })).json();
     const closed = { ...story.defaultConfig, FailClosed: true };
-    const cases = [
-      ['mock', story.defaultConfig, 'info', 'fail-open-proceeds'], ['mock', closed, 'blocked', 'fail-closed-stop'],
-      ['live', story.defaultConfig, 'info', 'fail-open-proceeds'], ['live', closed, 'blocked', 'fail-closed-stop'],
-    ];
-    for (const [mode, config, outcome, cause] of cases) {
+    for (const [config, outcome, cause] of [[story.defaultConfig, 'info', 'fail-open-proceeds'], [closed, 'blocked', 'fail-closed-stop']]) {
       const r = await evaluate(url, { mode, agent: 'claude-code', scenario: 'destructive-shell', down: true, config });
       const { record } = await recordOf(url, r.obs.runId, mode);
       assert.deepEqual(assertRunObservability(record), []);
@@ -201,14 +186,15 @@ test('Gateway down: the hook\'s failure policy is the lab\'s own stop when it re
       assert.match(record.reasons.privilege, /no decision about this action|no reply/);
       const mine = lines.filter((l) => lineRun(l) === r.obs.runId);
       assert.ok(mine.some((l) => lineStep(l) === 'failure-policy' && l.includes(` cause=${cause} `)), cause);
-      assert.equal(mine.some((l) => / result=no-reply /.test(l)), mode === 'live', 'only Live really called a gateway that did not answer');
+      assert.ok(!mine.some((l) => / result=no-reply /.test(l)), 'nothing was called');
       assert.ok(!rows.some((x) => x.layer === 'privilege' || x.layer === 'gateway'), 'a call that got no reply is no row');
     }
     // FailClosed on, but an agent whose hook cannot refuse: the action proceeds, and the row does not say it was stopped
     const c = await evaluate(url, { mode: 'mock', agent: 'copilot', scenario: 'secret-prompt', down: true, config: closed });
     const agent = rowsOf((await recordOf(url, c.obs.runId, 'mock')).record).find((x) => x.layer === 'agent');
     assert.deepEqual([agent.outcome, agent.message.includes('cannot refuse')], ['info', true]);
-  });
+  }, { real });
+  }
 });
 
 // ---- Real: what the lab received from the AI Gateway ---------------------------------------------------------------------------------------------
@@ -247,7 +233,7 @@ async function realRun(reply, { scenario = 'secret-prompt', agent = 'claude-code
     const res = await post(url, '/api/evaluate', { mode: 'real', agent, scenario, ...body }, W('w-obs-a'));
     const answer = await res.json();
     out = { status: res.status, answer, lines: [...lines], seen, gw, record: answer.obs?.runId ? (await recordOf(url, answer.obs.runId, 'real')).record : null, asMock: answer.obs?.runId ? await recordOf(url, answer.obs.runId, 'mock') : null };
-  })));
+  }, { real: true })));
   return out;
 }
 
@@ -257,18 +243,10 @@ test('Real: a reply is one `response` row at the time the lab had it, in the lan
     ['the same message with an HTTP 400 status', { status: 400, body: BLOCKED }, 'deny', ['privilege', 'refused', 'policy-stop', 'stopped']],
     ['a completed task with no marker, after a slow reply', { body: COMPLETED(), delayMs: 150 }, 'allow', ['privilege', 'allowed', 'completed', 'passed']],
     ['a completed task with a redaction marker (the lab\'s reading)', { body: REDACTED }, 'deny', ['privilege', 'info', 'redaction-marker', 'unclear']],
-    ['a JSON-RPC error that is not the block message', { body: OTHER_ERROR }, 'allow', ['gateway', 'info', 'error-reply', 'unclear'], 400],
   ];
-  for (const [label, reply, decision, [layer, outcome, cause, result], httpStatus = 200] of kinds) {
+  for (const [label, reply, decision, [layer, outcome, cause, result]] of kinds) {
     const r = await realRun(reply);
-    assert.equal(r.status, httpStatus, label);
-    if (httpStatus !== 200) {
-      assert.equal(r.answer.error, 'real_unmapped', label);
-      assert.equal(r.answer.evaluation, undefined, `${label}: no allow decision for an inconclusive response`);
-      assert.equal(r.record, null, label);
-      assert.match(r.lines[0], / cause=real_unmapped mode=- run=-$/, label);
-      continue;
-    }
+    assert.equal(r.status, 200, label);
     assert.equal(r.answer.evaluation.decision, decision, label);
     const rec = r.record;
     assert.deepEqual(assertRunObservability(rec), [], label);
@@ -297,7 +275,7 @@ test('Real: a reply is one `response` row at the time the lab had it, in the lan
     assert.ok(!text.includes(BEARER) && !text.includes(r.gw) && !text.includes(new URL(r.gw).host), label);
     assert.ok(!/something else went wrong|request blocked by security policy|Done\./.test(text), 'the gateway\'s own words are not copied into a row');
     assert.equal(r.seen.auth, `Bearer ${BEARER}`);
-    // the record of a Real run is a Real answer only: Mock and Live ask for it and get a plain note, with no record
+    // the record of a Real run is a Real answer only: Mock asks for it and gets a plain note, with no record
     assert.equal(r.asMock.record, null);
     assert.match(r.asMock.message, /made in real mode and the page is in mock mode/);
   }
@@ -391,13 +369,13 @@ test('Real: an HTTP 401, 403 or 503 under FailClosed is the lab\'s own stop, wor
 test('the failure-policy line for a gateway that answered (HTTP 401, 403 or 5xx) says the gateway answered, never that it could not be reached', () => {
   for (const status of [401, 403, 503]) {
     for (const refused of [true, false]) {
-      const ev = failurePolicyEvent({ agent: 'claude-code', kind: 'prompt', failClosed: true, refused, live: false, status });
+      const ev = failurePolicyEvent({ agent: 'claude-code', kind: 'prompt', failClosed: true, refused, status });
       assert.match(ev.message, new RegExp(`HTTP ${status}`));
       assert.ok(!/could not reach|unreachable/i.test(ev.message), ev.message);
       assert.equal(ev.cause, refused ? 'fail-closed-stop' : 'fail-closed-cannot-stop');
     }
   }
-  const off = failurePolicyEvent({ agent: 'claude-code', kind: 'prompt', failClosed: false, refused: false, live: false, status: 401 });
+  const off = failurePolicyEvent({ agent: 'claude-code', kind: 'prompt', failClosed: false, refused: false, status: 401 });
   assert.equal(off.cause, 'fail-open-proceeds');
   assert.match(off.message, /HTTP 401.*FailClosed is off/);
 });
@@ -412,36 +390,39 @@ test('Real: a FailClosed refusal of an HTTP 401 is only ever the lab\'s own stop
   assert.match(r.lines[1], / step=failure-policy layer=agent actor=copilot result=unclear cause=fail-closed-cannot-stop mode=real run=/);
 });
 
-test('Real: what the lab cannot map (an unreadable body, an unknown shape) is a fixed 400 with one run=- line and no record: no run id, no reply line, and never a refusal by the gateway', async () => {
+test('Real: what the lab cannot map (an unreadable body, an unknown shape, an unrecognized JSON-RPC error) is the failure policy with one information row: never a pass and never a refusal by the gateway', async () => {
   const cases = [
-    ['a body that is not JSON', { body: '<html>not json</html>', type: 'text/html' }],
-    ['a shape the lab does not map', { body: { hello: true } }],
+    ['a body that is not JSON', { body: '<html>not json</html>', type: 'text/html' }, 'unreadable-reply'],
+    ['a shape the lab does not map', { body: { hello: true } }, 'unreadable-reply'],
+    ['a JSON-RPC error that is not the block message', { body: OTHER_ERROR }, 'error-reply'],
   ];
-  for (const [label, reply] of cases) {
+  for (const [label, reply, cause] of cases) {
     const r = await realRun(reply);
-    assert.equal(r.status, 400, label);
-    assert.equal(r.answer.error, 'real_unmapped');
-    assert.ok(!('obs' in r.answer), `${label}: an error answer carries no run id`);
-    assert.equal(r.lines.length, 1, `${label}: one line, and no reply line for the unmapped answer`);
-    assert.match(r.lines[0], / step=request-check layer=lab actor=- result=stopped cause=real_unmapped mode=- run=-$/, label);
-    assert.match(r.lines[0], LINE);
-    assert.ok(!/ layer=(gateway|privilege) /.test(r.lines[0]), `${label}: the gateway did not decide`);
+    assert.equal(r.status, 200, label);
+    assert.equal(r.answer.evaluation.noVerdict, 'proceeded', label);
+    assert.deepEqual(rowsOf(r.record).map((x) => [x.layer, x.outcome, x.origin]), [['gateway', 'info', 'response']], label);
+    assert.deepEqual(assertRunObservability(r.record), [], label);
+    assert.equal(r.record.summary.allowed, 0, label);
+    assert.equal(r.lines.length, 2, `${label}: the reply's line and the failure-policy line`);
+    assert.match(r.lines[0], new RegExp(` layer=gateway actor=claude-code result=unclear cause=${cause} mode=real `), label);
+    assert.match(r.lines[1], / step=failure-policy .* cause=fail-open-proceeds mode=real /, label);
+    for (const l of r.lines) { assert.match(l, LINE); noMatcherReads(l); }
   }
 });
 
 test('an error answer after a run began keeps that run, so the run id on its stdout lines is one the record route can find; an error before any event is a run=- line', () => {
   const lines = []; const workspaces = createWorkspaces();
   const runLog = createRunLog({ workspaces, write: (l) => lines.push(l) });
-  const started = runLog.open({ ws: 'w-obs-a', mode: 'live' });
-  started.event({ layer: 'privilege', product: 'lab rules (live engine, not Privilege)', step: 'policy-check', outcome: 'refused', cause: 'destructive-command', who: 'claude-code', message: 'A rule fired.', detail: {} });
-  started.abandon('live_failed');
+  const started = runLog.open({ ws: 'w-obs-a', mode: 'real' });
+  started.event({ layer: 'privilege', product: 'lab rules (this server, not Privilege)', step: 'policy-check', outcome: 'refused', cause: 'destructive-command', who: 'claude-code', message: 'A rule fired.', detail: {} });
+  started.abandon('real_unmapped');
   const id = /run=(\S+)$/.exec(lines.at(-1))[1];
   assert.match(id, RUN_ID);
   assert.ok(workspaces.run('w-obs-a', id), 'the run its stdout line names is kept');
   const before = lines.length;
-  runLog.open({ ws: 'w-obs-a', mode: 'live' }).abandon('live_failed');
+  runLog.open({ ws: 'w-obs-a', mode: 'real' }).abandon('real_unmapped');
   assert.equal(lines.length, before + 1);
-  assert.match(lines.at(-1), / step=request-check layer=lab actor=- result=stopped cause=live_failed mode=- run=-$/);
+  assert.match(lines.at(-1), / step=request-check layer=lab actor=- result=stopped cause=real_unmapped mode=- run=-$/);
 });
 
 test('Real: a call that got no reply is a no-reply line, a failure-policy line, no row and no pass; every lane says why, and the lab\'s own failure policy is not a row', async () => {
@@ -450,7 +431,7 @@ test('Real: a call that got no reply is a no-reply line, a failure-policy line, 
   await withRealEnv('http://127.0.0.1:1/a2a', () => obs(async (url, { lines }) => {
     const r = await evaluate(url, { mode: 'real', agent: 'claude-code', scenario: 'secret-prompt' });
     out = { r, lines: [...lines], record: (await recordOf(url, r.obs.runId, 'real')).record };
-  }));
+  }, { real: true }));
   assert.deepEqual(out.r.real, { attempted: true, reached: false });
   assert.deepEqual(assertRunObservability(out.record), []);
   assert.equal(rowsOf(out.record).length, 0);
@@ -472,13 +453,14 @@ test('Real with the Gateway down tab makes no call: the failure policy is a line
   assert.deepEqual(assertRunObservability(r.record), []);
 });
 
-test('the mode is stored on the run: a run is answered only in the mode it was made in, an unknown mode is a 400, and Mock never gets Real wording', async () => {
+test('the mode is stored on the run: a run is answered only in the mode it was made in, an unknown mode (live included) is a 400, and Mock never gets Real wording', async () => {
   await obs(async (url) => {
     const m = await evaluate(url, { mode: 'mock', agent: 'claude-code', scenario: 'benign' });
-    const l = await evaluate(url, { mode: 'live', agent: 'claude-code', scenario: 'benign' });
+    assert.equal((await post(url, '/api/mode', { source: 'real' })).status, 200); // neither gateway setting: Real offline
+    const o = await evaluate(url, { mode: 'real', agent: 'claude-code', scenario: 'benign' });
     assert.equal((await recordOf(url, m.obs.runId, 'mock')).record.rows.length > 0, true);
-    assert.equal((await recordOf(url, l.obs.runId, 'live')).record.rows.length > 0, true);
-    for (const [run, made, asked] of [[m, 'mock', 'live'], [m, 'mock', 'real'], [l, 'live', 'mock'], [l, 'live', 'real']]) {
+    assert.equal((await recordOf(url, o.obs.runId, 'real')).record.rows.length > 0, true);
+    for (const [run, made, asked] of [[m, 'mock', 'real'], [o, 'real', 'mock']]) {
       const a = await recordOf(url, run.obs.runId, asked);
       assert.equal(a.record, null);
       assert.ok(a.message.includes(`made in ${made} mode and the page is in ${asked} mode`));
@@ -488,8 +470,8 @@ test('the mode is stored on the run: a run is answered only in the mode it was m
     // a run that is not there
     const gone = await recordOf(url, 'ev-000000-1', 'mock');
     assert.equal(gone.record, null); assert.match(gone.message, /no record of that run/);
-    // anything but the three modes, and anything but the two parameters, is a 400 with { error, message }
-    for (const [q, error] of [[`mode=LIVE&runId=${m.obs.runId}`, 'bad_mode'], [`mode=&runId=${m.obs.runId}`, 'bad_mode'], [`runId=${m.obs.runId}`, 'bad_mode'], [`mode=mock&mode=live&runId=${m.obs.runId}`, 'bad_mode'],
+    // anything but the two modes, and anything but the two parameters, is a 400 with { error, message }
+    for (const [q, error] of [[`mode=LIVE&runId=${m.obs.runId}`, 'bad_mode'], [`mode=&runId=${m.obs.runId}`, 'bad_mode'], [`runId=${m.obs.runId}`, 'bad_mode'], [`mode=mock&mode=real&runId=${m.obs.runId}`, 'bad_mode'], [`mode=live&runId=${m.obs.runId}`, 'bad_mode'],
       ['mode=mock', 'bad_run_id'], ['mode=mock&runId=', 'bad_run_id'], ['mode=mock&runId=../x', 'bad_run_id'], [`mode=mock&runId[]=${m.obs.runId}`, 'bad_run_id'], [`mode=mock&runId=${m.obs.runId}&x=1`, 'unknown_field']]) {
       const a = await getJson(url, `/api/run-observability?${q}`);
       assert.equal(a.status, 400, q); assert.equal(a.body.error, error, q); assert.equal(typeof a.body.message, 'string'); assert.ok(!('record' in a.body));
@@ -523,15 +505,15 @@ test('a request that fails validation begins no run: no run id, no record and on
       [{ mode: 'mock', agent: 'not-an-agent', scenario: 'benign' }, 'unknown_agent'],
       [{ mode: 'mock', agent: 'claude-code', scenario: 'nope' }, 'unknown_scenario'],
       [{ mode: 'mock', agent: 'claude-code' }, 'bad_request'],
-      [{ mode: 'mock', agent: 'claude-code', custom: { kind: 'prompt', text: 'hello' } }, 'live_required'],
-      [{ mode: 'live', agent: 'claude-code', custom: { kind: 'nope', text: 'hello' } }, 'bad_custom'],
-      [{ mode: 'real', agent: 'claude-code', scenario: 'benign' }, 'real_not_configured'],
+      [{ mode: 'live', agent: 'claude-code', custom: { kind: 'prompt', text: 'hello' } }, 'bad_mode'],
+      [{ mode: 'mock', agent: 'claude-code', custom: { kind: 'nope', text: 'hello' } }, 'bad_custom'],
+      [{ mode: 'real', agent: 'claude-code', scenario: 'benign' }, 'lab_in_mock', 409],
     ];
-    for (const [body, code] of cases) {
+    for (const [body, code, status = 400] of cases) {
       const before = lines.length;
       const res = await post(url, '/api/evaluate', { vertical: story.vertical, ...body }, W('w-obs-a'));
       const a = await res.json();
-      assert.equal(res.status, 400, code); assert.equal(a.error, code); assert.ok(!('obs' in a), code);
+      assert.equal(res.status, status, code); assert.equal(a.error, code); assert.ok(!('obs' in a), code);
       assert.equal(lines.length, before + 1, `${code}: one line`);
       assert.match(lines.at(-1), new RegExp(` step=request-check layer=lab actor=- result=stopped cause=${code} mode=- run=-$`));
       assert.match(lines.at(-1), LINE);
@@ -636,23 +618,23 @@ test('a recorder that throws never breaks the run or the audit: the answer, the 
 const finding = (rule) => ({ id: rule, label: 'A fixed label', effect: 'block' });
 function everyEvent() {
   const evs = [personEvent({ identity: 'maya.chen@fabrikam.example', device: 'LT-4821' })];
-  for (const live of [true, false]) {
+  for (const by of [['table', 'table'], ['rules', 'rules'], ['route', 'agent']]) {
     for (const decision of ['deny', 'ask', 'alert', 'allow']) {
       for (const rule of [...RULE_IDS, 'something-else']) {
         const reasonCode = decision === 'allow' ? 'ALLOW' : `${{ deny: 'DENY', ask: 'ASK', alert: 'ALERT' }[decision]}-${rule.toUpperCase()}`;
-        evs.push(policyEvent({ evaluation: { decision, reasonCode, findings: [finding(rule)] }, agent: 'claude-code', kind: 'shell', live }));
+        evs.push(policyEvent({ evaluation: { decision, reasonCode, findings: [finding(rule)] }, agent: 'claude-code', kind: 'shell', by: by[0] }));
       }
     }
     for (const native of ['allow', 'ask', 'deny']) {
       for (const flags of [{}, { unenforceable: true }, { degraded: true }]) {
-        for (const engine of ['deny', 'ask', 'alert', 'allow']) evs.push(hookAnswerEvent({ agent: 'copilot', kind: 'prompt', event: 'UserPromptSubmit', outcome: { native, ...flags, note: 'A fixed note.' }, engine, live }));
+        for (const engine of ['deny', 'ask', 'alert', 'allow']) evs.push(hookAnswerEvent({ agent: 'copilot', kind: 'prompt', event: 'UserPromptSubmit', outcome: { native, ...flags, note: 'A fixed note.' }, engine, by: by[1] }));
       }
     }
-    for (const [failClosed, refused] of [[false, false], [true, false], [true, true]]) evs.push(failurePolicyEvent({ agent: 'cursor', kind: 'file_read', failClosed, refused, live }));
+    for (const [failClosed, refused] of [[false, false], [true, false], [true, true]]) evs.push(failurePolicyEvent({ agent: 'cursor', kind: 'file_read', failClosed, refused }));
   }
   const sent = (body, status = 200) => ({ status, body, mapped: body ? mapGatewayAnswer({ body, status }) : null });
   for (const s of [sent(BLOCKED), sent(BLOCKED, 400), sent(REDACTED), sent(COMPLETED()), sent(COMPLETED('working')), sent(OTHER_ERROR), sent({ m: 1 }, 401), sent({ m: 1 }, 403), sent({ m: 1 }, 500), sent({ m: 1 }, 404), sent(null), sent({ hello: true })]) evs.push(replyEvent({ sent: s, agent: 'antigravity' }));
-  for (const code of ['bad_request', 'bad_mode', 'bad_config', 'unknown_agent', 'unknown_scenario', 'live_required', 'bad_custom', 'real_not_configured', 'no_table_row', 'bad_cert_subject', 'bad_workspace']) evs.push({ step: 'request-check', layer: 'lab', who: '-', outcome: 'blocked', cause: code });
+  for (const code of ['bad_request', 'bad_mode', 'bad_config', 'unknown_agent', 'unknown_scenario', 'mock_required', 'lab_in_mock', 'gateway_decides', 'no_decider_choice', 'not_evaluated', 'bad_custom', 'real_not_configured', 'no_table_row', 'bad_cert_subject', 'bad_workspace']) evs.push({ step: 'request-check', layer: 'lab', who: '-', outcome: 'blocked', cause: code });
   evs.push({ step: 'gateway-call', layer: 'gateway', who: 'claude-code', cause: 'no-reply', noReply: true });
   return evs;
 }
@@ -666,7 +648,7 @@ test('every line the lab can write passes the shared matchers and uses no word t
   const causes = new Set();
   for (const ev of evs) {
     for (const who of [ev.who, ...HOSTILE]) {
-      const line = decisionLine({ ...ev, who }, AT, 'ev-aaaaaa-1', 'live');
+      const line = decisionLine({ ...ev, who }, AT, 'ev-aaaaaa-1', 'offline');
       assert.match(line, LINE, JSON.stringify(who)); assert.ok(!line.includes('\n') && !line.includes('\r'));
       assert.equal(line.split(' ').filter((p) => p.startsWith('result=')).length, 1, 'a typed actor cannot add a second result');
       assert.ok(!words.test(line), `a word a shared matcher reads is in: ${line}`); // the whole line: no field is stripped first
@@ -695,7 +677,7 @@ test('every rule the engine can lead with is one the lab names in its lines and 
     }
   });
   assert.ok([...seen].some((c) => c === 'ALLOW'));
-  for (const code of seen) { const ev = policyEvent({ evaluation: { decision: code === 'ALLOW' ? 'allow' : code.split('-')[0].toLowerCase(), reasonCode: code, findings: [] }, agent: 'claude-code', kind: 'shell', live: false }); assert.ok(RULE_IDS.has(ev.cause) || ev.cause === 'no-finding', `${code} -> ${ev.cause}`); }
+  for (const code of seen) { const ev = policyEvent({ evaluation: { decision: code === 'ALLOW' ? 'allow' : code.split('-')[0].toLowerCase(), reasonCode: code, findings: [] }, agent: 'claude-code', kind: 'shell', by: 'table' }); assert.ok(RULE_IDS.has(ev.cause) || ev.cause === 'no-finding', `${code} -> ${ev.cause}`); }
 });
 
 test('hostile typed values never reach a line or a record: a credential, an email, an address and forged key=value pairs typed as your own action', async () => {
@@ -705,8 +687,8 @@ test('hostile typed values never reach a line or a record: a credential, an emai
     const kinds = ['prompt', 'shell', 'file_read', 'mcp_call', 'tool_result'];
     const records = [];
     for (let i = 0; i < kinds.length; i += 1) {
-      const r = await evaluate(url, { mode: 'live', agent: 'claude-code', custom: { kind: kinds[i], text: texts[i] } });
-      if (r.obs?.runId) records.push((await recordOf(url, r.obs.runId, 'live')).record);
+      const r = await evaluate(url, { mode: 'mock', agent: 'claude-code', custom: { kind: kinds[i], text: texts[i] } });
+      if (r.obs?.runId) records.push((await recordOf(url, r.obs.runId, 'mock')).record);
     }
     assert.ok(records.length >= 3 && lines.length >= 9);
     const text = lines.join('\n') + JSON.stringify(records);
@@ -725,7 +707,7 @@ test('an action nobody checked carries noVerdict (proceeded or refused) and its 
     await withRealEnv('http://127.0.0.1:1/a2a', () => obs(async (url) => {
       const r = await evaluate(url, { mode: 'real', agent: 'claude-code', scenario: 'secret-prompt', config });
       assert.equal(r.evaluation.noVerdict, want);
-    }));
+    }, { real: true }));
     // the gateway answers and gives no verdict
     for (const status of [401, 403, 503]) {
       const a = (await realRun({ status, body: { error: 'x' } }, { body: { config } })).answer;
@@ -735,17 +717,14 @@ test('an action nobody checked carries noVerdict (proceeded or refused) and its 
       assert.ok(!/decision: (allow|deny)/.test(mapped.response), `HTTP ${status}`);
       assert.equal(mapped.label, 'The answer holds no verdict');
     }
-    // the Gateway down switch, every mode
-    await obs(async (url) => {
-      for (const mode of ['mock', 'live']) {
+    // the Gateway down switch, in Mock and Real offline
+    for (const [mode, real] of [['mock', false], ['real', true]]) {
+      await obs(async (url) => {
         const r = await evaluate(url, { mode, agent: 'claude-code', scenario: 'secret-prompt', down: true, config });
         assert.equal(r.evaluation.noVerdict, want, mode);
-      }
-      for (const mode of ['mock', 'live']) {
-        const r = await evaluate(url, { mode, agent: 'claude-code', scenario: 'secret-prompt', config });
-        assert.equal(r.evaluation.noVerdict, undefined, `${mode}: the rules answered`);
-      }
-    });
+        assert.equal((await evaluate(url, { mode, agent: 'claude-code', scenario: 'secret-prompt', config })).evaluation.noVerdict, undefined, `${mode}: the rules answered`);
+      }, { real });
+    }
     const down = (await realRun({ body: COMPLETED() }, { body: { down: true, config } })).answer;
     assert.equal(down.evaluation.noVerdict, want, 'real, down');
   }

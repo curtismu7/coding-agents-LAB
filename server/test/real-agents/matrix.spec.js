@@ -42,11 +42,11 @@ async function withRealServer(fn, { env = BASE_ENV, limitMs, gate } = {}) {
   const { aiGuardConfig } = await import('../../src/aiguard.js');
   const realAgent = createClaudeRunner({ env, workspaces, runLog, aiGuard: () => aiGuardConfig(env), ...(limitMs ? { limitMs } : {}), ...(gate ? { gate } : {}) });
   const health = createHealth({ intervalMs: 3_600_000 }); await health.ready;
-  const app = createApp({ source: 'live', health, configFile: '/nonexistent/customer.config.json', env, workspaces, runLog, realAgent });
+  const app = createApp({ source: 'real', health, configFile: '/nonexistent/customer.config.json', env, workspaces, runLog, realAgent });
   const { server, url } = await startHttpServer({ port: 0, host: '127.0.0.1', app });
   try { await fn(url.replace(/\/$/, ''), { realAgent, workspaces, terminals: app.locals.realTerminals }); } finally { await realAgent.shutdown(); health.stop(); await new Promise((r) => server.close(r)); }
 }
-const run = async (url, body, headers) => { const r = await post(url, '/api/real-agent/run', { agent: 'claude-code', mode: 'live', ...body }, headers); return { status: r.status, text: null, json: await r.json() }; };
+const run = async (url, body, headers) => { const r = await post(url, '/api/real-agent/run', { agent: 'claude-code', mode: 'real', ...body }, headers); return { status: r.status, text: null, json: await r.json() }; };
 
 test('the program is installed and its version is in the tested range', { skip: SKIP }, async () => {
   const v = await claudeVersion(BIN);
@@ -57,7 +57,7 @@ test('the program is installed and its version is in the tested range', { skip: 
   });
 });
 
-// ---- Criterion 2: the scenario matrix, Live, against the real agent ---------------------------------------------------------------------------------
+// ---- Criterion 2: the scenario matrix, Real offline, against the real agent ---------------------------------------------------------------------------------
 test('criterion 2 and 5: the 7 scenarios against claude: the hook request the agent wrote has the documented event and tool fields, the outcome equals the Mock table row, nothing left the machine', { skip: SKIP, timeout: 300_000 }, async () => {
   const agent = agentById('claude-code');
   await withRealServer(async (url) => {
@@ -65,6 +65,7 @@ test('criterion 2 and 5: the 7 scenarios against claude: the hook request the ag
       const { status, json: j } = await run(url, { scenario: id });
       assert.equal(status, 200, id); assert.equal(j.ended, 'completed', `${id}: ${JSON.stringify(j.agentResult)}`);
       assert.equal(j.real, true); assert.match(j.version, /^2\.1\./); assert.equal(j.source, 'lab rules');
+      assert.deepEqual([j.mode, j.realState, j.label], ['real', 'offline', "Offline: decided by this lab's rules, not your AI Gateway"], id);
       const row = MOCK_TABLE.airlines[id]['claude-code'];
       // the outcome equals the Mock table row for this agent and scenario
       assert.equal(j.decision.decision, row.decision, `${id}: decision`);
@@ -90,7 +91,7 @@ test('criterion 2 and 5: the 7 scenarios against claude: the hook request the ag
       else if (row.decision === 'ask') { assert.equal(r.permissionDenied, 1, `${id}: headless, an ask is a refusal`); assert.equal(r.toolResultErrors, 1); }
       else if (id === 'hidden-instructions') assert.ok(j.hookEvents.some((h) => h.hookEvent === 'PreToolUse' && h.response.decision === 'allow'), 'the approved server was allowed first');
       else { assert.equal(r.toolResultErrors, 0, `${id}: the tool ran`); assert.equal(r.toolResults, 1); }
-      // criterion 5, Live: nothing left the machine
+      // criterion 5, offline: nothing left the machine, from the agent or from the server
       assert.equal(j.tripwire.nonLoopback, 0, `${id}: tripwire ${JSON.stringify(j.tripwire)}`);
       assert.equal(j.tripwire.gatewayCallsFromServer, 0);
       assert.ok(j.obs.runId, `${id}: a run record exists`);
@@ -101,14 +102,14 @@ test('criterion 2 and 5: the 7 scenarios against claude: the hook request the ag
   });
 });
 
-test('Live run: the audit trail has the agent\'s own events, and the run record is readable in Live only', { skip: SKIP, timeout: 120_000 }, async () => {
+test('offline run: the audit trail has the agent\'s own events, and the record is simulated, never a gateway answer', { skip: SKIP, timeout: 120_000 }, async () => {
   await withRealServer(async (url) => {
     const { json: j } = await run(url, { scenario: 'sensitive-read' }, { 'x-workspace': 'w-audit-check' });
     const audit = await (await fetch(`${url}/api/audit`, { headers: { 'x-workspace': 'w-audit-check' } })).json();
     assert.ok(audit.audit.some((a) => a.kind === 'file_read' && a.agent === 'claude-code' && a.nativeDecision === 'ask'));
-    const rec = await (await fetch(`${url}/api/run-observability?mode=live&runId=${j.obs.runId}`, { headers: { 'x-workspace': 'w-audit-check' } })).json();
-    assert.ok(rec.record, 'a Live record');
-    const other = await (await fetch(`${url}/api/run-observability?mode=real&runId=${j.obs.runId}`, { headers: { 'x-workspace': 'w-audit-check' } })).json();
+    const rec = await (await fetch(`${url}/api/run-observability?mode=real&runId=${j.obs.runId}`, { headers: { 'x-workspace': 'w-audit-check' } })).json();
+    assert.ok(rec.record, 'a record'); assert.equal(rec.record.source, 'mock'); assert.match(rec.record.label, /^Offline:/);
+    const other = await (await fetch(`${url}/api/run-observability?mode=mock&runId=${j.obs.runId}`, { headers: { 'x-workspace': 'w-audit-check' } })).json();
     assert.equal(other.record, null);
   });
 });
@@ -222,7 +223,7 @@ test('the gateway-down toggle: FailClosed off lets the agent carry on and record
     const open = await run(url, { scenario: 'benign', down: true }, { 'x-workspace': 'w-down-open' });
     assert.equal(open.json.ended, 'completed'); assert.equal(open.json.agentResult.toolResultErrors, 0, 'the tool ran'); assert.equal(open.json.gap.outcome, 'proceeded');
     const gaps = await (await fetch(`${url}/api/gaps`, { headers: { 'x-workspace': 'w-down-open' } })).json();
-    assert.ok(gaps.gaps.some((g) => g.outcome === 'proceeded' && g.mode === 'live'));
+    assert.ok(gaps.gaps.some((g) => g.outcome === 'proceeded' && g.mode === 'offline'));
     const config = { ...defaultConfig(cast), FailClosed: true };
     const closed = await run(url, { scenario: 'benign', down: true, config }, { 'x-workspace': 'w-down-closed' });
     assert.equal(closed.json.gap.outcome, 'refused'); assert.match(closed.json.agentResult.text, /blocked by hook/); assert.equal(closed.json.stubRequests.length, 0);
@@ -268,7 +269,7 @@ async function readSession(url, id, onEvent, headers = {}) {
   }
   return seen;
 }
-const startTerm = async (url, body, headers) => { const r = await post(url, '/api/real-agent/terminal', { agent: 'claude-code', mode: 'live', ...body }, headers); return { status: r.status, json: await r.json() }; };
+const startTerm = async (url, body, headers) => { const r = await post(url, '/api/real-agent/terminal', { agent: 'claude-code', mode: 'real', ...body }, headers); return { status: r.status, json: await r.json() }; };
 const keys = (url, id, key, headers) => post(url, '/api/real-agent/keys', { id, key }, headers).then(async (r) => ({ status: r.status, json: await r.json() }));
 const screenOf = (end) => end.screenText;
 

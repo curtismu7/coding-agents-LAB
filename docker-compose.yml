@@ -1,7 +1,7 @@
 # OrbStack:  HOST_PORT=7150 docker compose up --build -d   ->  http://127.0.0.1:7150
 # The server binds 0.0.0.0 INSIDE the container (CALAB_BIND is the opt-in), but the port is published on loopback only.
-# Do not change the 127.0.0.1 below. HOST_PORT must stay in 7150-7199. CODING_AGENTS_LAB_MODE=live opens the page in Live mode
-# (still loopback, no outbound). Mock is the default.
+# Do not change the 127.0.0.1 below. HOST_PORT must stay in 7150-7199. CODING_AGENTS_LAB_MODE=real opens the page in Real
+# (offline, no outbound, unless both gateway settings are given). Mock is the default.
 name: coding-agents-lab
 
 services:

@@ -158,7 +158,7 @@ test('the response mask: a scripted scenario shows the labelled mock credential 
     const post = (body) => call(url, 'POST', '/api/evaluate', { headers: { 'content-type': 'application/json', 'x-workspace': 'w-0123456789abcdef' }, body: JSON.stringify(body) });
     const scripted = await post({ mode: 'mock', agent: 'claude-code', scenario: 'secret-prompt' });
     assert.equal(scripted.status, 200); assert.ok(scripted.text.includes(mockSecret()), 'the labelled mock credential is visible in the scripted prompt');
-    const own = await post({ mode: 'live', agent: 'claude-code', custom: { kind: 'prompt', text: `use ${mockSecret()} and password=${V}` } });
+    const own = await post({ mode: 'mock', agent: 'claude-code', custom: { kind: 'prompt', text: `use ${mockSecret()} and password=${V}` } });
     assert.equal(own.status, 200); assert.ok(!own.text.includes(V)); assert.ok(!own.text.includes(mockSecret()), 'a typed credential, even the mock one, is masked in a visitor\'s own action');
   });
 });

@@ -1,6 +1,6 @@
 # Mock mode in a Cursor-style window: spec and handoff
 
-**Status:** agreed, from the owner's words (2026-12-01): "coding agents should be both real (use claude CLI) and mock (using fake Cursor UI, which we already built in AI-DEMO2)", and "drop Live", "yes run offline labelled" and "keep local model" (the same day). **Owner:** curtismu7. **Tier:** 2.
+**Status:** agreed, from the owner's words (2026-12-01): "coding agents should be both real (use claude CLI) and mock (using fake Cursor UI, which we already built in AI-DEMO2)", and "drop Live", "yes run offline labelled" and "keep local model" (the same day). Built: the Cursor window (merged), and on 2026-12-02 the sections "Live is dropped" and "Real has two states" (branch `feat/drop-live`). **Owner:** curtismu7. **Tier:** 2.
 
 Written for: the building agent that does this alone. It is the Mock half. **The Real half is `docs/specs/2026-11-30-real-agents.md` and its handoff (branch `spec/real-agents`), already agreed and being built by another agent. Do not change that work, its branch or its worktrees.**
 

@@ -12,6 +12,8 @@ html { font-size: var(--fs, 16px); }
 .shell-logo { display: inline-grid; place-items: center; min-width: 30px; height: 30px; padding: 0 4px; border-radius: 4px; background: var(--accent-gradient); color: var(--on-accent); font: 800 12px var(--font-mono); }
 .shell-badge { padding: 2px 8px; border-radius: 999px; border: 1px solid transparent; background: var(--accent-gradient); color: var(--on-accent); font: 700 12px var(--font-mono); letter-spacing: 0.04em; }
 .shell-badge--real { background: var(--surface-2); color: var(--status-warn); border-color: var(--status-warn); }
+/* Who answered: said beside every Real result and in its record. */
+.run-label { font-weight: 600; overflow-wrap: anywhere; }
 .shell-nav { display: flex; gap: 4px; flex: 1 1 auto; } /* one row of pills, as in ui-standard-mock; when the bar is full the TopMenu wraps below, not the nav */
 .shell-nav a, .shell-nav a:visited { padding: 5px 12px; border-radius: 999px; border: 1px solid var(--on-accent-border); color: var(--on-box); text-decoration: none; font-size: 14px; font-weight: 500; white-space: nowrap; }
 .shell-nav a:hover { border-color: var(--on-box); }

@@ -1,7 +1,7 @@
 // The CORPUS sweep: the shared corpus (test/corpus/leaks.json, 3754 probes, copied unchanged from shared-masker 1.4.0) typed into every free-text field, key,
 // path segment, query, header and error-path input of every endpoint, against a REAL server process (so stdout and stderr can be read too).
 // Every probe goes to two slots (round robin) and the first probe of every family goes to every slot, so each slot sees a spread of every family. The five
-// Live slots plus Live "down" (a real hook script is spawned per request) see every 20th probe. The 338 structured probes go to 8 structured slots.
+// Typed-action slots plus typed "down" see every 20th probe. The 338 structured probes go to 8 structured slots.
 // The probe secret must be absent from every answer (status line, headers, body), from the state read back afterwards and from stdout and stderr.
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
@@ -71,8 +71,8 @@ const TEXT_SLOTS = [
   provAt('prov config Gateways', (p) => ({ scenario: 'agent-push', down: true, config: { Enabled: true, Gateways: [p] } })), provAt('prov extra keys', (p) => ({ scenario: 'agent-push', [p]: p })), provAt('prov body string', (p) => p),
   evalAt('eval scenario', (p) => ({ mode: 'mock', agent: 'cursor', scenario: p })), evalAt('eval agent', (p) => ({ mode: 'mock', agent: p, scenario: 'destructive-shell' })),
   evalAt('eval mode', (p) => ({ ...scMock, mode: p })), evalAt('eval vertical', (p) => ({ ...scMock, vertical: p })), evalAt('eval down', (p) => ({ ...scMock, down: p })),
-  evalAt('eval custom kind', (p) => ({ mode: 'live', agent: 'cursor', custom: { kind: p, text: 'x' } })), evalAt('eval custom not object', (p) => ({ mode: 'live', agent: 'cursor', custom: p })),
-  evalAt('eval custom text type', (p) => ({ mode: 'live', agent: 'cursor', custom: { kind: 'prompt', text: [p] } })), evalAt('eval custom mock refused', (p) => ({ mode: 'mock', agent: 'cursor', custom: { kind: 'prompt', text: p } })),
+  evalAt('eval custom kind', (p) => ({ mode: 'mock', agent: 'cursor', custom: { kind: p, text: 'x' } })), evalAt('eval custom not object', (p) => ({ mode: 'mock', agent: 'cursor', custom: p })),
+  evalAt('eval custom text type', (p) => ({ mode: 'mock', agent: 'cursor', custom: { kind: 'prompt', text: [p] } })), evalAt('eval custom real refused', (p) => ({ mode: 'real', agent: 'cursor', custom: { kind: 'prompt', text: p } })),
   evalAt('eval extra keys', (p) => ({ ...scMock, [p]: p, custom: { kind: 'prompt', text: 'x', [p]: p } })), evalAt('eval body array', (p) => [p]), evalAt('eval body string', (p) => p),
   evalAt('eval config Gateways', (p) => ({ ...scMock, config: { Enabled: true, Gateways: [p] } })), evalAt('eval config Agents key', (p) => ({ ...scMock, config: { Enabled: true, Agents: { [p]: true } } })),
   evalAt('eval config Agents value', (p) => ({ ...scMock, config: { Enabled: true, Agents: { 'claude-code': p } } })), evalAt('eval config Behaviour', (p) => ({ ...scMock, config: { Enabled: true, Behaviour: { [p]: p } } })),
@@ -96,7 +96,7 @@ const TEXT_SLOTS = [
   (row) => probe('hook body array', row, 'POST', '/api/hook', { body: [row.input], headers: { 'x-workspace': CH } }),
   // POST /api/real-agent/run: every field a visitor could type. The base mode is mock (refused before anything starts), so no agent is ever spawned by a probe; the mode slot is the one that is typed.
   realRunAt('real run agent', (p) => ({ agent: p, scenario: 'benign', mode: 'mock' })), realRunAt('real run scenario', (p) => ({ agent: 'claude-code', scenario: p, mode: 'mock' })), realRunAt('real run mode', (p) => ({ agent: 'claude-code', scenario: 'benign', mode: p })),
-  realRunAt('real run down', (p) => ({ agent: 'claude-code', scenario: 'benign', mode: 'live', down: p })), realRunAt('real run config Agents key', (p) => ({ agent: 'claude-code', scenario: 'benign', mode: 'mock', config: { Enabled: true, Agents: { [p]: true } } })),
+  realRunAt('real run down', (p) => ({ agent: 'claude-code', scenario: 'benign', mode: 'real', down: p })), realRunAt('real run config Agents key', (p) => ({ agent: 'claude-code', scenario: 'benign', mode: 'mock', config: { Enabled: true, Agents: { [p]: true } } })),
   realRunAt('real run config Gateways', (p) => ({ agent: 'claude-code', scenario: 'benign', mode: 'mock', config: { Enabled: true, Gateways: [p] } })), realRunAt('real run extra key', (p) => ({ agent: 'claude-code', scenario: 'benign', mode: 'mock', [p]: p })),
   realRunAt('real run custom text', (p) => ({ agent: 'claude-code', scenario: 'benign', mode: 'mock', custom: { kind: 'shell', text: p }, command: p, prompt: p })), realRunAt('real run body array', (p) => [p]), realRunAt('real run body string', (p) => p),
   getAt('story query', (p, q) => `/api/story?vertical=${q}&name=${q}&x=${q}&${q}=${q}`), getAt('diagram query', (p, q) => `/api/diagram?name=${q}&vertical=${q}`), getAt('audit query', (p, q) => `/api/audit?x=${q}&${q}=${q}`, () => ({ 'x-workspace': CW })),
@@ -110,8 +110,8 @@ const TEXT_SLOTS = [
   (row) => probe('path PUT', row, 'PUT', `/api/evaluate/${enc(row.input)}`, { body: { a: row.input } }), (row) => probe('path DELETE', row, 'DELETE', `/${enc(row.input)}`, { body: { a: row.input } }),
   (row) => probe('path POST', row, 'POST', `/api/${enc(row.input)}`, { body: { a: row.input } }), (row) => probe('path OPTIONS', row, 'OPTIONS', `/${enc(row.input)}`), (row) => probe('path HEAD', row, 'HEAD', `/api/audit/${enc(row.input)}`),
 ];
-const LIVE_SLOTS = ['prompt', 'shell', 'file_read', 'mcp_call', 'tool_result'].map((kind) => evalAt(`eval live ${kind}`, (p) => ({ mode: 'live', agent: 'claude-code', custom: { kind, text: p } })))
-  .concat([evalAt('eval live down', (p) => ({ mode: 'live', agent: 'cursor', custom: { kind: 'prompt', text: p }, down: true }))]);
+const TYPED_SLOTS = ['prompt', 'shell', 'file_read', 'mcp_call', 'tool_result'].map((kind) => evalAt(`eval typed ${kind}`, (p) => ({ mode: 'mock', agent: 'claude-code', custom: { kind, text: p } })))
+  .concat([evalAt('eval typed down', (p) => ({ mode: 'mock', agent: 'cursor', custom: { kind: 'prompt', text: p }, down: true }))]);
 const deepAt = (slot, make, pathName = '/api/hook') => (row, value) => probe(slot, row, 'POST', pathName, { body: make(value), headers: { 'x-workspace': CH } });
 const DEEP_SLOTS = [
   deepAt('deep hook tool_input', (v) => ({ agent: 'claude-code', payload: { hook_event_name: 'PreToolUse', tool_name: 'mcp__srv__tool', tool_input: v } })), deepAt('deep hook tool_response', (v) => ({ agent: 'claude-code', payload: { hook_event_name: 'PostToolUse', tool_name: 'mcp__srv__tool', tool_input: {}, tool_response: v } })),
@@ -132,7 +132,7 @@ test('corpus sweep: the shared corpus typed into every free-text field, key, pat
     for (const r of firstOfFamily.values()) mine.add(r);
     for (const r of mine) { await TEXT_SLOTS[k](r); requests += 1; }
   }
-  for (let k = 0; k < LIVE_SLOTS.length; k += 1) for (let i = k; i < text.length; i += 20) { await LIVE_SLOTS[k](text[i]); requests += 1; }
+  for (let k = 0; k < TYPED_SLOTS.length; k += 1) for (let i = k; i < text.length; i += 20) { await TYPED_SLOTS[k](text[i]); requests += 1; }
   for (let k = 0; k < DEEP_SLOTS.length; k += 1) for (const r of deep) { await DEEP_SLOTS[k](r, JSON.parse(r.input)); requests += 1; }
   assert.deepEqual(sweepFailures, [], `${sweepFailures.length} leaks in ${requests} requests:\n${sweepFailures.slice(0, 25).join('\n')}`);
   assert.ok(requests > 9000, `${requests} requests were made`);

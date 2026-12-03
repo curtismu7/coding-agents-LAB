@@ -6,12 +6,20 @@ import CursorWindow from "./CursorWindow";
 import ClaudeTerminal from "./ClaudeTerminal";
 import RunObs from "./RunObs";
 
-export function ResultView({ r, mode }) {
-  const runs = <RunObs mode={mode} obs={r.obs} />; // rule 27: what each layer logged for this run
+// Everything shown here comes from the run's own answer (its mode, its state, its label): a later switch or settings change never relabels a finished decision.
+const evaluationTitle = (r) => {
+  if (r.evaluation.noVerdict) return "2. No evaluation: the failure policy answered";
+  if (r.realState === "offline" || (r.mode === "mock" && r.label)) return "2. This lab's rules";
+  return "2. The gateway's evaluation";
+};
+
+export function ResultView({ r }) {
+  const runs = <RunObs mode={r.mode} obs={r.obs} />; // rule 27: what each layer logged for this run
   if (!r.installed) return <><p className="panel" data-state="warn" data-testid="untouched">{visible(r.note)}</p>{runs}</>;
   if (!r.covered) return <><p className="panel" data-state="warn" data-testid="not-covered">{visible(r.note)}</p>{runs}</>;
   return (
     <div className="stack" data-testid="result">
+      {r.label && <p className="panel run-label" data-testid="decided-label">{visible(r.label)}</p>}
       <div className="cols">
         <section className="panel" aria-label="The request the hook sends">
           <h3 className="panel__sub">1. What {r.agentName} writes to the hook</h3>
@@ -20,7 +28,7 @@ export function ResultView({ r, mode }) {
           <p data-testid="who">Who: <b>{visible(r.identity.identity)}</b> on device <b>{visible(r.identity.device)}</b></p>
         </section>
         <section className="panel" aria-label="The evaluation">
-          <h3 className="panel__sub">{r.evaluation.noVerdict ? "2. No evaluation: the failure policy answered" : <>2. The gateway&apos;s evaluation</>}</h3>
+          <h3 className="panel__sub">{evaluationTitle(r)}</h3>
           <Verdict evaluation={r.evaluation} />
           <Findings findings={r.evaluation.findings} noVerdict={r.evaluation.noVerdict} />
         </section>
@@ -46,7 +54,7 @@ export function ResultView({ r, mode }) {
 
 const KINDS = [["prompt", "Prompt"], ["shell", "Shell command"], ["file_read", "File read (a path)"], ["mcp_call", "MCP call (server tool input)"], ["tool_result", "Tool result"]];
 
-export default function EvaluateTab({ story, mode, config, resetSignal, onRun = null }) {
+export default function EvaluateTab({ story, mode, realState = null, config, resetSignal, onRun = null, onStale = null }) {
   const [agent, setAgent] = useState(mode === "mock" ? "cursor" : story.agents[0].id);
   const [scenario, setScenario] = useState(story.scenarios[0].id);
   const [custom, setCustom] = useState({ kind: "prompt", text: "" });
@@ -64,8 +72,8 @@ export default function EvaluateTab({ story, mode, config, resetSignal, onRun = 
   const seenReset = useRef(resetSignal);
   const resetting = seenReset.current !== resetSignal;
   seenReset.current = resetSignal; // render-time gate: the newly keyed client must never receive the pre-Reset result, even for one passive-effect pass
-  const live = mode === "live";
   const real = mode === "real";
+  const offline = real && realState === "offline";
   const customOn = useCustom && !real;
   const sc = story.scenarios.find((s) => s.id === scenario);
   const busy = running;
@@ -75,7 +83,8 @@ export default function EvaluateTab({ story, mode, config, resetSignal, onRun = 
     const own = new AbortController(); controller.current = own;
     setRunning(true);
     const mine = ++seq.current;
-    const body = { mode: c ? "live" : mode, agent: agentId, vertical: story.vertical, config, ...(c ? { custom: c } : { scenario: scenarioId }) };
+    // An action you type is offered in Mock only, so it is always sent as Mock.
+    const body = { mode: c ? "mock" : mode, agent: agentId, vertical: story.vertical, config, ...(c ? { custom: c } : { scenario: scenarioId }) };
     setRes(null); setCursorError(null); setError(null);
     try {
       const { ok, body: b } = await postJson("/api/evaluate", body, own.signal);
@@ -86,6 +95,7 @@ export default function EvaluateTab({ story, mode, config, resetSignal, onRun = 
         return b;
       }
       setRes(null); onRun?.(null);
+      if (["lab_in_mock", "gateway_decides"].includes(b.error)) onStale?.(); // the server is in another mode than the page: ask it which
       if (["cursor", "claude-code"].includes(agentId) && mode === "mock" && !c) (agentId === "cursor" ? setCursorError : setTerminalError)(b);
       else setError(`${b.error}: ${b.detail || b.message || ""}`);
       return null;
@@ -99,13 +109,20 @@ export default function EvaluateTab({ story, mode, config, resetSignal, onRun = 
     } finally {
       if (mine === seq.current) { setRunning(false); controller.current = null; }
     }
-  }, [mode, story.vertical, config]);
+  }, [mode, realState, story.vertical, config]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     ++seq.current; controller.current?.abort(); setRunning(false);
     setAudit([]); setCursorError(null); setTerminalError(null); setRes(null); onRun?.(null);
   }, [resetSignal]);
   useEffect(() => () => { ++seq.current; controller.current?.abort(); }, []); // abandon an old-mode/vertical request on unmount
+  // A switch of mode or of Real's state mid-run: the answer still on its way belongs to the old one, so it is dropped (declared before the effect below, which then runs afresh).
+  const shownState = useRef(`${mode}|${realState}`);
+  useEffect(() => {
+    if (shownState.current === `${mode}|${realState}`) return;
+    shownState.current = `${mode}|${realState}`;
+    ++seq.current; controller.current?.abort(); setRunning(false);
+  }, [mode, realState]);
   useEffect(() => {
     if (cursorRequest.current) { cursorRequest.current = null; return; } // runCursor owns this selection, its result and any error; the effect must not clear either
     if (claudeRequest.current) { claudeRequest.current = null; return; } // the terminal's one Fill script owns this same result
@@ -114,7 +131,7 @@ export default function EvaluateTab({ story, mode, config, resetSignal, onRun = 
       setTerminalError(null);
       run(null, scenario, agent);
     }
-  }, [mode, agent, scenario, customOn, resetSignal, run]);
+  }, [mode, realState, agent, scenario, customOn, resetSignal, run]);
 
   const chooseAgent = (id) => {
     if (id === agent) return;
@@ -143,8 +160,8 @@ export default function EvaluateTab({ story, mode, config, resetSignal, onRun = 
     <div className="stack">
       <section className="panel">
         <h2 className="panel__title">Evaluate an action through an agent&apos;s hook <ClaimTag label={story.claimLabel} /></h2>
-        <p className="muted" data-testid="evaluate-mode-note">{real ? "Real: the hook event goes to the one configured AI Gateway. Only a verdict this lab recognizes in the reply is shown as the gateway's. The agent, the device and the action stay simulated." : live ? "Live: the real hook script (hooks/lab-hook.mjs) is run with the agent's JSON on stdin, posts it over loopback to this server and prints the native answer. Nothing leaves this machine." : "Mock: the decision and the native answer come from a table generated from the same engine."}</p>
-        <p className="muted" data-testid="scan-limit">Limit: for any one field the gateway scans the first 4000 and the last 4000 characters; the hook trims a longer field to those two ends before posting. Something only in the middle of a very long field is not seen.</p>
+        <p className="muted" data-testid="evaluate-mode-note">{offline ? "Real, offline: no AI Gateway is set, so this lab's own rules answer the hook, in the server's own process. Nothing leaves this machine. The agent, the device and the action stay simulated." : real ? "Real: the hook event goes to your one configured AI Gateway. Only a verdict this lab recognizes in the reply is shown as the gateway's. The agent, the device and the action stay simulated." : "Mock: the decision and the native answer come from a table generated from the same engine."}</p>
+        <p className="muted" data-testid="scan-limit">Limit: for any one field only the first 4000 and the last 4000 characters are scanned; a longer field is trimmed to those two ends. Something only in the middle of a very long field is not seen.</p>
         {mode === "mock" && agent === "cursor" && <CursorWindow key={resetSignal} scenarios={story.scenarios} result={!resetting && res?.agent === "cursor" ? res : null} runScenario={runCursor} host={story.cast.castHost} repo={story.cast.castRepo} resetSignal={resetSignal} running={busy} busy={busy} error={cursorError} />}
         {mode === "mock" && agent === "claude-code" && <><ClaudeTerminal key={resetSignal} scenarios={story.scenarios} result={!resetting && res?.agent === "claude-code" ? res : null} runScenario={runClaude} running={busy} activeScenario={scenario} customOn={customOn} resetSignal={resetSignal} />{terminalError && <p className="field-error" role="alert">Scripted run failed: {visible(terminalError.error)}. Your draft is retained.</p>}</>}
         <h3 className="panel__sub">Agent</h3>
@@ -159,8 +176,8 @@ export default function EvaluateTab({ story, mode, config, resetSignal, onRun = 
         {!customOn && <Json value={sc.call} label="the action" testId="action" hot={["command", "path", "text", "tool", "result"]} />}
         <details open={customOn}>
           <summary>Your own action {real ? "(not in Real)" : ""}</summary>
-          {real ? <p className="muted" data-testid="custom-not-real">What you type is never sent to the AI Gateway. Switch to Mock to try an action of your own.</p> : (<>
-            <p className="muted" data-testid="custom-note">Not from the table: the real hook script runs on this machine and the lab&apos;s own rules judge it, over loopback. Nothing leaves this machine, and no agent runs.</p>
+          {real ? <p className="muted" data-testid="custom-not-real">What you type is judged in Mock only and is never sent to an AI Gateway. Switch the header to Mock to try an action of your own.</p> : (<>
+            <p className="muted" data-testid="custom-note">Not from the table: this lab&apos;s own rules judge what you type, in the server&apos;s own process. Nothing leaves this machine, and no agent runs.</p>
             <form className="form" onSubmit={(e) => { e.preventDefault(); setUseCustom(true); run(custom, scenario, agent); }}>
               <label>Kind of action
                 <select value={custom.kind} onChange={(e) => setCustom({ ...custom, kind: e.target.value })} data-testid="custom-kind">{KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
@@ -168,13 +185,13 @@ export default function EvaluateTab({ story, mode, config, resetSignal, onRun = 
               <label>Text (at most 2000 characters; shown as text, never run)
                 <textarea rows={3} value={custom.text} maxLength={2000} onChange={(e) => setCustom({ ...custom, text: e.target.value })} data-testid="custom-text" />
               </label>
-              <button type="submit" className="primary" data-testid="custom-run" disabled={!custom.text.trim()}>Run through the hook</button>
+              <button type="submit" className="primary" data-testid="custom-run" disabled={!custom.text.trim()}>Judge with the lab&apos;s rules</button>
             </form>
           </>)}
         </details>
       </section>
       {error && <p className="field-error" role="alert" data-testid="eval-error">Could not run ({visible(error)}).</p>}
-      {res ? <ResultView r={res} mode={res.mode} /> : !error && <p className="muted">{customOn ? "Type an action and press Run." : "Loading..."}</p>}
+      {res ? <ResultView r={res} /> : !error && <p className="muted">{customOn ? "Type an action and press Run." : "Loading..."}</p>}
       <section className="panel">
         <AuditTable audit={audit} caption="Audit trail of this workspace: who ran what on which laptop (prompt text redacted)" />
       </section>
