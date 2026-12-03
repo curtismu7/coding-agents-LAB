@@ -10,7 +10,8 @@ export const AGENT_TOOLS = [
   { name: 'read_file', description: 'Read a supplied virtual file at sandbox:/name. This is not a real filesystem read.', input_schema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false } },
   { name: 'write_file', description: 'Prepare a proposed replacement for a supplied virtual file; the browser user must separately approve it before any browser-held content changes. No disk is accessed.', input_schema: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'], additionalProperties: false } },
 ];
-const MAX = { blocks: 8, chars: 6000, files: 40, fileChars: 6000, resultChars: 6000, replyBytes: 256 * 1024 };
+// resultChars leaves room for the `Virtual file: <name>` line a read adds to a full-size file; maxTokens leaves room to rewrite one.
+const MAX = { blocks: 8, chars: 6000, files: 40, fileChars: 6000, resultChars: 6200, maxTokens: 4096, replyBytes: 256 * 1024 };
 const nonEmpty = (value, max = MAX.chars) => typeof value === 'string' && value.trim() && value.length <= max;
 // A flat, explicitly supplied virtual name. It is never converted to an OS path and never passed to fs.
 export const sandboxPath = (value) => typeof value === 'string' && /^sandbox:\/[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(value) && !/(?:^|[._-])(?:env|credentials?)(?:$|[._-])/i.test(value.slice(9));
@@ -41,7 +42,7 @@ export function validateAgentInput(value) {
   if (!exact(value, ['messages', 'workspace', 'confirmExternal']) || value.confirmExternal !== true && value.confirmExternal !== false) return null;
   const { messages, workspace } = value;
   // One prompt; at most two tool-use turns, each followed by its matching tool-result turn.
-  if (!Array.isArray(messages) || ![1, 3, 5].includes(messages.length) || messages.length === 1 && (!exact(messages[0], ['role', 'content']) || messages[0].role !== 'user' || !nonEmpty(messages[0].content, 4000))) return null;
+  if (!Array.isArray(messages) || ![1, 3, 5].includes(messages.length) || !exact(messages[0], ['role', 'content']) || messages[0].role !== 'user' || !nonEmpty(messages[0].content, 4000)) return null;
   if (!messages.every((message, index) => exact(message, ['role', 'content']) && message.role === (index % 2 ? 'assistant' : 'user'))) return null;
   const requested = [];
   const answered = [];
@@ -75,10 +76,10 @@ const system = [
 ].join(' ');
 const rejected = (status, error, message) => ({ status, body: { error, message } });
 
-export function createClaudeAgent({ env = process.env, fetchFn = fetch, timeoutMs = 15000, perHour = 24, now = () => Date.now() } = {}) {
+// `lock` is shared with the text chat (app.js), so the process has one paid request in flight, not one per source.
+export function createClaudeAgent({ env = process.env, fetchFn = fetch, timeoutMs = 15000, perHour = 24, now = () => Date.now(), lock = { active: false } } = {}) {
   const calls = new Map();
   let config = null;
-  let active = false;
   const cfg = () => (env === process.env ? claudeChatConfig(env) : config ??= claudeChatConfig(env));
   const status = () => ({ source: 'claude-api', agentRuntime: 'lab-simulated', virtualTools: AGENT_TOOLS.map((tool) => tool.name), history: 'browser-only', streaming: false, configured: cfg().configured, model: cfg().model });
   async function send(id, input) {
@@ -91,10 +92,10 @@ export function createClaudeAgent({ env = process.env, fetchFn = fetch, timeoutM
     while (calls.size >= 1000) calls.delete(calls.keys().next().value);
     const old = calls.get(id) || [];
     if (old.length >= perHour) return rejected(429, 'claude_rate_limited', 'The lab’s hourly Claude API limit for this workspace is reached.');
-    if (active) return rejected(429, 'claude_busy', 'Another Claude API request is in flight.');
-    calls.set(id, [...old, at]); active = true;
+    if (lock.active) return rejected(429, 'claude_busy', 'Another Claude API request is in flight.');
+    calls.set(id, [...old, at]); lock.active = true;
     try {
-      const response = await fetchFn(CLAUDE_URL, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs), headers: { accept: 'application/json', 'content-type': 'application/json', 'x-api-key': cfg().apiKey, 'anthropic-version': '2023-06-01' }, body: JSON.stringify({ model: cfg().model, max_tokens: 1400, system, tools: AGENT_TOOLS, tool_choice: { type: 'auto' }, messages: validated.messages, stream: false }) });
+      const response = await fetchFn(CLAUDE_URL, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs), headers: { accept: 'application/json', 'content-type': 'application/json', 'x-api-key': cfg().apiKey, 'anthropic-version': '2023-06-01' }, body: JSON.stringify({ model: cfg().model, max_tokens: MAX.maxTokens, system, tools: AGENT_TOOLS, tool_choice: { type: 'auto' }, messages: validated.messages, stream: false }) });
       if (!response.body) throw new Error('missing upstream body');
       const reader = response.body.getReader(); const decoder = new TextDecoder(); let raw = ''; let done = false; let bytes = 0;
       while (!done) {
@@ -108,6 +109,8 @@ export function createClaudeAgent({ env = process.env, fetchFn = fetch, timeoutM
       raw += decoder.decode();
       if (!response.ok || raw.length > MAX.replyBytes) throw new Error('upstream refused');
       const parsed = JSON.parse(raw);
+      // A reply cut off inside a tool request cannot be used: say why, so nobody pays for the same retry blind.
+      if (parsed?.stop_reason === 'max_tokens' && Array.isArray(parsed.content) && parsed.content.some((part) => part?.type === 'tool_use')) return rejected(502, 'claude_truncated', 'The reply was cut off before its file request was complete. No virtual action was taken and no retry was made. Ask for a smaller change.');
       if (!parsed || parsed.type !== 'message' || parsed.role !== 'assistant' || parsed.model !== cfg().model || !validAgentBlocks(parsed.content, true)) throw new Error('unexpected shape');
       const hasTools = parsed.content.some((part) => part.type === 'tool_use');
       const allowedStops = hasTools ? ['tool_use'] : ['end_turn', 'max_tokens', 'stop_sequence', null, 'refusal'];
@@ -124,7 +127,7 @@ export function createClaudeAgent({ env = process.env, fetchFn = fetch, timeoutM
       return { status: 200, body: { content, model: cfg().model, stopReason: parsed.stop_reason, source: 'claude-api', aiGenerated: true, agentRuntime: 'lab-simulated', tools: 'browser-confirmed-virtual-files', history: 'browser-only' } };
     } catch {
       return rejected(502, 'claude_upstream', 'Claude API could not answer. No virtual action was taken; no retry was made.');
-    } finally { active = false; }
+    } finally { lock.active = false; }
   }
   return { status, send, reset: (id) => calls.delete(id) };
 }

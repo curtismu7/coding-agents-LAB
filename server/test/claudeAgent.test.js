@@ -107,7 +107,7 @@ test('the fixed non-streaming request has only our tool schemas and returns raw 
   assert.equal(request.url, CLAUDE_URL); assert.equal(request.options.redirect, 'error'); assert.equal(request.options.signal instanceof AbortSignal, true);
   assert.equal(request.options.headers['x-api-key'], env.ANTHROPIC_API_KEY);
   const wire = JSON.parse(request.options.body);
-  assert.equal(wire.stream, false); assert.equal(wire.model, CLAUDE_DEFAULT_MODEL); assert.equal(wire.max_tokens, 1400);
+  assert.equal(wire.stream, false); assert.equal(wire.model, CLAUDE_DEFAULT_MODEL); assert.equal(wire.max_tokens, 4096);
   assert.deepEqual(wire.tools, AGENT_TOOLS); assert.match(wire.system, /not Claude Code or an installed client/);
   assert.deepEqual(Object.keys(wire).sort(), ['max_tokens', 'messages', 'model', 'stream', 'system', 'tool_choice', 'tools']);
   const round = [prompt(), { role: 'assistant', content: [use('toolu_read1')] }, { role: 'user', content: [result('toolu_read1')] }];

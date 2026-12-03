@@ -25,6 +25,11 @@ export function runVirtualTool(call, files) {
   return fallback;
 }
 
+// What the server accepts as history: the roles, the text and the three-field tool requests. A reply's model name and each card's local
+// result are this page's own and are not part of a turn (the results travel in the following user turn).
+const wireTurn = (message) => message.role !== "assistant" ? { role: message.role, content: message.content }
+  : { role: "assistant", content: message.content.map((block) => block.type === "text" ? { type: "text", text: block.text } : { type: "tool_use", id: block.id, name: block.name, input: block.input }) };
+
 export default function ClaudeSandbox({ resetSignal = 0 }) {
   const [messages, setMessages] = useState([]);
   const [files, setFiles] = useState(() => structuredClone(INITIAL_VIRTUAL_PROJECT));
@@ -61,7 +66,7 @@ export default function ClaudeSandbox({ resetSignal = 0 }) {
     const mine = ++seq.current; controller.current = new AbortController(); submitting.current = true;
     setSending(true); setError(""); setConfirmed(false);
     try {
-      const { ok, body } = await postJson("/api/claude-agent", { messages: outgoing, workspace: workspaceSnapshot, confirmExternal: true }, controller.current.signal);
+      const { ok, body } = await postJson("/api/claude-agent", { messages: outgoing.map(wireTurn), workspace: workspaceSnapshot, confirmExternal: true }, controller.current.signal);
       if (mine !== seq.current) return;
       if (!ok) { setError(body.message || "Claude could not answer. The tool results are retained, but no automatic retry was made."); return; }
       setMessages([...outgoing, { role: "assistant", content: body.content, model: body.model }]);
@@ -107,7 +112,11 @@ export default function ClaudeSandbox({ resetSignal = 0 }) {
     {messages.map((message, index) => <div className={message.role === "user" ? "ct-user" : "ct-model"} key={`${index}-${message.role}`}>
       {message.role === "user" && typeof message.content === "string" ? <><span>❯ You</span><p>{visible(message.content)}</p></> : message.role === "user" ? <div data-testid="virtual-tool-results-sent"><span>✓ Virtual results sent with fresh consent</span><p className="ct-note">The results remain on their original tool cards above. No new tool was requested by this browser turn.</p></div> : message.content.map((block, part) => block.type === "text" ? <div key={`${index}-text-${part}`} className="ct-agent-text"><span>✳ Claude · real model reply</span><p>{visible(block.text)}</p></div> : <section className="ct-tool" key={block.id} data-testid={`virtual-tool-${block.name}`}>
         <span>Real Claude requested <code>{block.name}</code></span>
-        {block.name === "write_file" && <pre>{visible(block.input.content)}</pre>}
+        {block.name === "write_file" && <>
+          <code>{block.input.path}</code>
+          {!block.result && <small>{files.some((file) => file.path === block.input.path) ? "Replaces this virtual file with:" : "Creates a new virtual file with:"}</small>}
+          <pre>{visible(block.input.content)}</pre>
+        </>}
         {block.name !== "write_file" && <code>{block.name === "read_file" ? block.input.path : "List the supplied virtual names"}</code>}
         {block.result ? <pre className="ct-tool-result" data-testid="virtual-tool-result">{visible(block.result)}</pre> : block.name === "write_file" ? <div className="ct-tool-actions"><button type="button" className="primary" disabled={sending} onClick={() => approveWrite(block)} data-testid="approve-virtual-write">Approve virtual write</button><button type="button" disabled={sending} onClick={() => declineWrite(block)}>Decline write</button></div> : <button type="button" disabled={sending} onClick={() => handleCall(block)} data-testid="run-virtual-tool">{block.name === "read_file" ? "Read virtual file" : "List virtual files"}</button>}
         <small>{block.result ? "Browser-held virtual tool result; it reaches the model only on a later confirmed submission." : block.name === "write_file" ? "Approve to change only this browser-held project, or decline. Nothing runs on a disk, shell or test runner." : "Local virtual result only; nothing has been sent to the model yet."}</small>
@@ -117,7 +126,7 @@ export default function ClaudeSandbox({ resetSignal = 0 }) {
     {finished ? <p className="ct-note" data-testid="agent-finished">Claude finished this task. Reset to start a new virtual task; nothing continues automatically.</p> : capped ? <p className="ct-note" data-testid="agent-cap">Three model submissions used. Reset this task to start again; there is no automatic continuation.</p> : <form className="ct-composer" onSubmit={submit}>
       <label htmlFor="ct-agent-draft">{readyForModel ? "Tool results for the next model submission" : "Task for Real Claude"}</label>
       {messages.length === 0 ? <textarea id="ct-agent-draft" maxLength="4000" rows="4" disabled={sending} value={draft} onChange={(event) => changeDraft(event.target.value)} /> : <p className="ct-note">{readyForModel ? "The virtual tool results above will be sent with the earlier turns. No additional turn will happen automatically." : "Complete each tool card before the next model submission."}</p>}
-      <label className="ct-consent"><input type="checkbox" checked={confirmed} disabled={sending || !readyForModel && messages.length > 0} onChange={(event) => setConfirmed(event.target.checked)} data-testid="agent-consent" /><span>I consent to send this {messages.length === 0 ? "prompt" : "conversation and tool results"}, plus the virtual file contents shown, to Anthropic. This submission {messages.length / 2 + 1} of at most 3 does not continue automatically.</span></label>
+      <label className="ct-consent"><input type="checkbox" checked={confirmed} disabled={sending || !readyForModel && messages.length > 0} onChange={(event) => setConfirmed(event.target.checked)} data-testid="agent-consent" /><span>I consent to send this {messages.length === 0 ? "prompt" : "conversation and the tool results shown"} to Anthropic. Virtual file contents reach the model only inside tool results. This submission {messages.length / 2 + 1} of at most 3 does not continue automatically.</span></label>
       <div className="ct-compose-foot"><span>{readyForModel ? "Virtual results ready · fresh consent required" : "Real API · virtual files · no Privilege decision"}</span><button type="submit" className="primary" disabled={!confirmed || sending || (messages.length === 0 ? !draft.trim() : !readyForModel)} data-testid="agent-submit">{sending ? "Sending…" : messages.length === 0 ? "Send task to Claude" : "Send tool results to Claude"}</button></div>
     </form>}
     {error && <p className="ct-error" role="alert">{visible(error)}</p>}

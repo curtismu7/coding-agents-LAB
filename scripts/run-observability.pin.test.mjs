@@ -2,6 +2,7 @@
 // They come from curtismu7/AI-DEMO-Standalone shared/run-observability: change them there, re-pin, re-vendor; never edit them here.
 // This lab reads no logs (Mock and Real offline are the lab's own rules, Real with a gateway is one reply shown as a `response` row), so it vendors the core only:
 // no server/src/runObservabilityReaders.js, no reader setting anywhere.
+import '../server/test/isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

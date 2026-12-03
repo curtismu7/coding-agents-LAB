@@ -1,4 +1,5 @@
 // The default doctor is a preflight that scripts/run.sh runs before EVERY start, so it must stay cheap: the real-agent part is a few short probes. The whole spike (up to 90 s) is opt-in.
+import '../server/test/isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

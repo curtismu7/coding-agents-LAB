@@ -30,5 +30,10 @@ test('every server test file isolates itself first, so running one file on its o
     const first = fs.readFileSync(path.join(HERE, f), 'utf8').split('\n').find((l) => l.startsWith('import '));
     return first !== `import '${f.includes('/') ? '../' : './'}isolate.js';`;
   });
+  const scripts = path.resolve(HERE, '../../scripts');
+  for (const f of fs.readdirSync(scripts).filter((n) => n.endsWith('.test.mjs'))) {
+    const first = fs.readFileSync(path.join(scripts, f), 'utf8').split('\n').find((l) => l.startsWith('import '));
+    if (first !== "import '../server/test/isolate.js';") missing.push(`scripts/${f}`);
+  }
   assert.deepEqual(missing, []);
 });

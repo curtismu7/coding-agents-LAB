@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ClaudeSandbox, { INITIAL_VIRTUAL_PROJECT, runVirtualTool } from "./ClaudeSandbox";
 import * as api from "../api";
+import { validateAgentInput } from "../../../server/src/claudeAgent.js";
 
 const post = () => vi.spyOn(api, "postJson");
 const use = (id, name = "read_file", input = { path: "sandbox:/retry.js" }) => ({ type: "tool_use", id, name, input });
@@ -146,3 +147,44 @@ describe("Real Claude with virtual tools", () => {
     expect(request).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("review 49: what the page really sends and shows", () => {
+  it("sends a second request the server accepts: no page-only fields in the history", async () => {
+    const request = await mount();
+    request.mockResolvedValueOnce(answer([{ type: "text", text: "Reading." }, use("toolu_read1")]));
+    await act(async () => { screen.getByTestId("agent-submit").click(); });
+    await userEvent.click(await screen.findByTestId("run-virtual-tool"));
+    await userEvent.click(screen.getByTestId("agent-consent"));
+    request.mockResolvedValueOnce(answer([use("toolu_read2")]));
+    await userEvent.click(screen.getByTestId("agent-submit"));
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    expect(validateAgentInput(request.mock.calls[1][1])).not.toBeNull();
+    // the first call's result stays on its card, and a third request is accepted too
+    expect(screen.getAllByTestId("virtual-tool-result")[0]).toHaveTextContent("export function retry");
+    await userEvent.click(screen.getAllByTestId("run-virtual-tool")[0]);
+    await userEvent.click(screen.getByTestId("agent-consent"));
+    request.mockResolvedValueOnce(answer([{ type: "text", text: "Done." }], "end_turn"));
+    await userEvent.click(screen.getByTestId("agent-submit"));
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+    expect(validateAgentInput(request.mock.calls[2][1])).not.toBeNull();
+  });
+
+  it("names the file a write would change, and whether it exists", async () => {
+    const request = await mount();
+    request.mockResolvedValueOnce(answer([use("toolu_w1", "write_file", { path: "sandbox:/README.md", content: "new" }), use("toolu_w2", "write_file", { path: "sandbox:/added.js", content: "new" })]));
+    await act(async () => { screen.getByTestId("agent-submit").click(); });
+    const cards = await screen.findAllByTestId("virtual-tool-write_file");
+    expect(cards[0]).toHaveTextContent("sandbox:/README.md");
+    expect(cards[0]).toHaveTextContent("Replaces this virtual file");
+    expect(cards[1]).toHaveTextContent("sandbox:/added.js");
+    expect(cards[1]).toHaveTextContent("Creates a new virtual file");
+  });
+
+  it("does not claim the virtual files are sent with the prompt", async () => {
+    await mount();
+    const consent = screen.getByTestId("agent-consent").closest("label").textContent;
+    expect(consent).not.toMatch(/plus the virtual file contents shown/);
+    expect(consent).toMatch(/only inside tool results/);
+  });
+});
+

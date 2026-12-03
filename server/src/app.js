@@ -68,7 +68,7 @@ const fail = (res, status, code, headers = {}) => res.set(headers).status(status
 const CONFIG = process.env.CUSTOMER_CONFIG || path.resolve(HERE, '../../customer.config.json');
 
 // `gatewayConfig` reads the AI Gateway settings. The process entry point (index.js) passes the ones it started with, because its network guard was built from them.
-export function createApp({ source = defaultMode(), retired = retiredMode(process.env), gatewayConfig = null, health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), claudeChat = createClaudeChat({ env }), claudeAgent = createClaudeAgent({ env }), realAgent = null, realTerminals = undefined } = {}) {
+export function createApp({ source = defaultMode(), retired = retiredMode(process.env), gatewayConfig = null, health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), claudeLock = { active: false }, claudeChat = createClaudeChat({ env, lock: claudeLock }), claudeAgent = createClaudeAgent({ env, lock: claudeLock }), realAgent = null, realTerminals = undefined } = {}) {
   // The runtime server-side mode (rule 19). `picked` starts where the lab opens (CODING_AGENTS_LAB_MODE) and the header's toggle switches it. The mode that RUNS is mock while Real
   // cannot run (only one gateway setting set).
   let picked = source;
