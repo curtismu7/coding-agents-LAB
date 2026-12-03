@@ -508,3 +508,35 @@ describe("the Agent tab with Claude Code (real program) picked", () => {
     expect(calls.some((c) => c.u.startsWith("/api/evaluate"))).toBe(false);
   });
 });
+
+// Review of PR #53, findings 6 and 7: the banner beside the real terminal is the event that decided the run, and the run is named by its own state.
+describe("the Agent tab's real program: the banner and the names come from the run", () => {
+  const full = { ...story, kindLabel: { prompt: "Prompt", file_read: "File read" }, cast: { castAgentId: "alice.chen", castBrand: "AirGuard Airlines", castHost: "airguard", castRepo: "reservations-api" } };
+  const start = (events, end, extra = {}) => {
+    status(AVAILABLE);
+    handlers["/api/real-agent/terminal"] = () => json({ id: "rt-0123456789abcdef", scenario: "secret-prompt", mode: "real", state: "starting", source: "lab rules", version: "2.1.319", cols: 100, rows: 30, ...extra });
+    handlers["/api/real-agent/stream"] = () => new Response(sse([["hello", {}], ...events.map((e) => ["hook", e]), ["end", { ended: "completed", mode: "real", tripwire: { nonLoopback: 0, gatewayCallsFromServer: 0 }, stubRequests: 0, obs: { began: false }, ...end }]]));
+    handlers["/api/audit"] = () => json({ audit: [] });
+  };
+  it("finding 6: a refused run whose last event was allowed reads REFUSED, from the deciding event", async () => {
+    const deny = { hookEvent: "UserPromptSubmit", tool: null, request: {}, response: { handled: true, decision: "deny", reasonCode: "DENY-SECRET-IN-PROMPT", decidedBy: "deterministic rules", outcome: { native: "deny" }, native: {}, source: "lab rules" } };
+    const ignored = { hookEvent: "Stop", tool: null, request: {}, response: { handled: false, decision: "allow", reasonCode: "IGNORED-EVENT", native: {}, source: "AI Gateway" } };
+    start([deny, ignored], { decision: { hookEvent: "UserPromptSubmit", decision: "deny", decidedBy: "deterministic rules" } });
+    render(<EvaluateTab story={full} mode="real" realState="offline" config={{}} resetSignal={0} realProgram onRealProgram={() => {}} />);
+    await userEvent.click(await screen.findByTestId("ra-run"));
+    await screen.findByTestId("rt-ended");
+    const layout = within(screen.getByTestId("agent-run"));
+    await waitFor(() => expect(layout.getByTestId("verdict-banner")).toHaveTextContent("REFUSED"));
+    expect(layout.getByTestId("evidence-count")).toHaveTextContent("5 of 5 hops"); // four stages, then one not-evaluated step
+  });
+  it("finding 7: a finished run keeps the names of the state it ran in when the header's Real state changes", async () => {
+    start([], { ended: "agent_not_ready", realState: "offline" }, { realState: "offline" });
+    const { rerender } = render(<EvaluateTab story={full} mode="real" realState="offline" config={{}} resetSignal={0} realProgram onRealProgram={() => {}} />);
+    await userEvent.click(await screen.findByTestId("ra-run"));
+    await screen.findByTestId("rt-ended");
+    rerender(<EvaluateTab story={full} mode="real" realState="gateway" config={{}} resetSignal={0} realProgram onRealProgram={() => {}} />);
+    const starter = within(screen.getByTestId("evidence-starter"));
+    expect(starter.getByText("Lab rules")).toBeInTheDocument();
+    expect(starter.queryByText("AI Gateway")).toBeNull();
+  });
+});

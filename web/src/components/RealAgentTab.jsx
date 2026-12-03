@@ -267,7 +267,9 @@ export default function RealAgentTab({ story, mode, realState = null, realReason
         <AuditTable audit={audit} caption="Audit trail of this workspace: who ran what on which laptop (prompt text redacted)" />
       </section>
   </>);
-  if (layout) return <div className="stack" data-testid="real-agent-tab">{layout({ left: <>{head}{terminal}</>, right: <>{panels}{ending}</>, below: record, hooks, result, running })}</div>;
+  // In the Agent tab the run's record is the evidence column's Logs view and the audit trail is in How it works, so only the record is handed over; the
+  // run is named by its own state (the result's, else the session's), never by the header's current one.
+  if (layout) return <div className="stack" data-testid="real-agent-tab">{layout({ left: <>{head}{terminal}</>, right: <>{panels}{ending}</>, logs: result ? <RunObs mode={result.mode} obs={result.obs} /> : null, hooks, result, running, realState: decidedState })}</div>;
   return (
     <div className="stack" data-testid="real-agent-tab">
       {head}

@@ -240,3 +240,5 @@ summary { cursor: pointer; font-weight: 700; font-size: 14px; }
   .ca-evidence--folded { flex: 1 1 100%; }
   .ca-evidence__rail { max-width: none; width: 100%; writing-mode: horizontal-tb; }
 }
+/* The run's record (rule 27) inside the evidence column: its table scrolls inside the column, never the page. */
+.ca-wide { min-width: 0; max-width: 100%; overflow-x: auto; }

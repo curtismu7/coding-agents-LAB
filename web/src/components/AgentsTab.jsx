@@ -98,7 +98,7 @@ export default function AgentsTab({ story }) {
             </p>
           </div>
         </div>
-        <p className="muted" data-testid="emulation-table">Coverage is per channel, not blanket per agent. Copilot observes prompts but cannot refuse them; Cursor observes MCP results without a documented output decision; Antigravity&apos;s post-tool event supplies no result text. Where a post-tool hook can replace model-facing output, the tool has already run. The Evaluate tab rehearses these differences in simulation; observable gateway-policy denial, lab-native output withholding and prevention of the original action remain separate claims.</p>
+        <p className="muted" data-testid="emulation-table">Coverage is per channel, not blanket per agent. Copilot observes prompts but cannot refuse them; Cursor observes MCP results without a documented output decision; Antigravity&apos;s post-tool event supplies no result text. Where a post-tool hook can replace model-facing output, the tool has already run. The Agent tab rehearses these differences in simulation; observable gateway-policy denial, lab-native output withholding and prevention of the original action remain separate claims.</p>
       </section>
     </div>
   );

@@ -9,6 +9,7 @@ import ProvenanceTab from "./components/ProvenanceTab";
 import ConfigTab from "./components/ConfigTab";
 import DiagramTab from "./components/DiagramTab";
 import TalkTrack from "./components/TalkTrack";
+import AuditTab from "./components/AuditTab";
 import ClaudeCodeGuide from "./components/ClaudeCodeGuide";
 import HelpDialog from "./help-dialog/HelpDialog";
 import { HELP_SECTIONS } from "./helpContent";
@@ -23,7 +24,7 @@ export const TABS = [
   { id: "talk", label: "Talk track" },
 ];
 export const SECTIONS = {
-  how: [{ id: "agents", label: "Agents" }, { id: "diagram", label: "Diagram" }, { id: "provenance", label: "Provenance" }],
+  how: [{ id: "agents", label: "Agents" }, { id: "diagram", label: "Diagram" }, { id: "provenance", label: "Provenance" }, { id: "audit", label: "Audit trail" }],
   setup: [{ id: "config", label: "Config" }, { id: "gateway", label: "Gateway down" }, { id: "claude-code", label: "Run with Claude Code" }],
 };
 // What an address opens: a tab, a section of it, and on the Agent tab whether the real Claude Code program is the agent picked (#real-agent).
@@ -154,9 +155,12 @@ export default function App() {
     setModeNote("");
     adopt(r.body);
   }, [mode, adopt, sync]);
-  // A tab opens at its first section; a section is named in the address (#diagram, #real-agent), so a link opens it again.
+  // A section is named in the address (#diagram, #real-agent), so a link opens it again. A tab opens at the section it was last left at (its first, the
+  // first time), and its own link does nothing while it is open: "Claude Code (real program)" stays picked, and a run in it keeps going.
+  const lastSection = useRef({});
+  lastSection.current[tab] = section;
   const go = (next) => { setRoute(next); try { window.history.replaceState(null, "", `#${next.section || next.tab}`); } catch { /* ignore */ } };
-  const select = (id) => go({ tab: id, section: SECTIONS[id]?.[0].id ?? null });
+  const select = (id) => { if (id === tab) return; go({ tab: id, section: id in lastSection.current ? lastSection.current[id] : SECTIONS[id]?.[0].id ?? null }); };
   const selectSection = (id) => go({ tab, section: id });
 
   useEffect(() => {
@@ -232,6 +236,7 @@ export default function App() {
               {tab === "how" && section === "agents" && <AgentsTab story={story} />}
               {tab === "how" && section === "diagram" && <DiagramTab vertical={vertical} resetSignal={resetSignal} run={lastRun} />}
               {tab === "how" && section === "provenance" && <ProvenanceTab key={vertical} story={story} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
+              {tab === "how" && section === "audit" && <AuditTab resetSignal={resetSignal} />}
               {tab === "setup" && section === "config" && <ConfigTab story={story} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
               {tab === "setup" && section === "gateway" && <GatewayTab key={vertical} story={story} mode={mode} realState={real.state} config={config} setConfig={setConfig} resetSignal={resetSignal} onStale={sync} />}
               {tab === "setup" && section === "claude-code" && <ClaudeCodeGuide />}

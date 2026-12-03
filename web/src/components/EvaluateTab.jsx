@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getJson, postJson } from "../api";
 import { visible } from "../safeText";
-import { AuditTable, ChannelNote, ClaimTag, AgentDialog, Findings, Hops, HOT_ANSWER, HOT_REQUEST, Json, Verdict } from "./Bits";
+import { ChannelNote, ClaimTag, AgentDialog, Findings, Hops, HOT_ANSWER, HOT_REQUEST, Json, Verdict } from "./Bits";
 import CursorWindow from "./CursorWindow";
 import ClaudeWindow from "./ClaudeWindow";
 import RunObs from "./RunObs";
@@ -11,7 +11,7 @@ import AgentColumn from "../agent-run/AgentColumn";
 import EvidenceColumn from "../agent-run/EvidenceColumn";
 import { useRevealedHops } from "../agent-run/useRevealedHops";
 import { nowOf } from "../agent-run/nowLine";
-import { decisionOf, demoHops, hookEventHops, outcomeWord, promptOf, replyOf, scenarioFor } from "../evidenceHops";
+import { calledGateway, decisionOf, demoHops, hookEventHops, promptOf, realDecisionOf, replyOf, scenarioFor, typedAction } from "../evidenceHops";
 
 // Everything shown here comes from the run's own answer (its mode, its state, its label): a later switch or settings change never relabels a finished decision.
 const evaluationTitle = (r) => {
@@ -59,22 +59,35 @@ export function ResultView({ r }) {
   );
 }
 
-const KINDS = [["prompt", "Prompt"], ["shell", "Shell command"], ["file_read", "File read (a path)"], ["mcp_call", "MCP call (server tool input)"], ["tool_result", "Tool result"]];
 
 // The four panels of the old Evaluate tab, now in the evidence column beside the agent: one shown at a time, all kept on the page (their ids and
 // their Form | JSON choice stay), then the raw hops and the run's record (rule 27). The words are the old panels' words.
-const PANELS = [["decision", "Decision"], ["request", "Hook request"], ["native", "Native answer"], ["developer", "What the developer sees"]];
-// The run's record (rule 27) needs the page's width, so the Agent tab shows it under the two columns (RunRecord).
-export function EvidencePanels({ r }) {
-  const [on, setOn] = useState("decision");
-  if (!r.installed) return <p className="panel" data-state="warn" data-testid="untouched">{visible(r.note)}</p>;
-  if (!r.covered) return <p className="panel" data-state="warn" data-testid="not-covered">{visible(r.note)}</p>;
+const PANELS = [["action", "Action"], ["decision", "Decision"], ["request", "Hook request"], ["native", "Native answer"], ["developer", "What the developer sees"], ["logs", "Logs"]];
+// Action is the action that ran (its lesson and its call, as the old action buttons showed them); Logs is the run's record (rule 27, the shared panel).
+// The choice of panel is the page's (panel / onPanel), so the next run opens on the same one.
+export function EvidencePanels({ r, kindLabel = {}, panel = null, onPanel = null }) {
+  const [own, setOwn] = useState("decision");
+  const on = panel ?? own;
+  const setOn = (v) => { setOwn(v); onPanel?.(v); };
+  const logs = <div className="ca-wide"><RunObs mode={r.mode} obs={r.obs} /></div>;
+  const action = <>
+    {r.lesson ? <p className="lesson" data-testid="lesson">{visible(r.lesson)} <span className="tag">{kindLabel[r.kind] || r.kind}</span></p> : <p className="muted" data-testid="lesson">An action you typed ({kindLabel[r.kind] || r.kind}), judged by this lab&apos;s own rules.</p>}
+    <Json value={r.call} label="the action" testId="action" hot={["command", "path", "text", "tool", "result"]} />
+  </>;
+  if (!r.installed || !r.covered) return (
+    <div className="stack">
+      <p className="panel" data-state="warn" data-testid={r.installed ? "not-covered" : "untouched"}>{visible(r.note)}</p>
+      <section className="panel" aria-label="The action">{action}</section>
+      {logs}
+    </div>
+  );
   return (
     <div className="stack" data-testid="result">
       {r.label && <p className="panel run-label" data-testid="decided-label">{visible(r.label)}</p>}
       <div className="seg" role="group" aria-label="What this decision shows" data-testid="evidence-panels">
         {PANELS.map(([id, label]) => <button key={id} type="button" aria-pressed={on === id} onClick={() => setOn(id)} data-testid={`panel-${id}`}>{label}</button>)}
       </div>
+      <section className="panel" aria-label="The action" hidden={on !== "action"}>{action}</section>
       <section className="panel" aria-label="The request the hook sends" hidden={on !== "request"}>
         <h3 className="panel__sub">1. What {r.agentName} writes to the hook</h3>
         <p className="muted">Identity and device come from the machine certificate. Here it is a MOCK subject: <code data-testid="cert">{visible(r.certSubject)}</code> (fingerprint {r.identity.fingerprint}).</p>
@@ -97,6 +110,7 @@ export function EvidencePanels({ r }) {
         <h3 className="panel__sub">4. What the developer sees in {r.agentName}</h3>
         <AgentDialog dialog={r.dialog} agentId={r.agent} />
       </section>
+      <div hidden={on !== "logs"}>{logs}</div>
       <Hops hops={r.hops} traceId={r.traceId} />
     </div>
   );
@@ -144,12 +158,10 @@ function Evidence({ live, hops, runKey, decision, real, cast, folded, onFold, le
 export default function EvaluateTab({ story, mode, realState = null, realReason = "", config, resetSignal, onRun = null, onStale = null, realProgram = false, onRealProgram = null }) {
   const [agent, setAgent] = useState(mode === "mock" ? "cursor" : story.agents[0].id);
   const [scenario, setScenario] = useState(story.scenarios[0].id);
-  const [custom, setCustom] = useState({ kind: "prompt", text: "" });
-  const [useCustom, setUseCustom] = useState(false);
+  const [useCustom, setUseCustom] = useState(false); // the run on screen is an action the visitor typed (Mock only)
   const [res, setRes] = useState(null);
   const [runKey, setRunKey] = useState(0);
   const [error, setError] = useState(null);
-  const [audit, setAudit] = useState([]);
   const [cursorError, setCursorError] = useState(null);
   const [claudeError, setClaudeError] = useState(null);
   const [claudeSource, setClaudeSource] = useState("scripted");
@@ -157,17 +169,16 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
   const [turns, setTurns] = useState([]);
   const [history, setHistory] = useState([]);
   const [folded, setFolded] = useState(readFold);
+  const [panel, setPanel] = useState("decision"); // which of the evidence panels is open: kept from one run to the next
   const controller = useRef(null);
   const seq = useRef(0);
   const turnSeq = useRef(0);
-  const pickRequest = useRef(null); // a pick from a window or the chat owns this selection change, its result and any error: the effect must not run it again
   const seenReset = useRef(resetSignal);
   const resetting = seenReset.current !== resetSignal;
   seenReset.current = resetSignal; // render-time gate: the newly keyed client must never receive the pre-Reset result, even for one passive-effect pass
   const real = mode === "real";
   const offline = real && realState === "offline";
   const customOn = useCustom && !real;
-  const sc = story.scenarios.find((s) => s.id === scenario);
   const busy = running;
   const a = story.agents.find((x) => x.id === agent) || story.agents[0];
   const win = windowOf({ realProgram, mode, agent });
@@ -187,7 +198,6 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
       if (mine !== seq.current || (ok && b.agent !== agentId)) return { status: "stale" };
       if (ok) {
         setRes(b); setRunKey((k) => k + 1); onRun?.(b);
-        getJson("/api/audit").then((j) => { if (mine === seq.current) setAudit(j.audit); }, () => {});
         return { status: "ok", body: b };
       }
       setRes(null); onRun?.(null);
@@ -213,7 +223,7 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
   const clearChat = () => { setTurns([]); setHistory([]); };
   useEffect(() => {
     ++seq.current; controller.current?.abort(); setRunning(false);
-    setAudit([]); setCursorError(null); setClaudeError(null); setRes(null); onRun?.(null); clearChat();
+    setCursorError(null); setClaudeError(null); setRes(null); onRun?.(null); clearChat();
   }, [resetSignal]);
   useEffect(() => () => { ++seq.current; controller.current?.abort(); }, []); // abandon an old-mode/vertical request on unmount
   // A switch of mode or of Real's state mid-run: the answer still on its way belongs to the old one, so it is dropped (declared before the effect below, which then runs afresh).
@@ -223,14 +233,9 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
     shownState.current = `${mode}|${realState}`;
     ++seq.current; controller.current?.abort(); setRunning(false); clearChat();
   }, [mode, realState]);
-  useEffect(() => {
-    if (pickRequest.current) { pickRequest.current = null; return; } // the pick owns this selection, its result and any error; the effect must not clear either
-    setRes(null); onRun?.(null);
-    if (!customOn && !realProgram) {
-      setClaudeError(null);
-      run(null, scenario, agent);
-    }
-  }, [mode, realState, agent, scenario, customOn, resetSignal, realProgram, run]);
+  // Nothing runs until the visitor picks or sends (review of #53, finding 1): opening the page, picking an agent, a switch of mode or Reset only clear
+  // what is on screen. In Real with your AI Gateway every run is a call to it, so none is ever made for the visitor.
+  useEffect(() => { setRes(null); onRun?.(null); setClaudeError(null); }, [mode, realState, agent, resetSignal, realProgram]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const chooseAgent = (id) => {
     if (realProgram) onRealProgram?.(false);
@@ -238,24 +243,11 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
     ++seq.current; controller.current?.abort(); setRes(null); setCursorError(null); setClaudeError(null); setRunning(false); clearChat(); setAgent(id);
   };
   const chooseReal = () => { if (realProgram) return; ++seq.current; controller.current?.abort(); setRes(null); setRunning(false); clearChat(); onRealProgram?.(true); };
-  const chooseScenario = (id) => {
-    if (scenario === id && !customOn) return;
-    ++seq.current; controller.current?.abort(); setRes(null); setCursorError(null); setClaudeError(null); setRunning(false); setUseCustom(false); setScenario(id);
-  };
-  // A pick from a window or the chat: select the action (the panels under the layout follow) and run it once, here.
-  const runPicked = (id) => {
-    if (scenario !== id || customOn) pickRequest.current = id; // only a real selection change needs one-shot effect suppression; an exact replay has no following effect
-    setScenario(id); setUseCustom(false);
-    return request(null, id, agent);
-  };
+  // A pick from a window or the chat: that action is the one on screen, run once, here.
+  const runPicked = (id) => { setScenario(id); setUseCustom(false); return request(null, id, agent); };
   const runCursor = (id) => (mode !== "mock" || agent !== "cursor" ? Promise.resolve(null) : runPicked(id).then((r) => (r.status === "ok" ? r.body : null)));
-  const runClaude = (id) => {
-    if (mode !== "mock" || agent !== "claude-code") return Promise.resolve(null);
-    if (scenario !== id || customOn) pickRequest.current = id;
-    chooseScenario(id);
-    return run(null, id, agent);
-  };
-  const judgeOwn = (c) => { setCustom(c); setUseCustom(true); if (!customOn) pickRequest.current = "custom"; return request(c, scenario, agent); };
+  const runClaude = (id) => (mode !== "mock" || agent !== "claude-code" ? Promise.resolve(null) : runPicked(id).then((r) => (r.status === "ok" ? r.body : null)));
+  const judgeOwn = (c) => { setUseCustom(true); return request(c, scenario, agent); };
 
   // The chat (criterion 21): the visitor's own words are the turn; the reply is read from the run. A turn whose run was replaced says so and shows nothing of it.
   const turnFor = (id, r) => setTurns((ts) => ts.map((t) => (t.id !== id ? t : r.status === "ok"
@@ -279,13 +271,14 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
       setTurns((ts) => [...ts, { id, you: typed, who: a.name, text: "In Real only the seven scripted actions run, and nothing you type is sent to an AI Gateway, so I sent nothing. Pick one of them below, or switch the header to Mock to have this lab's rules judge your own prompt." }]);
       return;
     }
-    send(typed, () => judgeOwn({ kind: "prompt", text: typed }));
+    send(typed, () => judgeOwn(typedAction(typed)));
   };
 
   const hops = useMemo(() => demoHops(res), [res]);
   const evKey = res ? `run-${runKey}` : `none-${runKey}`; // a cleared result is a run of its own (nothing), so no count of the old run stays on screen
   const live = useRevealedHops({ hops, runKey: evKey }); // here, above the chat and the evidence, so the chat's Now line follows the same reveal
-  const castOf = (agentName) => [agentName, ...(real ? ["Lab server", realState === "gateway" ? "AI Gateway" : "Lab rules"] : ["Hook", "Gateway", "Lab rules"])].map((id) => ({ id, label: id }));
+  // Who will appear, before the first run: every actor of a run in this state (with your AI Gateway, the lab's reading of its reply is one of them).
+  const castOf = (agentName) => [agentName, ...(real ? (realState === "gateway" ? ["Lab server", "AI Gateway", "Reply mapping"] : ["Lab server", "Lab rules"]) : ["Hook", "Gateway", "Lab rules"])].map((id) => ({ id, label: id }));
   const noHook = win === "claude" && NO_HOOK[claudeSource];
   const replace = noHook ? <div className="notice" data-tone="info" role="status" data-testid="no-hook-decision"><p className="notice__body">{NO_HOOK[claudeSource]}</p></div> : null;
   const lead = error ? <p className="field-error" role="alert" data-testid="eval-error">Could not run ({visible(error)}).</p> : null;
@@ -296,20 +289,20 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
   const firstOfKind = Object.keys(story.kindLabel).map((k) => story.scenarios.find((s) => s.kind === k)).filter(Boolean).slice(0, 3); // a short "Try one" list; All prompts has every action
 
   const evidence = (
-    <Evidence live={live} hops={hops} runKey={evKey} decision={replace ? null : d} real={real} cast={castOf(a.name)} folded={folded} onFold={fold} lead={lead} replace={replace} saveTurns={turns.slice(-1)}>
-      {!replace && res && <EvidencePanels r={res} />}
+    <Evidence live={live} hops={hops} runKey={evKey} decision={replace ? null : d} real={res ? calledGateway(res) : real && realState === "gateway"} cast={castOf(a.name)} folded={folded} onFold={fold} lead={lead} replace={replace} saveTurns={turns.slice(-1)}>
+      {!replace && res && <EvidencePanels r={res} kindLabel={story.kindLabel} panel={panel} onPanel={setPanel} />}
     </Evidence>
   );
   const left = win === "cursor" ? <div className="ca-agent" data-window="cursor"><CursorWindow key={resetSignal} scenarios={story.scenarios} result={!resetting && res?.agent === "cursor" ? res : null} runScenario={runCursor} host={story.cast.castHost} repo={story.cast.castRepo} resetSignal={resetSignal} running={busy} busy={busy} error={cursorError} /></div>
     : win === "claude" ? <div className="ca-agent" data-window="claude"><ClaudeWindow key={resetSignal} scenarios={story.scenarios} result={!resetting && res?.agent === "claude-code" ? res : null} runScenario={runClaude} running={busy} activeScenario={scenario} customOn={customOn} resetSignal={resetSignal} onSourceChange={setClaudeSource} />{claudeError && <p className="field-error" role="alert">Scripted run failed: {visible(claudeError.error)}. Pick the prompt again to retry.</p>}</div>
     : <AgentColumn key={`${agent}|${mode}|${resetSignal}`}
         agent={{ initials: initialsOf(a.name), name: a.name, actingFor: `${visible(story.cast.castAgentId)} · ${visible(story.cast.castBrand)}` }}
-        status={status} now={hops.length && !replace ? nowOf(live) : null}
-        starter={{ title: `${a.name}, with this lab's hook`, blurb: real ? `Pick one of the seven actions: ${a.name}'s hook event goes to ${offline ? "this lab's rules, offline" : "your AI Gateway"} and the evidence beside this chat draws every step. In Real nothing you type is sent.` : `Ask ${a.name} to do something, or pick a prompt. Each one goes through ${a.name}'s hook (simulated) and the evidence beside this chat draws every step.` }}
+        status={status} now={hops.length > 0 && !replace ? nowOf(live) : null}
+        starter={<Starter name={a.name} real={real} offline={offline} />}
         turns={turns} scrollKey={last ? `${last.id}:${last.working ? 1 : 0}` : ""}
         chips={{ label: "Try one", items: firstOfKind.map((s) => ({ id: s.id, text: s.title, onPick: () => say(s) })) }}
         picker={{ heading: "All prompts", label: "All prompts", groups: byKind }}
-        composer={{ kind: "chat", onSubmit: ask, running: busy, maxLength: 2000, history, inputId: "agent-composer", placeholder: real ? "Pick a prompt: in Real only the seven run" : `Ask ${a.name}, or pick a prompt` }} />;
+        composer={{ kind: "chat", onSubmit: ask, running: busy, maxLength: 2000, history, inputId: "agent-composer", placeholder: real ? "Pick a prompt: in Real only the seven run" : `Ask ${a.name}, or type run …, read …, mcp …` }} />;
 
   return (
     <div className="stack" data-testid="agent-tab">
@@ -324,54 +317,50 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
       </section>
       {realProgram
         ? <RealAgentTab key={story.vertical} story={story} mode={mode} realState={realState} realReason={realReason} config={config} resetSignal={resetSignal} onStale={onStale}
-            layout={({ left: l, right, below, hooks }) => <><RealLayout left={l} right={right} hooks={hooks} folded={folded} onFold={fold} realState={realState} />{below}</>} />
+            layout={({ left: l, right, logs, hooks, result, realState: runState }) => <RealLayout left={l} right={right} logs={logs} hooks={hooks} result={result} folded={folded} onFold={fold} realState={runState} />} />
         : <AgentRunLayout agent={left} evidence={evidence} />}
-      {!realProgram && (
-        <section className="panel" aria-label="Every action, and your own">
-          <h3 className="panel__sub">Every action, for any agent</h3>
-          <div className="seg" role="group" aria-label="Action">
-            {story.scenarios.map((s) => <button key={s.id} type="button" aria-pressed={!customOn && scenario === s.id} onClick={() => chooseScenario(s.id)} data-testid={`sc-${s.id}`}>{s.title}</button>)}
-          </div>
-          {!customOn && <p className="lesson" data-testid="lesson">{sc.lesson} <span className="tag">{story.kindLabel[sc.kind]}</span></p>}
-          {!customOn && <Json value={sc.call} label="the action" testId="action" hot={["command", "path", "text", "tool", "result"]} />}
-          <details open={customOn}>
-            <summary>Your own action {real ? "(not in Real)" : ""}</summary>
-            {real ? <p className="muted" data-testid="custom-not-real">What you type is judged in Mock only and is never sent to an AI Gateway. Switch the header to Mock to try an action of your own.</p> : (<>
-              <p className="muted" data-testid="custom-note">Not from the table: this lab&apos;s own rules judge what you type, in the server&apos;s own process. Nothing leaves this machine, and no agent runs.</p>
-              <form className="form" onSubmit={(e) => { e.preventDefault(); setUseCustom(true); run(custom, scenario, agent); }}>
-                <label>Kind of action
-                  <select value={custom.kind} onChange={(e) => setCustom({ ...custom, kind: e.target.value })} data-testid="custom-kind">{KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-                </label>
-                <label>Text (at most 2000 characters; shown as text, never run)
-                  <textarea rows={3} value={custom.text} maxLength={2000} onChange={(e) => setCustom({ ...custom, text: e.target.value })} data-testid="custom-text" />
-                </label>
-                <button type="submit" className="primary" data-testid="custom-run" disabled={!custom.text.trim()}>Judge with the lab&apos;s rules</button>
-              </form>
-            </>)}
-          </details>
-        </section>
-      )}
-      {!realProgram && res && !replace && <RunObs mode={res.mode} obs={res.obs} />}
-      {!realProgram && (
-        <section className="panel">
-          <AuditTable audit={audit} caption="Audit trail of this workspace: who ran what on which laptop (prompt text redacted)" />
-        </section>
-      )}
     </div>
   );
 }
 
 // The real Claude Code program: its controls and terminal on the left, its hook events drawn in the evidence column on the right, with the tab's own
-// panels (the hook events one by one, the decision, how it ended, the run's record and the audit trail) under the views.
-function RealLayout({ left, right, hooks, folded, onFold, realState }) {
+// panels (the hook events one by one, the decision, how it ended) and the run's record (Logs) under the views. The banner is the event that decided the
+// run (realDecisionOf) and the actors are named by the run's own state, never by the header's current one.
+function RealLayout({ left, right, logs, hooks, result, folded, onFold, realState }) {
   const hops = useMemo(() => hookEventHops(hooks, "Claude Code"), [hooks]);
-  const runKey = hooks.length ? "run" : "none"; // one run: new events carry on the reveal; a new run starts from no events
-  const live = useRevealedHops({ hops, runKey });
-  const lastEv = hooks[hooks.length - 1]?.response;
-  const decision = lastEv ? { outcome: outcomeWord(lastEv) || "RESULT", text: `${lastEv.reasonCode || ""}: decided by ${lastEv.decidedBy || lastEv.source || "the hook"}. Claude Code's native answer: ${lastEv.outcome?.native || "none"}.` } : null;
+  // The events arrive live from the program itself, so each one is drawn as it comes (the shared reveal only carries a run on past a hold, so a key per
+  // event count, shown at once, is what keeps every event on screen).
+  const runKey = `events-${hooks.length}`;
+  const live = useRevealedHops({ hops, runKey, animate: false });
+  const [on, setOn] = useState("run");
+  const decision = useMemo(() => realDecisionOf(hooks, result), [hooks, result]);
   const cast = ["Claude Code", "Hook", "Lab server", realState === "gateway" ? "AI Gateway" : "Lab rules"].map((id) => ({ id, label: id }));
   return (
     <AgentRunLayout agent={<div className="ca-agent stack" data-window="real">{left}</div>}
-      evidence={<Evidence live={live} hops={hops} runKey={runKey} decision={decision} real cast={cast} folded={folded} onFold={onFold} saveTurns={[]}>{right}</Evidence>} />
+      evidence={<Evidence live={live} hops={hops} runKey={runKey} decision={decision} real={realState === "gateway"} cast={cast} folded={folded} onFold={onFold} saveTurns={[]}>
+        <div className="seg" role="group" aria-label="What this run shows" data-testid="real-panels">
+          <button type="button" aria-pressed={on === "run"} onClick={() => setOn("run")} data-testid="panel-run">Hook events</button>
+          <button type="button" aria-pressed={on === "logs"} onClick={() => setOn("logs")} data-testid="panel-logs">Logs</button>
+        </div>
+        <div hidden={on !== "run"} className="stack">{right}</div>
+        <div hidden={on !== "logs"} className="ca-wide">{logs || <p className="muted">The run&apos;s record appears here when a run has ended.</p>}</div>
+      </Evidence>} />
+  );
+}
+
+// The greeting before the first turn, with what the type box does in this mode (it is what the old "Your own action" form did, in Mock).
+function Starter({ name, real, offline }) {
+  return (
+    <div className="starters" data-testid="starters">
+      <span className="avatar avatar--agent avatar--big" aria-hidden="true">{initialsOf(name)}</span>
+      <h2 className="starters__title"><span className="step-num" aria-hidden="true">1</span>{name}, with this lab&apos;s hook</h2>
+      {real ? <>
+        <p className="ev-muted">Pick one of the seven actions: {name}&apos;s hook event goes to {offline ? "this lab's rules, offline" : "your AI Gateway"} and the evidence beside this chat draws every step.</p>
+        <p className="ev-muted" data-testid="custom-not-real">What you type is judged in Mock only and is never sent to an AI Gateway. Switch the header to Mock to try an action of your own.</p>
+      </> : <>
+        <p className="ev-muted">Pick a prompt, or type your own. Each one goes through {name}&apos;s hook (simulated) and the evidence beside this chat draws every step.</p>
+        <p className="ev-muted" data-testid="custom-note">Not from the table: this lab&apos;s own rules judge what you type, in the server&apos;s own process. Nothing leaves this machine, and no agent runs. Type a prompt, or start with <code>run</code> for a shell command, <code>read</code> for a file path, <code>mcp</code> for an MCP call (server, tool, input) or <code>tool result:</code> for a tool&apos;s output.</p>
+      </>}
+    </div>
   );
 }

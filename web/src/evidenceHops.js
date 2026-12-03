@@ -8,27 +8,32 @@
 const ACTOR_NAME = { hook: "Hook", gateway: "Gateway", rules: "Lab rules", server: "Lab server", aiguard: "AI Gateway" };
 // The kinds are this lab's own (none is in the shared hop catalog, so the shared governance line claims nothing for them: a lab rule is not a Ping check).
 const KIND = { hook: "hook-event", gateway: "hook-post", rules: "rules-decision", aiguard: "gateway-call", agent: "native-answer", server: "hook-event" };
+// Only a run that called your AI Gateway is real. Mock reads a table and Real offline is this lab's own rules in its own process: both simulated.
+export const calledGateway = (r) => r?.mode === "real" && r?.realState === "gateway";
 
-export const actorFor = (id, agentName) => (id === "agent" ? agentName || "Agent" : ACTOR_NAME[id] || String(id));
+// With your AI Gateway, the 'rules' stage is not the lab's rules: it is the lab reading the gateway's reply for a verdict (evaluation.js, MAPPING).
+export const actorFor = (id, agentName, r = null) => (id === "agent" ? agentName || "Agent" : id === "rules" && calledGateway(r) ? "Reply mapping" : ACTOR_NAME[id] || String(id));
 
 // A hop's verdict is what that stage itself did: the stage that decided says deny (or error when nobody gave a verdict), the native answer says
-// deny when the agent was told to refuse; every other stage simply ran.
+// deny when the agent was told to refuse; every other stage simply ran. With your AI Gateway the gateway decided, so its step carries the deny and
+// the lab's mapping of its reply simply ran.
 function verdictOf(h, r) {
   const e = r.evaluation;
-  if (h.to === "rules" || (h.to === "gateway" && r.down)) return e?.noVerdict ? "error" : e?.decision === "deny" ? "deny" : "ok";
-  if (h.to === "aiguard") return e?.noVerdict ? "error" : "ok";
+  const decided = e?.noVerdict ? "error" : e?.decision === "deny" ? "deny" : "ok";
+  if (h.to === "aiguard") return decided;
+  if (h.to === "rules") return calledGateway(r) ? "ok" : decided;
+  if (h.to === "gateway" && r.down) return decided;
   if (h.to === "agent") return r.outcome?.native === "deny" ? "deny" : "ok";
   return "ok";
 }
 
-// One evaluate answer (POST /api/evaluate) as demo-hop/1. Mock hops are an illustration (the table was read), so they are mock; Real (offline or
-// with your AI Gateway) really ran in this lab's server, so it is source "real", which is never the same as "Ping checked it".
+// One evaluate answer (POST /api/evaluate) as demo-hop/1.
 export function demoHops(r) {
   if (!r || !Array.isArray(r.hops)) return [];
-  const real = r.mode === "real";
+  const real = calledGateway(r);
   return r.hops.map((h) => ({
     n: h.n, kind: KIND[h.to] || "hook-event", title: h.label, label: h.label,
-    from: actorFor(h.from, r.agentName), to: actorFor(h.to, r.agentName),
+    from: actorFor(h.from, r.agentName, r), to: actorFor(h.to, r.agentName, r),
     verdict: verdictOf(h, r), mock: !real, source: real ? "real" : "mock",
     traceparent: h.traceparent, request: h.request, response: h.response,
   }));
@@ -79,21 +84,61 @@ export function scenarioFor(text, scenarios) {
   return scenarios.find((s) => [promptOf(s), s.title, s.call?.text, s.call?.command].some((x) => x && plain(x) === t)) || null;
 }
 
-// The real Claude Code program (the Real agent terminal): each hook event it really wrote becomes the four stages it really went through. The hook
-// script runs, posts the event to the lab's per-run decision service on loopback, that service decides (this lab's rules offline, or the lab's server
-// asks your AI Gateway), and the hook prints the native answer the agent then acts on. Every hop here ran: source "real".
+// The real Claude Code program: each hook event it really wrote becomes the stages it really went through. The program and its hook really run, and the
+// hook really posts to the lab's per-run decision service on loopback (source "real"). Then: an event the lab does not evaluate is one step and nothing
+// is decided; offline, this lab's rules decide (simulated, like Mock); with your AI Gateway the lab's server calls it, and when it gives no verdict (or
+// no reply) that call is drawn as failed and the hook's failure policy is what answered. Last, the hook prints the native answer the agent acts on.
+const word = (r) => (r.noVerdict ? `no verdict: the hook's failure policy answered (${r.noVerdict})` : `decision: ${r.decision}`);
 export function hookEventHops(events = [], agentName = "Claude Code") {
   const hops = [];
-  const add = (from, to, kind, title, request, response, verdict = "ok") => hops.push({ n: hops.length + 1, kind, title, label: title, from, to, verdict, mock: false, source: "real", request, response });
+  const add = (from, to, kind, title, request, response, verdict = "ok", real = true) => hops.push({ n: hops.length + 1, kind, title, label: title, from, to, verdict, mock: !real, source: real ? "real" : "mock", request, response });
   for (const ev of events) {
     const r = ev?.response || {};
-    const gateway = r.source === "AI Gateway";
     const what = ev?.hookEvent ? `its ${ev.hookEvent} event${ev.tool ? ` for ${ev.tool}` : ""}` : "a hook event";
+    if (r.handled === false) {
+      add(agentName, "Hook", "hook-event", `${agentName} runs the lab's hook with ${what}: not an event the lab evaluates, so nothing was decided`, ev?.request ?? "(not kept for this event)", r.native ?? {});
+      continue;
+    }
     add(agentName, "Hook", "hook-event", `${agentName} runs the lab's hook with ${what}`, ev?.request ?? "(not kept for this event)", "(read by the hook)");
     add("Hook", "Lab server", "hook-post", "The hook sends the event to the lab's decision service on this machine", "(the event above, on loopback)", "(received)");
-    const decided = r.noVerdict ? `no decision: ${r.reasonCode || "no verdict"}\nfailure policy: ${r.noVerdict}` : `decision: ${r.decision}\nreason code: ${r.reasonCode}\ndecided by: ${r.decidedBy}`;
-    add("Lab server", gateway ? "AI Gateway" : "Lab rules", gateway ? "gateway-call" : "rules-decision", gateway ? "The lab's server asks your AI Gateway" : "This lab's rules decide, offline", gateway ? "(the event, as the lab's server sends it)" : "(in the lab's server)", decided, r.noVerdict ? "error" : r.decision === "deny" ? "deny" : "ok");
+    if (r.source === "lab failure policy") {
+      add("Lab server", "AI Gateway", "gateway-call", "The lab's server asks your AI Gateway: no verdict came back", "(the event, as the lab's server sends it)", r.decidedBy || "no verdict", "error");
+      add("Lab server", "Hook", "failure-policy", "No verdict, so the hook's failure policy answers", "(in the lab's server)", `${word(r)}\nreason code: ${r.reasonCode}`, r.decision === "deny" ? "deny" : "ok");
+    } else if (r.source === "AI Gateway") {
+      add("Lab server", "AI Gateway", "gateway-call", "The lab's server asks your AI Gateway", "(the event, as the lab's server sends it)", `${word(r)}\nreason code: ${r.reasonCode}\ndecided by: ${r.decidedBy}`, r.decision === "deny" ? "deny" : "ok");
+    } else {
+      add("Lab server", "Lab rules", "rules-decision", "This lab's rules decide, offline", "(in the lab's server)", `${word(r)}\nreason code: ${r.reasonCode}\ndecided by: ${r.decidedBy}`, r.decision === "deny" ? "deny" : "ok", false);
+    }
     add("Hook", agentName, "native-answer", "The hook prints the native answer the agent acts on", "(stdout of the hook)", r.native ?? null, r.outcome?.native === "deny" ? "deny" : "ok");
   }
   return hops;
+}
+
+// The banner beside the real terminal: the event that decided the run, by the same rule as the Real agent panels (RealAgentTab): the run's own deciding
+// event, else the first refusal, else the last event. Only a decision that was made is said to be "decided by" someone.
+export function realDecisionOf(hooks = [], result = null, agentName = "Claude Code") {
+  const ran = hooks.filter(Boolean);
+  const chosen = (result?.decision && ran.find((h) => h.hookEvent === result.decision.hookEvent)) || ran.find((h) => h.response?.handled !== false && h.response?.decision === "deny") || ran[ran.length - 1];
+  if (!chosen) return null;
+  const r = chosen.response || {};
+  if (r.handled === false) return { outcome: "NOT EVALUATED", text: `${chosen.hookEvent || "This hook event"} is not an event the lab evaluates, so nothing was decided.` };
+  const native = `${agentName}'s native answer: ${r.outcome?.native || "none"}.`;
+  if (r.noVerdict) return { outcome: outcomeWord(r), text: `${r.reasonCode}: no verdict came back, so the hook's failure policy answered. ${native}` };
+  return { outcome: outcomeWord(r), text: `${r.reasonCode}: decided by ${r.decidedBy}. ${native}` };
+}
+
+// Words typed into the chat (Mock only) as an action of your own: the first word names the kind, as the old "Your own action" form's kind list did.
+// "run <command>" or "$ <command>" is a shell command, "read <path>" a file read, "mcp <server> <tool> [input]" an MCP call, "tool result: <text>" a
+// tool result; anything else is a prompt.
+export function typedAction(text) {
+  const t = String(text || "").trim();
+  const m = /^(?:run\s+|\$\s+)([\s\S]+)$/i.exec(t);
+  if (m) return { kind: "shell", text: m[1].trim() };
+  const f = /^read\s+([\s\S]+)$/i.exec(t);
+  if (f) return { kind: "file_read", text: f[1].trim() };
+  const c = /^mcp\s+([\s\S]+)$/i.exec(t);
+  if (c) return { kind: "mcp_call", text: c[1].trim() };
+  const r = /^tool result:\s*([\s\S]+)$/i.exec(t);
+  if (r) return { kind: "tool_result", text: r[1].trim() };
+  return { kind: "prompt", text: t };
 }
