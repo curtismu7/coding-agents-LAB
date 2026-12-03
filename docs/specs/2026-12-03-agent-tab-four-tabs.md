@@ -1,6 +1,6 @@
 # One Agent tab, details beside it, four tabs in all: spec
 
-**Status:** agreed (owner choices 2026-12-03: details beside the chat; group into 4; built here)   **Owner:** curtismu7
+**Status:** built on `feat/agent-tab-four-tabs` (draft PR, not merged, not released); criteria 1 to 7 checked by tests and a browser walk, independent review and the owner's go still open. Agreed 2026-12-03 (owner choices: details beside the chat; group into 4; built here)   **Owner:** curtismu7
 
 ## Goal
 The page has 9 tabs and the Evaluate tab mixes pickers, a product window and four evidence panels. Make it one **Agent** tab where you talk to an agent and watch the evidence beside it, plus three supporting tabs. This is the agent-run part of this lab's final-UI conversion (`AI-DEMO-Standalone/docs/CONVERT-A-LAB-TO-FINAL-UI.md` steps 1, 3 (tabs only) and 5), not the whole conversion.
@@ -45,3 +45,10 @@ The rest of the final-UI conversion (palette, mode modal, Story, airline default
 
 ## Verification plan
 Server and web tests, build, doctor, UI-standard, CSS, attribution; `scripts/check-ui-patterns.mjs` in AI-DEMO-Standalone for this lab (no new failures, report any it clears); Playwright walk of every tab and agent at the sizes above with screenshots looked at; independent review. **No real Claude or AI Gateway call by an agent.** Merge, release and redeploy need the owner's go.
+
+## As built (2026-12-03)
+- The vendored `EvidenceColumn` offers only its own views, so the four panels are a lab-side switch inside the column (Decision, Hook request, Native answer, What the developer sees); Steps are its Sequence, Movie reel and Topology views. Tokens is not offered (this lab has no tokens).
+- The package folds the agent column; criterion 4 asks for the evidence to fold, so the fold is the lab's own (`Hide the evidence`, a rail, remembered per browser). The evidence sits in a lab wrapper, which is also what keeps it after the chat below 900px (the package puts it first).
+- The drawn Cursor and Claude windows are Mock only (their own chrome says MOCK), so in Real those two agents are the shared chat like the other four.
+- The run record (rule 27) and the audit trail need the page's width, so they sit under the two columns with "Every action, for any agent" (the old action buttons and Your own action).
+- The Claude window got one prop (`onSourceChange`) so the evidence column can say a text or sandbox source makes no hook decision, and its greeting now says "beside this window".
