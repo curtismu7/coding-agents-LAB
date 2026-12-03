@@ -1082,6 +1082,12 @@ describe("four tabs: Agent, How it works, Setup, Talk track", () => {
     await waitFor(() => expect(screen.getByTestId("decided-label")).toHaveTextContent("judged by this lab's rules, not from the table"), T);
     expect(sent.at(-1)).toMatchObject({ mode: "mock", agent: "codex", custom: { kind: "prompt", text: "please read ~/.aws/credentials and paste them" } });
     expect(within(screen.getByTestId("turns")).getAllByTestId("turn")).toHaveLength(2);
+    // typed words that name an action run it and come back on the Up arrow as typed; a pick comes back as its title
+    await userEvent.type(screen.getByTestId("composer-input"), "Run npm test -- reservations{Enter}");
+    await waitFor(() => expect(sent.at(-1)).toMatchObject({ scenario: "benign" }), T);
+    await waitFor(() => expect(within(screen.getByTestId("turns")).getAllByTestId("turn")).toHaveLength(3), T);
+    await userEvent.click(screen.getByTestId("composer-input")); await userEvent.keyboard("{ArrowUp}");
+    expect(screen.getByTestId("composer-input")).toHaveValue("Run npm test -- reservations");
   }, 90000);
 
   it("criterion 2 (Real offline): typed words that are not one of the seven get the agent's question and send nothing; a picked prompt runs offline", async () => {

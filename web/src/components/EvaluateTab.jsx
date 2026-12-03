@@ -266,7 +266,8 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
     setTurns((ts) => [...ts, { id, you, working: true }]);
     turnFor(id, await start());
   };
-  const say = (s, you = promptOf(s)) => { setHistory((h) => [...h, s.title]); return send(you, () => runPicked(s.id)); };
+  // A pick is remembered by its title (that is what the chips show, so "tried" works); typed words are remembered as typed, for the Up arrow.
+  const say = (s, typed = null) => { setHistory((h) => [...h, typed ?? s.title]); return send(typed ?? promptOf(s), () => runPicked(s.id)); };
   const ask = (text) => {
     const typed = String(text).trim();
     if (!typed) return;
@@ -282,7 +283,8 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
   };
 
   const hops = useMemo(() => demoHops(res), [res]);
-  const live = useRevealedHops({ hops, runKey }); // here, above the chat and the evidence, so the chat's Now line follows the same reveal
+  const evKey = res ? `run-${runKey}` : `none-${runKey}`; // a cleared result is a run of its own (nothing), so no count of the old run stays on screen
+  const live = useRevealedHops({ hops, runKey: evKey }); // here, above the chat and the evidence, so the chat's Now line follows the same reveal
   const castOf = (agentName) => [agentName, ...(real ? ["Lab server", realState === "gateway" ? "AI Gateway" : "Lab rules"] : ["Hook", "Gateway", "Lab rules"])].map((id) => ({ id, label: id }));
   const noHook = win === "claude" && NO_HOOK[claudeSource];
   const replace = noHook ? <div className="notice" data-tone="info" role="status" data-testid="no-hook-decision"><p className="notice__body">{NO_HOOK[claudeSource]}</p></div> : null;
@@ -294,7 +296,7 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
   const firstOfKind = Object.keys(story.kindLabel).map((k) => story.scenarios.find((s) => s.kind === k)).filter(Boolean).slice(0, 3); // a short "Try one" list; All prompts has every action
 
   const evidence = (
-    <Evidence live={live} hops={hops} runKey={runKey} decision={replace ? null : d} real={real} cast={castOf(a.name)} folded={folded} onFold={fold} lead={lead} replace={replace} saveTurns={turns.slice(-1)}>
+    <Evidence live={live} hops={hops} runKey={evKey} decision={replace ? null : d} real={real} cast={castOf(a.name)} folded={folded} onFold={fold} lead={lead} replace={replace} saveTurns={turns.slice(-1)}>
       {!replace && res && <EvidencePanels r={res} />}
     </Evidence>
   );
