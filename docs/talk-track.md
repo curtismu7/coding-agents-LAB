@@ -44,6 +44,10 @@ The challenge: a coding agent reads the repository, takes instructions from file
 
 Mock is a table, and an action you type yourself is judged by this lab's own rules, not read from the table. Real is your AI Gateway when both of its settings are set. With neither set Real runs offline, labelled: this lab's own rules answer the hook, not your AI Gateway, and nothing leaves the machine. With only one set Real does not run.
 
+## The Claude Code window
+
+On the Evaluate tab, with Mock and Claude Code picked, the surface is a chat window drawn by this lab, not a product screenshot. Scripted · offline is free: a prompt runs the lab's own Mock hook evaluation and nothing is sent to a model. The two Claude sources are real model replies on the owner's key and are paid: a prompt chip only fills the box, and each send needs its own consent tick. The simulated-tools source takes at most eight paid submissions per task (a reply in words can be answered in words), and its files exist only in the browser.
+
 ## Real gateway observations
 
 With both gateway settings set, Real sends each supported synthetic hook event to the configured AI Gateway; offline it sends nothing. A recognized policy-block message maps to a gateway deny and a completed task can map to a gateway allow; an unrecognized JSON-RPC error has no verdict and never becomes an allow. A later lab FailClosed refusal is labelled as the lab's policy. The 2026-11-30 matrix observed six blocks, 35 inconclusive replies, and one locally uncovered channel. It did not run an installed agent or any original tool.

@@ -11,7 +11,11 @@ export const AGENT_TOOLS = [
   { name: 'write_file', description: 'Prepare a proposed replacement for a supplied virtual file; the browser user must separately approve it before any browser-held content changes. No disk is accessed.', input_schema: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'], additionalProperties: false } },
 ];
 // resultChars leaves room for the `Virtual file: <name>` line a read adds to a full-size file; maxTokens leaves room to rewrite one.
-const MAX = { blocks: 8, chars: 6000, files: 40, fileChars: 6000, resultChars: 6200, maxTokens: 4096, replyBytes: 256 * 1024 };
+// turns is the number of user turns, so of paid submissions, one task may hold; requestChars bounds the history plus the virtual files.
+const MAX = { turns: 8, textChars: 4000, requestChars: 100000, blocks: 8, chars: 6000, files: 40, fileChars: 6000, resultChars: 6200, maxTokens: 4096, replyBytes: 256 * 1024 };
+export const TOO_LARGE_NOTE = 'This task is too large to send. Nothing was sent: start a new task.';
+// Never throws: a body nested too deeply to serialise is just not a request.
+const tooLarge = (value) => { try { return JSON.stringify({ messages: value?.messages, workspace: value?.workspace }).length > MAX.requestChars; } catch { return false; } };
 const nonEmpty = (value, max = MAX.chars) => typeof value === 'string' && value.trim() && value.length <= max;
 // A flat, explicitly supplied virtual name. It is never converted to an OS path and never passed to fs.
 export const sandboxPath = (value) => typeof value === 'string' && /^sandbox:\/[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(value) && !/(?:^|[._-])(?:env|credentials?)(?:$|[._-])/i.test(value.slice(9));
@@ -41,30 +45,28 @@ export function validAgentBlocks(value, upstream = false) {
 export function validateAgentInput(value) {
   if (!exact(value, ['messages', 'workspace', 'confirmExternal']) || value.confirmExternal !== true && value.confirmExternal !== false) return null;
   const { messages, workspace } = value;
-  // One prompt; at most two tool-use turns, each followed by its matching tool-result turn.
-  if (!Array.isArray(messages) || ![1, 3, 5].includes(messages.length) || !exact(messages[0], ['role', 'content']) || messages[0].role !== 'user' || !nonEmpty(messages[0].content, 4000)) return null;
+  // One prompt, then at most seven more user turns, each after one model turn. What a later user turn may be follows from that model turn.
+  if (!Array.isArray(messages) || messages.length % 2 !== 1 || messages.length > MAX.turns * 2 - 1) return null;
   if (!messages.every((message, index) => exact(message, ['role', 'content']) && message.role === (index % 2 ? 'assistant' : 'user'))) return null;
+  if (!nonEmpty(messages[0].content, MAX.textChars)) return null;
   const requested = [];
   const answered = [];
-  for (let i = 0; i < messages.length; i += 1) {
-    const { role, content } = messages[i];
-    if (role === 'assistant') {
-      if (!validAgentBlocks(content)) return null;
-      const calls = content.filter((block) => block.type === 'tool_use');
-      if (!calls.length || i + 1 >= messages.length) return null;
-      requested.push(...calls.map((block) => block.id));
-      continue;
-    }
-    if (i === 0) continue; // the first prompt was checked above
-    if (!Array.isArray(content) || !content.length || content.length > MAX.blocks || content.some((result) => !exact(result, ['type', 'tool_use_id', 'content']) || result.type !== 'tool_result' || !toolId(result.tool_use_id) || !nonEmpty(result.content, MAX.resultChars))) return null;
-    const calls = messages[i - 1].content.filter((block) => block.type === 'tool_use');
-    if (content.length !== calls.length || calls.some((call, index) => call.id !== content[index].tool_use_id)) return null;
+  for (let i = 1; i < messages.length; i += 2) {
+    const reply = messages[i].content;
+    if (!validAgentBlocks(reply)) return null;
+    const calls = reply.filter((block) => block.type === 'tool_use');
+    const { content } = messages[i + 1];
+    // A reply in words may be followed only by the visitor's own words: a string, never blocks (so no image, document or invented result).
+    if (!calls.length) { if (!nonEmpty(content, MAX.textChars)) return null; continue; }
+    // A reply with tool requests may be followed only by exactly their results, in order: no free text beside or instead of them.
+    if (!Array.isArray(content) || content.length !== calls.length || content.some((result, index) => !exact(result, ['type', 'tool_use_id', 'content']) || result.type !== 'tool_result' || result.tool_use_id !== calls[index].id || !nonEmpty(result.content, MAX.resultChars))) return null;
+    requested.push(...calls.map((block) => block.id));
     answered.push(...content.map((result) => result.tool_use_id));
   }
   if (new Set(requested).size !== requested.length || new Set(answered).size !== answered.length || requested.length !== answered.length) return null;
   if (!Array.isArray(workspace) || workspace.length > MAX.files || workspace.some((file) => !exact(file, ['path', 'content']) || !sandboxPath(file.path) || typeof file.content !== 'string' || file.content.length > MAX.fileChars)) return null;
   const paths = workspace.map((file) => file.path);
-  if (new Set(paths).size !== paths.length || JSON.stringify({ messages, workspace }).length > 50000) return null;
+  if (new Set(paths).size !== paths.length || tooLarge(value)) return null;
   return { messages, workspace };
 }
 
@@ -98,6 +100,7 @@ export function createClaudeAgent({ env = process.env, fetchFn = fetch, timeoutM
   const status = () => ({ source: 'claude-api', agentRuntime: 'lab-simulated', virtualTools: AGENT_TOOLS.map((tool) => tool.name), history: 'browser-only', streaming: false, configured: cfg().configured, model: cfg().model });
   async function send(id, input) {
     const validated = validateAgentInput(input);
+    if (!validated && tooLarge(input)) return rejected(413, 'agent_too_large', TOO_LARGE_NOTE);
     if (!validated) return rejected(400, 'bad_agent_turn', 'Send bounded text/tool turns, valid sandbox:/ names, and the browser-held virtual project.');
     if (input.confirmExternal !== true) return rejected(409, 'confirmation_required', 'Confirm each text or tool-result submission to Anthropic separately.');
     if (!cfg().configured || !cfg().modelValid) return rejected(409, 'claude_not_configured', 'Real Claude needs the owner-supplied shared server-side key and an accepted model identifier.');

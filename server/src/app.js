@@ -37,7 +37,7 @@ import { REAL_SCENARIO_IDS } from './realAgent/scenarios.js';
 import { SESSION_ID, SIZE_LIMITS, createTerminalManager, inDocker } from './realAgent/terminalSession.js';
 import { boundedWait } from './realAgent/wait.js';
 import { createClaudeChat } from './claudeChat.js';
-import { createClaudeAgent } from './claudeAgent.js';
+import { createClaudeAgent, TOO_LARGE_NOTE } from './claudeAgent.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST = process.env.WEB_DIST || path.resolve(HERE, '../../web/dist');
@@ -107,7 +107,7 @@ export function createApp({ source = defaultMode(), retired = retiredMode(proces
   const api = express.Router();
   // A hook event can carry a long tool result; the hook trims every field to its head and tail (trim.js) and the gateway scans the first
   // and last 4000 characters of a field. Everything else is small.
-  api.use((req, res, next) => express.json({ limit: req.path === '/hook' ? '256kb' : req.path === '/claude-agent' ? '64kb' : '16kb' })(req, res, next));
+  api.use((req, res, next) => express.json({ limit: req.path === '/hook' ? '256kb' : req.path === '/claude-agent' ? '128kb' : '16kb' })(req, res, next));
   api.use((req, res, next) => {
     if (!DECIDING_ROUTES.has(req.path.replace(/\/+$/, '').toLowerCase()) || !asksForDecider(req)) return next();
     runLog.turnedAway('no_decider_choice');
@@ -373,10 +373,12 @@ export function createApp({ source = defaultMode(), retired = retiredMode(proces
   // whitelist, the code is fixed, err.message and err.stack are never sent or logged.
   app.use((_req, res) => fail(res, 404, 'not_found'));
   // eslint-disable-next-line no-unused-vars
-  app.use((err, _req, res, _next) => {
+  app.use((err, req, res, _next) => {
     const status = [400, 413, 415].includes(err?.status) ? err.status : 500;
     const code = { 400: 'bad_request', 413: 'too_large', 415: 'unsupported_charset', 500: 'internal' }[status];
     if (res.headersSent) return res.end();
+    // A Claude tool task over the body limit gets the same advice as one over the character limit: a fixed line, nothing echoed.
+    if (status === 413 && req.path.toLowerCase().replace(/\/+$/, '') === '/api/claude-agent') return res.status(413).json({ error: code, message: TOO_LARGE_NOTE });
     return fail(res, status, code);
   });
   return app;

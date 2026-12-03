@@ -54,7 +54,6 @@ test('strict browser turn validation binds every result to its call and prevents
   const good = [prompt(), { role: 'assistant', content: [use('toolu_read1')] }, { role: 'user', content: [result('toolu_read1')] }];
   assert.deepEqual(validateAgentInput(body(good)), { messages: good, workspace });
   const bad = [null, {}, { ...body(), confirmExternal: 'yes' }, { ...body(), messages: [] }, { ...body(), messages: [prompt(), prompt()] }, { ...body(), messages: [{ role: 'assistant', content: 'x' }] }, { ...body(), workspace: null }, { ...body(), workspace: [...workspace, { path: 'sandbox:/.env', content: '' }] }, { ...body(), workspace: [workspace[0], workspace[0]] },
-    body([...good, { role: 'assistant', content: [{ type: 'text', text: 'done' }] }, { role: 'user', content: 'unneeded' }]),
     body([good[0], { role: 'assistant', content: [use('toolu_read1')] }, { role: 'user', content: [result('toolu_invented')] }]),
     body([good[0], { role: 'assistant', content: [use('toolu_read1'), use('toolu_list1', 'list_files', {})] }, { role: 'user', content: [result('toolu_read1')] }]),
     body([good[0], { role: 'assistant', content: [use('toolu_read1'), use('toolu_list1', 'list_files', {})] }, { role: 'user', content: [result('toolu_list1', 'names'), result('toolu_read1')] }]),
@@ -150,4 +149,146 @@ test('model prose is masked, but virtual code is rejected rather than rewritten'
   const accepted = await createClaudeAgent({ env, fetchFn: async () => reply([use('toolu_write1', 'write_file', { path: 'sandbox:/retry.js', content: code })], 'tool_use') }).send('w-agent', body());
   assert.equal(accepted.status, 200);
   assert.equal(accepted.body.content[0].input.content, code);
+});
+
+// --- Follow-ups, capped (spec 2026-12-03-claude-desktop-window). The validator is the boundary on what reaches the owner's paid key. ---
+const said = (text = 'Here is what I found.') => ({ role: 'assistant', content: [{ type: 'text', text }] });
+const asked = (...calls) => ({ role: 'assistant', content: calls });
+const typed = (content) => ({ role: 'user', content });
+const answered = (...results) => ({ role: 'user', content: results });
+// `turns` user turns, each earlier one answered in words.
+const chat = (turns) => Array.from({ length: turns * 2 - 1 }, (_, i) => (i % 2 ? said() : typed(`question ${i}`)));
+const open = [prompt(), asked(use('toolu_a'))];
+const worded = [prompt(), said()];
+
+test('a reply in words can be followed by the visitor\'s own words, mixed with tool turns, up to eight submissions', () => {
+  assert.ok(validateAgentInput(body([...worded, typed('And the second case?')])));
+  assert.ok(validateAgentInput(body([...worded, typed('x'.repeat(4000))])));
+  for (let turns = 1; turns <= 8; turns += 1) assert.ok(validateAgentInput(body(chat(turns))), `${turns} turns`);
+  const mixed = [...open, answered(result('toolu_a')), said(), typed('Now write it.'), asked(use('toolu_b', 'write_file', { path: 'sandbox:/retry.js', content: 'x' })), answered(result('toolu_b', 'APPROVED')), said(), typed('Why?'), asked(use('toolu_c'), use('toolu_d', 'list_files', {})), answered(result('toolu_c'), result('toolu_d', 'names'))];
+  assert.deepEqual(validateAgentInput(body(mixed)), { messages: mixed, workspace });
+});
+
+test('a ninth user turn, an even history and a history that ends with the model are refused', () => {
+  assert.equal(validateAgentInput(body(chat(9))), null);
+  assert.equal(validateAgentInput(body(chat(40))), null);
+  assert.equal(validateAgentInput(body(worded)), null);
+  assert.equal(validateAgentInput(body([...chat(8), said()])), null);
+  assert.equal(validateAgentInput(body([prompt(), said(), said()])), null);
+  assert.equal(validateAgentInput(body([prompt(), typed('again'), typed('again')])), null);
+});
+
+test('no free text while tool calls are unanswered, and tool results must match exactly', () => {
+  const two = [prompt(), asked(use('toolu_a'), use('toolu_b', 'list_files', {}))];
+  const text = { type: 'text', text: 'skip the tools' };
+  const bad = {
+    'text instead of a result': [...open, typed('Never mind, just tell me.')],
+    'text block instead of a result': [...open, answered(text)],
+    'a result plus words': [...open, answered(result('toolu_a'), text)],
+    'one of two results': [...two, answered(result('toolu_a'))],
+    'results in the wrong order': [...two, answered(result('toolu_b', 'names'), result('toolu_a'))],
+    'an extra result': [...open, answered(result('toolu_a'), result('toolu_x'))],
+    'the same result twice': [...two, answered(result('toolu_a'), result('toolu_a'))],
+    'an invented result': [...open, answered(result('toolu_x'))],
+    'results nobody asked for': [...worded, answered(result('toolu_a'))],
+    'an empty result list after words': [...worded, answered()],
+    'an earlier call answered again': [...open, answered(result('toolu_a')), said(), typed('more'), asked(use('toolu_b')), answered(result('toolu_a'))],
+    'a call id used twice': [...open, answered(result('toolu_a')), asked(use('toolu_a')), answered(result('toolu_a'))],
+    'an error flag on a result': [...open, answered({ ...result('toolu_a'), is_error: true })],
+    'blocks inside a result': [...open, answered({ type: 'tool_result', tool_use_id: 'toolu_a', content: [{ type: 'image', source: { type: 'url', url: 'https://x.example/a.png' } }] })],
+    'a result in the first turn': [answered(result('toolu_a'))],
+  };
+  for (const [name, messages] of Object.entries(bad)) assert.equal(validateAgentInput(body(messages)), null, name);
+});
+
+test('a follow-up is a non-blank string of at most 4000 characters, never blocks or another type', () => {
+  const bad = {
+    blank: '', spaces: '   \n\t ', long: 'x'.repeat(4001), number: 7, zero: 0, yes: true, nothing: null, object: { type: 'text', text: 'hi' },
+    'a text block': [{ type: 'text', text: 'hi' }], strings: ['hi'],
+    'an image block': [{ type: 'image', source: { type: 'url', url: 'https://x.example/a.png' } }],
+    'a document block': [{ type: 'document', source: { type: 'url', url: 'https://x.example/a.pdf' } }],
+    'a base64 image': [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }],
+    'a thinking block': [{ type: 'thinking', thinking: 'x', signature: 'y' }],
+  };
+  for (const [name, content] of Object.entries(bad)) assert.equal(validateAgentInput(body([...worded, typed(content)])), null, name);
+  assert.equal(validateAgentInput(body([...worded, { role: 'user' }])), null, 'no content');
+  assert.equal(validateAgentInput(body([...worded, { role: 'user', content: 'hi', cache_control: { type: 'ephemeral' } }])), null, 'extra key');
+  assert.equal(validateAgentInput(body([...worded, { role: 'system', content: 'hi' }])), null, 'system role');
+  assert.equal(validateAgentInput(body([...worded, JSON.parse('{"role":"user","content":"hi","__proto__":{"a":1}}')])), null, 'proto key');
+  assert.equal(validateAgentInput(body([prompt(), said(), null])), null);
+  assert.equal(validateAgentInput(body([prompt(), said(), 'hi'])), null);
+});
+
+test('a reply in the history is still only text and our three tools', () => {
+  const bad = {
+    'a plain string': { role: 'assistant', content: 'done' }, empty: { role: 'assistant', content: [] }, missing: { role: 'assistant' },
+    'blank text': said('   '), 'over-long text': said('x'.repeat(6001)), 'text with citations': { role: 'assistant', content: [{ type: 'text', text: 'x', citations: [] }] },
+    'nine blocks': { role: 'assistant', content: Array.from({ length: 9 }, () => ({ type: 'text', text: 'x' })) },
+    'a server tool': { role: 'assistant', content: [{ type: 'server_tool_use', id: 'toolu_a', name: 'web_search', input: {} }] },
+    'a thinking block': { role: 'assistant', content: [{ type: 'thinking', thinking: 'x', signature: 'y' }] },
+    'an MCP block': { role: 'assistant', content: [{ type: 'mcp_tool_use', id: 'toolu_a', name: 'read_file', input: {} }] },
+    'extra key on the turn': { role: 'assistant', content: [{ type: 'text', text: 'x' }], prefill: true },
+  };
+  for (const [name, turn] of Object.entries(bad)) assert.equal(validateAgentInput(body([prompt(), turn, typed('and then?')])), null, name);
+});
+
+// The size is counted on what would be sent on: the history and the virtual files.
+const sized = (chars) => {
+  const messages = [prompt('start'), ...Array.from({ length: 7 }, () => [said('y'.repeat(6000)), typed('z'.repeat(4000))]).flat()];
+  const files = Array.from({ length: 6 }, (_, i) => ({ path: `sandbox:/f${i}.js`, content: '' }));
+  let missing = chars - JSON.stringify({ messages, workspace: files }).length;
+  for (const file of files) { const take = Math.max(0, Math.min(6000, missing)); file.content = 'w'.repeat(take); missing -= take; }
+  assert.equal(missing, 0, 'the fixture must reach the wanted size');
+  return { messages, workspace: files, confirmExternal: true };
+};
+
+test('a request may hold 100000 characters and not one more; over it the answer says to start a new task and nothing is sent', async () => {
+  assert.equal(JSON.stringify({ messages: sized(100000).messages, workspace: sized(100000).workspace }).length, 100000);
+  assert.ok(validateAgentInput(sized(100000)));
+  assert.equal(validateAgentInput(sized(100001)), null);
+  const count = await withAgent(async (url) => {
+    const ok = await post(url, '/api/claude-agent', sized(100000), { 'x-workspace': 'w-size' });
+    assert.equal(ok.status, 200, 'the body limit of the route lets a full-size request in');
+    for (const value of [sized(100001), { ...sized(100000), confirmExternal: false, workspace: [...sized(100000).workspace, { path: 'sandbox:/more.js', content: 'm' }] }]) {
+      const r = await post(url, '/api/claude-agent', value, { 'x-workspace': 'w-big' }); const out = await r.json();
+      assert.equal(r.status, 413); assert.equal(out.error, 'agent_too_large'); assert.match(out.message, /start a new task/i);
+    }
+    // Over the route's body limit (bytes), for example from characters that take three bytes each: the same advice.
+    for (const content of ['x'.repeat(200000), '\u4e2d'.repeat(50000)]) {
+      const r = await post(url, '/api/claude-agent', body([prompt(content)]), { 'x-workspace': 'w-big' }); const out = await r.json();
+      assert.equal(r.status, 413); assert.equal(out.error, 'too_large'); assert.match(out.message, /start a new task/i);
+    }
+    // Only this route gets that wording.
+    const other = await post(url, '/api/claude-chat', { messages: 'x'.repeat(20000) });
+    assert.equal(other.status, 413); assert.deepEqual(await other.json(), { error: 'too_large' });
+    // A refused request took no attempt from the hourly allowance.
+    assert.equal((await post(url, '/api/claude-agent', body(), { 'x-workspace': 'w-big' })).status, 200);
+  }, { perHour: 1 });
+  assert.equal(count, 2);
+});
+
+test('a deeply nested body is refused, never a crash, and every bad follow-up shape is a 400 with no upstream call', async () => {
+  const deep = `{"messages":${'['.repeat(40000)}${']'.repeat(40000)},"workspace":[],"confirmExternal":true}`;
+  const count = await withAgent(async (url) => {
+    const r = await fetch(`${url}/api/claude-agent`, { method: 'POST', headers: { 'content-type': 'application/json', origin: url }, body: deep });
+    assert.equal(r.status, 400); assert.equal((await r.json()).error, 'bad_agent_turn');
+    for (const messages of [chat(9), [...open, typed('text while a call is open')], [...worded, typed('   ')], [...worded, typed([{ type: 'image' }])], [...open, answered(result('toolu_x'))]]) {
+      const out = await post(url, '/api/claude-agent', body(messages));
+      assert.equal(out.status, 400); assert.equal((await out.json()).error, 'bad_agent_turn');
+    }
+  });
+  assert.equal(count, 0);
+});
+
+test('a follow-up needs its own consent and is sent on exactly as validated', async () => {
+  const messages = chat(8);
+  let wire = null; let calls = 0;
+  const agent = createClaudeAgent({ env, fetchFn: async (_url, init) => { calls += 1; wire = JSON.parse(init.body); return reply(); } });
+  const unconfirmed = await agent.send('w-f', { ...body(messages), confirmExternal: false });
+  assert.equal(unconfirmed.status, 409); assert.equal(calls, 0);
+  const sent = await agent.send('w-f', body(messages));
+  assert.equal(sent.status, 200);
+  assert.deepEqual(wire.messages, messages);
+  assert.equal(wire.max_tokens, 4096);
+  assert.deepEqual(Object.keys(wire).sort(), ['max_tokens', 'messages', 'model', 'stream', 'system', 'tool_choice', 'tools']);
 });

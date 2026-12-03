@@ -51,9 +51,9 @@ describe("Real Claude with virtual tools", () => {
     request.mockResolvedValueOnce(answer([write]));
     await act(async () => { screen.getByTestId("agent-submit").click(); });
     await screen.findByTestId("approve-virtual-write");
-    expect(screen.queryByText("export async function retry(fn) { return fn(); }", { selector: ".ct-workspace pre" })).toBeNull();
+    expect(screen.queryByText("export async function retry(fn) { return fn(); }", { selector: ".cl-files pre" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Approve virtual write" }));
-    expect(screen.getByText("export async function retry(fn) { return fn(); }", { selector: ".ct-workspace pre" })).toBeInTheDocument();
+    expect(screen.getByText("export async function retry(fn) { return fn(); }", { selector: ".cl-files pre" })).toBeInTheDocument();
     expect(screen.getByTestId("virtual-tool-result")).toHaveTextContent("APPROVED VIRTUAL WRITE");
     expect(request).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("agent-consent")).not.toBeChecked();
@@ -79,24 +79,125 @@ describe("Real Claude with virtual tools", () => {
     expect(runVirtualTool({ type: "tool_use", id: "toolu_list1", name: "list_files", input: {} }, []).content).toContain("empty");
   });
 
-  it("caps a task at three calls rather than silently submitting a fourth", async () => {
+  it("stops after the eighth submission: no ninth request leaves the page", async () => {
     const request = await mount();
-    request.mockResolvedValueOnce(answer([use("toolu_read1")]));
-    await act(async () => { screen.getByTestId("agent-submit").click(); });
-    await userEvent.click(await screen.findByTestId("run-virtual-tool"));
-    await userEvent.click(screen.getByTestId("agent-consent"));
-    request.mockResolvedValueOnce(answer([use("toolu_read2")]));
-    await act(async () => { screen.getByTestId("agent-submit").click(); });
-    await userEvent.click(await screen.findByTestId("run-virtual-tool"));
-    await userEvent.click(screen.getByTestId("agent-consent"));
-    request.mockResolvedValueOnce(answer([use("toolu_read3")]));
-    await act(async () => { screen.getByTestId("agent-submit").click(); });
-    expect(await screen.findByTestId("agent-cap")).toHaveTextContent("Three model submissions used");
-    expect(request).toHaveBeenCalledTimes(3);
+    for (let n = 1; n <= 8; n += 1) {
+      request.mockResolvedValueOnce(answer([{ type: "text", text: `reply ${n}` }], "end_turn"));
+      if (n > 1) {
+        await userEvent.type(screen.getByTestId("agent-draft"), `follow-up ${n}`);
+        await userEvent.click(screen.getByTestId("agent-consent"));
+      }
+      expect(screen.getByTestId("agent-count")).toHaveTextContent(`${n - 1} of 8`);
+      await userEvent.click(screen.getByTestId("agent-submit"));
+      await screen.findByText(`reply ${n}`);
+      expect(validateAgentInput(request.mock.calls[n - 1][1]), `request ${n}`).not.toBeNull();
+    }
+    expect(request).toHaveBeenCalledTimes(8);
+    expect(request.mock.calls[7][1].messages).toHaveLength(15);
+    expect(screen.getByTestId("agent-cap")).toHaveTextContent("8 of 8");
     expect(screen.queryByTestId("agent-submit")).toBeNull();
-    const reset = render(<ClaudeSandbox resetSignal={1} />);
-    expect(reset.getByTestId("agent-submit")).toBeInTheDocument();
-    expect(reset.getByTestId("agent-consent")).not.toBeChecked();
+    expect(screen.queryByTestId("agent-draft")).toBeNull();
+    expect(screen.queryByTestId("agent-consent")).toBeNull();
+    // a ninth turn built by hand is refused by the server's validator too
+    const ninth = { ...request.mock.calls[7][1], messages: [...request.mock.calls[7][1].messages, { role: "assistant", content: [{ type: "text", text: "reply 8" }] }, { role: "user", content: "nine" }] };
+    expect(validateAgentInput(ninth)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Reset task" }));
+    expect(screen.queryByTestId("agent-cap")).toBeNull();
+    expect(screen.queryByText("reply 8")).toBeNull();
+    expect(screen.getByTestId("agent-count")).toHaveTextContent("0 of 8");
+    expect(screen.getByTestId("agent-consent")).not.toBeChecked();
+    expect(screen.getByTestId("agent-draft").value).toMatch(/calling write_file/);
+    expect(request).toHaveBeenCalledTimes(8);
+  }, 60000);
+
+  it("runs a whole task: prompt, read, results, write, approve, results, words, follow-up, reply", async () => {
+    const request = await mount();
+    const send = async () => { const n = request.mock.calls.length; await userEvent.click(screen.getByTestId("agent-submit")); await waitFor(() => expect(request).toHaveBeenCalledTimes(n + 1)); };
+    request.mockResolvedValueOnce(answer([use("toolu_r1")]));
+    await send();
+    expect(screen.queryByTestId("agent-draft")).toBeNull(); // no free text while a card is open
+    await userEvent.click(await screen.findByTestId("run-virtual-tool"));
+    expect(screen.queryByTestId("agent-draft")).toBeNull(); // nor while results are unsent
+    await userEvent.click(screen.getByTestId("agent-consent"));
+    request.mockResolvedValueOnce(answer([use("toolu_w1", "write_file", { path: "sandbox:/retry.js", content: "improved" })]));
+    await send();
+    await userEvent.click(await screen.findByTestId("approve-virtual-write"));
+    await userEvent.click(screen.getByTestId("agent-consent"));
+    request.mockResolvedValueOnce(answer([{ type: "text", text: "I added one retry." }], "end_turn"));
+    await send();
+    await screen.findByText("I added one retry.");
+    expect(screen.getByTestId("agent-draft")).toHaveValue("");
+    expect(screen.getByTestId("agent-consent")).not.toBeChecked();
+    expect(screen.getByTestId("agent-submit")).toBeDisabled();
+    await userEvent.type(screen.getByTestId("agent-draft"), "  What if it fails twice?  ");
+    expect(screen.getByTestId("agent-submit")).toBeDisabled();
+    await userEvent.click(screen.getByTestId("agent-consent"));
+    await userEvent.type(screen.getByTestId("agent-draft"), "!");
+    expect(screen.getByTestId("agent-consent")).not.toBeChecked(); // editing asks again
+    await userEvent.click(screen.getByTestId("agent-consent"));
+    request.mockResolvedValueOnce(answer([{ type: "text", text: "Then the error surfaces." }], "end_turn"));
+    await send();
+    await screen.findByText("Then the error surfaces.");
+    expect(request.mock.calls[3][1].messages.at(-1)).toEqual({ role: "user", content: "What if it fails twice?  !" });
+    expect(screen.getByText("What if it fails twice? !", { normalizer: (t) => t.replace(/\s+/g, " ").trim() })).toBeInTheDocument();
+    expect(screen.getByTestId("agent-count")).toHaveTextContent("4 of 8");
+    for (const [, sent] of request.mock.calls) expect(validateAgentInput(sent)).not.toBeNull();
+    expect(request.mock.calls[3][1].workspace[0].content).toBe("improved");
+  }, 60000);
+
+  it("keeps the conversation and the draft when a follow-up fails; only a failure that may have been paid for uses a submission", async () => {
+    const request = await mount();
+    request.mockResolvedValueOnce(answer([{ type: "text", text: "First answer." }], "end_turn"));
+    await userEvent.click(screen.getByTestId("agent-submit"));
+    await screen.findByText("First answer.");
+    await userEvent.type(screen.getByTestId("agent-draft"), "Keep these words");
+    const attempt = async (reply, message, used) => {
+      if (reply instanceof Error) request.mockRejectedValueOnce(reply); else request.mockResolvedValueOnce(reply);
+      await userEvent.click(screen.getByTestId("agent-consent"));
+      await userEvent.click(screen.getByTestId("agent-submit"));
+      expect(await screen.findByRole("alert")).toHaveTextContent(message);
+      expect(screen.getByTestId("agent-draft")).toHaveValue("Keep these words");
+      expect(screen.getByText("First answer.")).toBeInTheDocument();
+      expect(screen.getByTestId("agent-consent")).not.toBeChecked();
+      expect(screen.getByTestId("agent-count")).toHaveTextContent(`${used} of 8`);
+    };
+    // turned away by the lab itself: nothing reached Anthropic
+    for (const [status, message] of [[429, "Another Claude API request is in flight."], [429, "The lab’s hourly Claude API limit for this workspace is reached."], [413, "This task is too large to send. Nothing was sent: start a new task."], [409, "Confirm each submission."]]) await attempt({ ok: false, status, body: { message } }, message, 1);
+    // may have been paid for
+    await attempt({ ok: false, status: 502, body: { message: "Claude API could not answer." } }, "could not answer", 2);
+    await attempt({ ok: false, status: 502, body: { message: "The reply was cut off." } }, "cut off", 3);
+    await attempt({ ok: false, status: 502, body: { message: "Claude proposed a file longer than this lab allows." } }, "file longer", 4);
+    await attempt(new Error("offline"), "failed before a reply arrived", 5);
+    expect(request).toHaveBeenCalledTimes(9);
+  }, 60000);
+
+  it("failed submissions that may have been paid for reach the cap too", async () => {
+    const request = await mount();
+    request.mockResolvedValue({ ok: false, status: 502, body: { message: "Claude API could not answer." } });
+    for (let n = 1; n <= 8; n += 1) {
+      if (n > 1) await userEvent.click(screen.getByTestId("agent-consent"));
+      await userEvent.click(screen.getByTestId("agent-submit"));
+      await waitFor(() => expect(request).toHaveBeenCalledTimes(n));
+    }
+    expect(await screen.findByTestId("agent-cap")).toHaveTextContent("8 of 8");
+    expect(screen.getByRole("alert")).toHaveTextContent("could not answer");
+    expect(screen.queryByTestId("agent-submit")).toBeNull();
+  }, 60000);
+
+  it("sends one request on a double click", async () => {
+    const request = await mount();
+    request.mockReturnValue(new Promise(() => {}));
+    await act(async () => { const button = screen.getByTestId("agent-submit"); button.click(); button.click(); });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("a prompt chip fills the box, clears consent and sends nothing", async () => {
+    const request = await mount();
+    const chips = screen.getByRole("group", { name: "Prompts to pick" }).querySelectorAll("button");
+    await userEvent.click(chips[1]);
+    expect(screen.getByTestId("agent-consent")).not.toBeChecked();
+    expect(screen.getByTestId("agent-draft").value).not.toMatch(/calling write_file/);
+    expect(request).not.toHaveBeenCalled();
   });
 
   it("invalidates consent when a tool result or another write changes after it", async () => {
@@ -189,7 +290,7 @@ describe("review 49: what the page really sends and shows", () => {
 });
 
 describe("the default task can finish inside the page", () => {
-  it("asks for the change through write_file: the page has no reply box, so approval is the card", () => {
+  it("asks for the change through write_file, so approval is the card and not a question in words", () => {
     render(<ClaudeSandbox />);
     const task = screen.getByLabelText("Task for Real Claude").value;
     expect(task).toMatch(/calling write_file/);

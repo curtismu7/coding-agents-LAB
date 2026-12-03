@@ -53,3 +53,11 @@ test('the Provenance card is in the pack, says the key and form are lab-invented
   for (const t of card.terms) assert.ok(pack.glossary.some((g) => g.id === t), t);
   assert.ok(!/co-authored|generated with/i.test(JSON.stringify([card, pack.glossary.filter((g) => g.id.startsWith('prov') || g.id === 'process-origin')])));
 });
+
+test('the pack has a card for the Claude window: a window drawn by this lab, with the cap of eight paid submissions', () => {
+  const card = buildPack().cards.find((c) => c.id === 'try-claude-window');
+  assert.equal(card.action.href, '/#evaluate');
+  assert.match(card.description, /window drawn by this lab/);
+  assert.match(card.description, /eight paid submissions/);
+  assert.doesNotMatch(card.description, /terminal/i);
+});

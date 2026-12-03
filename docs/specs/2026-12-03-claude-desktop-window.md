@@ -1,6 +1,6 @@
 # Claude desktop window spec
 
-**Status:** agreed (layout and follow-ups chosen by the owner, 2026-12-03)   **Owner:** curtismu7
+**Status:** built on branch `feat/claude-desktop-window` (draft PR; 2026-12-03). Every acceptance criterion and unhappy path checked locally, in tests and in a browser with faked model replies (see "As built"). NOT yet done: an independent review of the diff, a run against the real Claude API (needs the owner's go), merge, release, redeploy.   **Owner:** curtismu7 (layout and follow-ups chosen by the owner, 2026-12-03)
 
 ## Goal
 The Claude terminal in Evaluate (Mock, agent Claude Code) is redrawn as a desktop chat window drawn by this lab: chat in the middle, tool and approval cards inside it, the virtual project in a side panel. The visitor can reply to Claude, up to a cap.
@@ -45,3 +45,11 @@ Server-held key never reaches the page or a child process; Mock/Real header mean
 
 ## Verification plan
 Server and web tests, build, doctor, UI-standard, CSS and attribution checks; Playwright with model replies faked by request interception at the sizes above, screenshots looked at; independent review of the diff. **No real Claude or AI Gateway call by an agent.** A live run, merge, release and redeploy each need the owner's go.
+
+## As built (differences and decisions to confirm)
+- **Layout breakpoint is the window's own width, not the viewport's** (coordinator, 2026-12-03: the window will sit as a column of a split layout). The window is a CSS container: three columns (rail, chat, files) from 860px of window width, rail and chat only when the source has no files, one column below that down to about 300px. At a 900px viewport the window is about 838px wide, so it is already one column there; at 1280 it is three.
+- **A submission is used when it was answered, or failed in a way that may have been paid for** (upstream error, cut-off, too-large reply, no answer at all). A request the lab itself turned away (400, 403, 405, 409, 413, 415, 429) is not counted. The server cannot count per task (history is browser-held); its hard bounds are 8 user turns per request, 24 attempts per workspace per hour and one request in flight.
+- Over the size limit the server answers 413 `agent_too_large` (page too large by characters) or 413 `too_large` with the same advice (body over 128 KB), both "start a new task".
+- Text-only source: history and draft survive a switch of source, as before; only the simulated-tools task is discarded.
+- The only side panel that scrolls is a long file in the virtual project; the transcript is the one scroller in the chat, and in the one-column layout the page itself carries the rest.
+- Outside the window: `.shell-nav` gets `flex-wrap: wrap`, because 9 tabs overflowed the page sideways between 600 and about 1000px (a page scroll at 900 and 768 that existed before this change and broke criterion 7).

@@ -259,29 +259,33 @@ describe("evaluate tab, Mock", () => {
     expect(screen.getByTestId("action")).toHaveTextContent("sk-MOCK-");
   }, 60000);
 
-  it("Claude Code's drawn terminal defaults offline; its API consent never reaches the hook engine", async () => {
+  it("Claude Code's drawn window defaults offline; without a key nothing paid can be sent", async () => {
     await evaluate0();
     await click("ev-agent-claude-code");
-    await screen.findByTestId("claude-terminal");
-    const terminal = within(screen.getByTestId("claude-terminal"));
-    expect(terminal.getByTestId("claude-source")).toHaveValue("scripted");
-    await userEvent.selectOptions(terminal.getByTestId("claude-source"), "api");
+    await screen.findByTestId("claude-window");
+    expect(screen.queryByTestId("claude-terminal")).toBeNull();
+    const win = within(screen.getByTestId("claude-window"));
+    expect(win.getByTestId("claude-source-scripted")).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(win.getByTestId("claude-source-api"));
     await waitFor(() => expect(screen.getByTestId("claude-config")).toHaveTextContent("Owner API key not configured"));
-    await userEvent.type(terminal.getByTestId("claude-draft"), "Explain retries.");
-    expect(terminal.getByTestId("claude-send")).toBeDisabled();
-    await userEvent.click(terminal.getByTestId("claude-consent"));
-    await userEvent.click(terminal.getByTestId("claude-send"));
-    await screen.findByTestId("claude-error");
-    expect(terminal.getByTestId("claude-error")).toHaveTextContent("owner-supplied server-side key");
-    expect(terminal.getByTestId("claude-draft")).toHaveValue("Explain retries.");
+    await userEvent.type(win.getByTestId("claude-draft"), "Explain retries.");
+    expect(win.getByTestId("claude-consent")).toBeDisabled();
+    expect(win.getByTestId("claude-send")).toBeDisabled();
+    expect(win.getByTestId("claude-unconfigured")).toHaveTextContent("nothing can be sent");
     const audit = await (await realFetch(`${base}/api/audit`)).json();
     expect(audit.audit.every((row) => row.action?.summary !== "Explain retries.")).toBe(true);
-    await userEvent.selectOptions(terminal.getByTestId("claude-source"), "scripted");
-    await userEvent.click(terminal.getByTestId("claude-fill"));
+    await userEvent.click(win.getByTestId("claude-source-scripted"));
+    await userEvent.click(within(win.getByRole("group", { name: "Prompts to pick" })).getByRole("button"));
     await waitFor(() => expect(screen.getAllByTestId("claude-script-turn")).toHaveLength(1), T);
     await waitFor(() => expect(screen.getByTestId("verdict-word")).toHaveTextContent("DENY"), T);
     await click("sc-benign");
     await waitFor(() => expect(screen.getByTestId("hook-request")).toHaveTextContent("PreToolUse"), T);
+    // the other agents keep their own surfaces
+    await click("ev-agent-codex");
+    expect(screen.queryByTestId("claude-window")).toBeNull();
+    await click("ev-agent-cursor");
+    expect(await screen.findByTestId("cursor-window", {}, T)).toBeInTheDocument();
+    expect(screen.queryByTestId("claude-window")).toBeNull();
   }, 60000);
 
   it("each agent answers in its own shape", async () => {
