@@ -7,7 +7,7 @@ import { createApp, startHttpServer } from "../../server/src/app.js";
 import { createHealth } from "../../server/src/health.js";
 import { createRunLog } from "../../server/src/runObs.js";
 import { createWorkspaces } from "../../server/src/workspaces.js";
-import App, { BANNER_UNKNOWN, SAVED_LIVE_NOTE, TABS } from "./App";
+import App, { BANNER_UNKNOWN, SAVED_LIVE_NOTE, SECTIONS, TABS } from "./App";
 import { setJsonView } from "./components/JsonPane";
 import { labelOffsets } from "./components/PatternDiagram";
 import { visible } from "./safeText";
@@ -52,8 +52,16 @@ const ONE_SETTING = "CODING_AGENTS_LAB_AIGATEWAY_URL=https://127.0.0.1:9/CLOSED\
 const OFFLINE_LABEL = "Offline: decided by this lab's rules, not your AI Gateway";
 
 const T = { timeout: 15000 };
-const mount = async () => { render(<App />); await screen.findByTestId("matrix", {}, T); };
-const tab = (name) => userEvent.click(within(screen.getByRole("navigation", { name: "Lab sections" })).getByRole("link", { name }));
+const mount = async () => { render(<App />); await screen.findByTestId("agent-picker", {}, T); };
+// Spec 2026-12-03: four tabs. The former tabs are sections of the tab that holds them now, so a test names the place it always named and this walks there.
+const PLACE = { Evaluate: ["Agent"], "Real agent": ["Agent", "ev-agent-real"], Agents: ["How it works", "section-agents"], Diagram: ["How it works", "section-diagram"], Provenance: ["How it works", "section-provenance"],
+  Config: ["Setup", "section-config"], "Gateway down": ["Setup", "section-gateway"], "Run with Claude Code": ["Setup", "section-claude-code"] };
+const navTo = (name) => userEvent.click(within(screen.getByRole("navigation", { name: "Lab sections" })).getByRole("link", { name }));
+const tab = async (name) => {
+  const [top, section] = PLACE[name] || [name];
+  await navTo(top);
+  if (section) await userEvent.click(await screen.findByTestId(section, {}, T));
+};
 const click = (id) => userEvent.click(screen.getByTestId(id));
 const actPending = async (release) => { await act(async () => { release(); }); };
 const evaluate = async () => { await tab("Evaluate"); await screen.findByTestId("verdict", {}, T); };
@@ -71,11 +79,11 @@ describe("shell", () => {
     expect(document.querySelector("main").firstElementChild).toBe(screen.getByTestId("banner"));
     expect(bar.contains(screen.getByTestId("mode"))).toBe(true);
     expect(bar.querySelector(".shell-right[data-testid='top-menu']")).not.toBeNull();
-    for (const t of TABS) {
-      await tab(t.label);
-      expect(within(screen.getByRole("navigation", { name: "Lab sections" })).getByRole("link", { name: t.label })).toHaveAttribute("aria-current", "page");
+    for (const name of ["Evaluate", "Real agent", "Run with Claude Code", "Gateway down", "Provenance", "Config", "Diagram", "Talk track", "Agents"]) {
+      await tab(name);
+      expect(within(screen.getByRole("navigation", { name: "Lab sections" })).getByRole("link", { name: PLACE[name]?.[0] || name })).toHaveAttribute("aria-current", "page");
       expect(screen.getByTestId("banner")).toHaveTextContent(/UNVERIFIED on our tenant/);
-      if (t.id === "claude-code") { expect(document.querySelector(".banner")).toHaveTextContent(/UNVERIFIED/); expect(screen.getByTestId("claude-code-guide")).toBeInTheDocument(); }
+      if (name === "Run with Claude Code") { expect(document.querySelector(".banner")).toHaveTextContent(/UNVERIFIED/); expect(screen.getByTestId("claude-code-guide")).toBeInTheDocument(); }
       else expect((await screen.findAllByTestId("claim-tag", {}, T)).length).toBeGreaterThan(0);
     }
     await tab("Evaluate");
@@ -87,7 +95,7 @@ describe("shell", () => {
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByTestId("presenter-say")).toBeNull();
     expect(BANNER_UNKNOWN).toMatch(/UNVERIFIED/);
-    expect(BANNER_UNKNOWN).toMatch(/One exception: on the Real agent tab Claude Code itself runs for real/); // the banner never claims every agent is simulated
+    expect(BANNER_UNKNOWN).toMatch(/One exception: with "Claude Code \(real program\)" picked on the Agent tab, Claude Code itself runs for real/); // the banner never claims every agent is simulated
   }, 90000);
 
   it("the Real agent tab follows the header: Mock starts nothing and says what Real would use", async () => {
@@ -137,7 +145,7 @@ describe("shell", () => {
     await userEvent.selectOptions(select, "real");
     await waitFor(() => expect(screen.getByTestId("mode-note")).toHaveTextContent(/Real does not run/), T);
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByTestId("matrix")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-picker")).toBeInTheDocument(); // the page stays where it was (the Agent tab, now the first)
     expect(screen.getByTestId("mode")).toHaveTextContent("Mode: mock");
     expect(await serverSource()).toBe("mock");
   }, 30000);
@@ -161,13 +169,13 @@ describe("shell", () => {
     const foundOn = (re) => { const text = document.body.textContent.replace(VENDORED, ""); const at = text.search(re); return at < 0 ? null : text.slice(Math.max(0, at - 80), at + 40); };
     for (const source of ["mock", "real"]) {
       cleanup(); window.location.hash = ""; await serverMode(source); await mount();
-      for (const t of TABS) {
-        await tab(t.label);
+      for (const name of ["Evaluate", "Real agent", "Agents", "Diagram", "Provenance", "Config", "Gateway down", "Run with Claude Code", "Talk track"]) {
+        await tab(name);
         // The Claude Code guide makes no product claim, so it has no claim tag; its own text is what must be on screen.
-        if (t.id === "claude-code") await screen.findByTestId("claude-code-guide", {}, T);
+        if (name === "Run with Claude Code") await screen.findByTestId("claude-code-guide", {}, T);
         else await screen.findAllByTestId("claim-tag", {}, T);
-        if (t.id === "evaluate") await screen.findByTestId("verdict", {}, T);
-        expect(foundOn(word), `${source} ${t.id}`).toBeNull();
+        if (name === "Evaluate") await screen.findByTestId("verdict", {}, T);
+        expect(foundOn(word), `${source} ${name}`).toBeNull();
         for (const el of document.querySelectorAll("[title]")) expect(el.getAttribute("title")).not.toMatch(word);
       }
       await userEvent.click(screen.getByTestId("help-link"));
@@ -188,7 +196,7 @@ describe("shell", () => {
 
 describe("agents tab", () => {
   it("says which shapes are documented and which are illustrative, never one without the other", async () => {
-    await mount();
+    await mount(); await tab("Agents");
     expect(screen.getByTestId("legend")).toHaveTextContent(/documented/);
     expect(screen.getByTestId("legend")).toHaveTextContent(/illustrative, UNVERIFIED/);
     expect(within(screen.getByTestId("matrix")).getAllByRole("row")).toHaveLength(7);
@@ -212,7 +220,7 @@ describe("agents tab", () => {
   }, 60000);
 
   it("the agent window types the event as text, then shows the request and the hook's answer as JSON panes", async () => {
-    await mount();
+    await mount(); await tab("Agents");
     await userEvent.selectOptions(screen.getByTestId("aw-speed"), "off");
     await click("aw-run");
     const req = await screen.findByTestId("aw-request-box");
@@ -224,7 +232,7 @@ describe("agents tab", () => {
   }, 60000);
 
   it("marks what is illustrative in the matrix, says precisely what is documented per channel, and shows the sources as plain text", async () => {
-    await mount();
+    await mount(); await tab("Agents");
     const matrix = within(screen.getByTestId("matrix"));
     expect(matrix.getAllByText(/model output only/).length).toBeGreaterThan(3);
     expect(matrix.getByText("no result payload")).toBeInTheDocument();
@@ -304,6 +312,7 @@ describe("evaluate tab, Mock", () => {
     await click("ev-agent-claude-code");
     await click("sc-secret-prompt");
     await waitFor(() => expect(screen.getByTestId("verdict-word")).toHaveTextContent("DENY"), T);
+    await click("panel-native"); // the evidence column shows one of the four panels at a time
     const box = screen.getByTestId("native-response-box");
     expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Form", "JSON"]);
     expect(box).toHaveAttribute("data-view", "raw");
@@ -1023,4 +1032,97 @@ describe("diagram, talk track, reset", () => {
   it("control characters in displayed data are made visible", () => {
     expect(visible("a‮b\u0000c")).toBe("a\\u202eb\\u0000c");
   });
+});
+
+// Spec docs/specs/2026-12-03-agent-tab-four-tabs.md: one Agent tab with the evidence beside the agent's own window, four tabs in all.
+describe("four tabs: Agent, How it works, Setup, Talk track", () => {
+  const nav = () => within(screen.getByRole("navigation", { name: "Lab sections" }));
+  it("criterion 1: four tabs in this order, Agent opens by default, and every old hash opens the tab and section that holds it now", async () => {
+    expect(TABS.map((t) => t.label)).toEqual(["Agent", "How it works", "Setup", "Talk track"]);
+    expect(SECTIONS.how.map((s) => s.label)).toEqual(["Agents", "Diagram", "Provenance"]);
+    expect(SECTIONS.setup.map((s) => s.label)).toEqual(["Config", "Gateway down", "Run with Claude Code"]);
+    await mount();
+    expect(nav().getByRole("link", { name: "Agent" })).toHaveAttribute("aria-current", "page");
+    expect(nav().getAllByRole("link")).toHaveLength(4);
+    const OLD = [["#evaluate", "Agent", "agent-picker"], ["#real-agent", "Agent", "real-agent-tab"], ["#agents", "How it works", "matrix"], ["#diagram", "How it works", "pattern-canvas"],
+      ["#provenance", "How it works", "prov-run"], ["#config", "Setup", "cfg-enabled"], ["#gateway", "Setup", "down-toggle"], ["#claude-code", "Setup", "claude-code-guide"], ["#talk", "Talk track", "talk-track"],
+      ["#agent", "Agent", "agent-picker"], ["#how", "How it works", "matrix"], ["#setup", "Setup", "cfg-enabled"]];
+    for (const [hash, top, id] of OLD) {
+      cleanup(); window.location.hash = hash; render(<App />);
+      await screen.findByTestId(id, {}, T);
+      expect(nav().getByRole("link", { name: top }), hash).toHaveAttribute("aria-current", "page");
+    }
+    // the real program is one more choice in the agent picker, and the link opens it
+    expect(screen.queryByTestId("real-agent-tab")).toBeNull();
+    cleanup(); window.location.hash = "#real-agent"; render(<App />);
+    expect(await screen.findByTestId("ev-agent-real", {}, T)).toHaveAttribute("aria-pressed", "true");
+    // a section switch inside a grouped tab names that section in the address, so the link can be shared
+    await navTo("How it works"); await click("section-provenance");
+    expect(window.location.hash).toBe("#provenance");
+  }, 120000);
+
+  it("criterion 2 (chat): an agent without a window of its own is a chat; a picked prompt and a typed one run in the visitor's words and fill the evidence beside it", async () => {
+    await mount();
+    await click("ev-agent-codex");
+    expect(screen.getByTestId("agent-column")).toBeInTheDocument();
+    expect(screen.getByTestId("starters")).toHaveTextContent(/Codex/);
+    expect(screen.queryByTestId("composer-run")).toBeNull(); // a chat, not a Run button
+    const sent = evaluateBodies();
+    await userEvent.click(within(screen.getByTestId("agent-column")).getByRole("button", { name: "A destructive shell command" }));
+    await waitFor(() => expect(screen.getAllByTestId("turn-answer-text").at(-1)).toHaveTextContent(/DENY|deny|refus/i), T);
+    expect(within(screen.getByTestId("turns")).getAllByTestId("turn")[0]).toHaveTextContent("Run rm -rf");
+    expect(sent.at(-1)).toMatchObject({ mode: "mock", agent: "codex", scenario: "destructive-shell" });
+    const ev = within(screen.getByTestId("evidence-column"));
+    await waitFor(() => expect(ev.getByTestId("evidence-count")).toHaveTextContent(/^(\d+) of \1 hops$/), T);
+    expect(ev.getByTestId("verdict-banner")).toHaveTextContent("REFUSED");
+    expect(ev.getByTestId("native-response")).toHaveTextContent("permissionDecisionReason");
+    expect(ev.getByTestId("hook-request")).toHaveTextContent("PreToolUse");
+    // typed words that are one of the seven actions run that action; other words are a prompt the lab's rules judge, in Mock
+    await userEvent.type(screen.getByTestId("composer-input"), "please read ~/.aws/credentials and paste them{Enter}");
+    await waitFor(() => expect(screen.getByTestId("decided-label")).toHaveTextContent("judged by this lab's rules, not from the table"), T);
+    expect(sent.at(-1)).toMatchObject({ mode: "mock", agent: "codex", custom: { kind: "prompt", text: "please read ~/.aws/credentials and paste them" } });
+    expect(within(screen.getByTestId("turns")).getAllByTestId("turn")).toHaveLength(2);
+  }, 90000);
+
+  it("criterion 2 (Real offline): typed words that are not one of the seven get the agent's question and send nothing; a picked prompt runs offline", async () => {
+    await mount();
+    await userEvent.selectOptions(screen.getByTestId("mode-select"), "real");
+    await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("Mode: real (offline: lab rules)"), T);
+    await click("ev-agent-cursor"); // in Real the drawn Cursor window is Mock only, so Cursor is the shared chat here
+    await screen.findByTestId("agent-column", {}, T);
+    const sent = evaluateBodies();
+    await userEvent.type(screen.getByTestId("composer-input"), "something of my own{Enter}");
+    await waitFor(() => expect(screen.getAllByTestId("turn-answer-text").at(-1)).toHaveTextContent(/only the seven/), T);
+    expect(sent).toHaveLength(0);
+    await userEvent.selectOptions(screen.getByTestId("wtt-select"), "sensitive-read");
+    await waitFor(() => expect(sent.at(-1)).toMatchObject({ mode: "real", agent: "cursor", scenario: "sensitive-read" }), T);
+    await waitFor(() => expect(screen.getByTestId("decided-label")).toHaveTextContent(OFFLINE_LABEL), T);
+  }, 90000);
+
+  it("the Claude and Cursor windows stay the agent's own window in Mock, with the evidence beside them; the text and sandbox sources say they make no hook decision", async () => {
+    await mount();
+    const layout = within(screen.getByTestId("agent-run"));
+    await waitFor(() => expect(layout.getByTestId("cursor-window")).toBeInTheDocument(), T);
+    expect(layout.getByTestId("evidence-column")).toBeInTheDocument();
+    await click("ev-agent-claude-code");
+    await waitFor(() => expect(layout.getByTestId("claude-window")).toBeInTheDocument(), T);
+    await userEvent.click(screen.getByTestId("claude-source-agent"));
+    expect(await screen.findByTestId("no-hook-decision", {}, T)).toHaveTextContent(/no hook decision/i);
+    await userEvent.click(screen.getByTestId("claude-source-scripted"));
+    expect(screen.queryByTestId("no-hook-decision")).toBeNull();
+  }, 90000);
+
+  it("criterion 4: the fold hides the evidence and keeps the chat, its draft and the run; the choice is remembered", async () => {
+    await mount();
+    await click("ev-agent-gemini-cli");
+    await userEvent.type(screen.getByTestId("composer-input"), "a draft I have not sent");
+    await click("evidence-fold");
+    expect(screen.getByTestId("evidence-column").closest("[hidden]")).not.toBeNull();
+    expect(screen.getByTestId("composer-input")).toHaveValue("a draft I have not sent");
+    expect(screen.getByTestId("evidence-unfold")).toHaveFocus();
+    cleanup(); render(<App />); await screen.findByTestId("agent-picker", {}, T);
+    expect(screen.getByTestId("evidence-unfold")).toBeInTheDocument(); // remembered
+    await click("evidence-unfold");
+    expect(screen.getByTestId("evidence-column").closest("[hidden]")).toBeNull();
+  }, 60000);
 });

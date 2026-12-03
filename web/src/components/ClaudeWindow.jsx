@@ -19,7 +19,7 @@ const plain = (text) => String(text).replace(/\s+/g, " ").trim().toLowerCase();
 
 // A desktop chat window drawn by this lab. Scripted turns are the existing Mock hook evaluation; API turns are consented Claude Messages
 // replies. The simulated-tools source is a separate lab loop with virtual files (ClaudeSandbox).
-export default function ClaudeWindow({ scenarios = [], result = null, runScenario, running = false, activeScenario = "", customOn = false, resetSignal = 0 }) {
+export default function ClaudeWindow({ scenarios = [], result = null, runScenario, running = false, activeScenario = "", customOn = false, resetSignal = 0, onSourceChange = null }) {
   const scripts = scenarios.filter((s) => s.kind === "prompt");
   const [source, setSource] = useState("scripted");
   const [task, setTask] = useState(0); // New task: a fresh virtual project and tool conversation
@@ -64,6 +64,7 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
     if (activeScenario !== script.current) setScriptTurn(null);
   }, [activeScenario, customOn]);
   useEffect(() => () => { ++seq.current; controller.current?.abort(); }, []);
+  useEffect(() => { onSourceChange?.(source); }, [source]); // eslint-disable-line react-hooks/exhaustive-deps -- the page beside it says when a source makes no hook decision
 
   const sendScript = useCallback(async (id) => {
     if (!id || scriptActive.current !== null || sending) return;

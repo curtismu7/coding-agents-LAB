@@ -57,7 +57,7 @@ export function Unavailable({ status }) {
 const DECIDER = { gateway: "your AI Gateway, called by this lab's server, never by the agent", offline: "this lab's rules, offline: not your AI Gateway" };
 const sourceWord = (state) => (state === "offline" ? "lab rules" : "AI Gateway");
 
-export default function RealAgentTab({ story, mode, realState = null, realReason = "", config, resetSignal, onStale = null }) {
+export default function RealAgentTab({ story, mode, realState = null, realReason = "", config, resetSignal, onStale = null, layout = null }) {
   const [status, setStatus] = useState(null);
   const [scenario, setScenario] = useState(story.scenarios[0].id);
   const [phase, setPhaseState] = useState("idle"); // idle | starting | running | asking | ended
@@ -153,8 +153,10 @@ export default function RealAgentTab({ story, mode, realState = null, realReason
   const earlier = result && !result.decision && !["stopped", "timeout"].includes(result.ended) ? (result.hookEvents || []).find((e) => e.response?.decision === "deny") ?? null : null;
   const wordOf = (r) => (r.noVerdict ? `NOT CHECKED: ${r.noVerdict.toUpperCase()}` : DECISION_WORD[r.decision] || r.decision);
 
-  return (
-    <div className="stack" data-testid="real-agent-tab">
+  const live = ready && !blockedMock;
+  // The page around it can place the parts (the Agent tab puts the controls and the terminal in the agent column and the rest beside it, in the
+  // evidence column); alone, the tab shows them in their old order.
+  const head = (<>
       <section className="panel">
         <h2 className="panel__title">A real coding agent, in a terminal <ClaimTag label={story.claimLabel} /></h2>
         <p className="muted" data-testid="real-agent-intro">The actual <code>claude</code> program runs on this machine, in a terminal below, so the hook, the tool call and the permission dialog are the agent&apos;s own, not the lab&apos;s drawing of them. Its model is a scripted stand-in on loopback: no prompt goes to Anthropic. The lab&apos;s hook is the only thing installed, for this run only, in a throwaway folder that is deleted afterwards. Only the seven scripted scenarios exist: nothing you type reaches the agent.</p>
@@ -196,9 +198,8 @@ export default function RealAgentTab({ story, mode, realState = null, realReason
       )}
 
       {error && <div className="panel rt-notice" data-state="bad" role="alert" data-testid="ra-error"><p>{visible(error)}</p></div>}
-
-      {ready && !blockedMock && (
-        <>
+  </>);
+  const terminal = live && (
       <section className={`rt-term rt-term--${phase}`} aria-label="Claude Code terminal" data-testid="rt-panel" data-phase={phase}>
         <div className="rt-term__bar">
           <span className="term__dots" aria-hidden="true"><i /><i /><i /></span>
@@ -220,7 +221,8 @@ export default function RealAgentTab({ story, mode, realState = null, realReason
           )}
         </div>
       </section>
-
+  );
+  const panels = live && (
       <div className="cols">
         <section className="panel" aria-label="The hook events of this run" data-testid="rt-hooks">
           <h3 className="panel__sub">1. What Claude Code wrote to the hook</h3>
@@ -246,9 +248,8 @@ export default function RealAgentTab({ story, mode, realState = null, realReason
           ) : <p className="muted">The decision appears when the hook answers.</p>}
         </section>
       </div>
-        </>
-      )}
-
+  );
+  const tail = (<>
       {result && (
         <section className="panel" aria-label="How the run ended" data-testid="rt-result">
           <h3 className="panel__sub">How it ended</h3>
@@ -263,6 +264,14 @@ export default function RealAgentTab({ story, mode, realState = null, realReason
       <section className="panel">
         <AuditTable audit={audit} caption="Audit trail of this workspace: who ran what on which laptop (prompt text redacted)" />
       </section>
+  </>);
+  if (layout) return <div className="stack" data-testid="real-agent-tab">{layout({ left: <>{head}{terminal}</>, right: <>{panels}{tail}</>, hooks, result, running })}</div>;
+  return (
+    <div className="stack" data-testid="real-agent-tab">
+      {head}
+      {terminal}
+      {panels}
+      {tail}
     </div>
   );
 }
