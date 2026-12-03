@@ -3,7 +3,7 @@ import { getJson, postJson } from "../api";
 import { visible } from "../safeText";
 import { AuditTable, ChannelNote, ClaimTag, AgentDialog, Findings, Hops, HOT_ANSWER, HOT_REQUEST, Json, Verdict } from "./Bits";
 import CursorWindow from "./CursorWindow";
-import ClaudeTerminal from "./ClaudeTerminal";
+import ClaudeWindow from "./ClaudeWindow";
 import RunObs from "./RunObs";
 
 // Everything shown here comes from the run's own answer (its mode, its state, its label): a later switch or settings change never relabels a finished decision.
@@ -63,7 +63,7 @@ export default function EvaluateTab({ story, mode, realState = null, config, res
   const [error, setError] = useState(null);
   const [audit, setAudit] = useState([]);
   const [cursorError, setCursorError] = useState(null);
-  const [terminalError, setTerminalError] = useState(null);
+  const [claudeError, setClaudeError] = useState(null);
   const [running, setRunning] = useState(false);
   const controller = useRef(null);
   const seq = useRef(0);
@@ -96,13 +96,13 @@ export default function EvaluateTab({ story, mode, realState = null, config, res
       }
       setRes(null); onRun?.(null);
       if (["lab_in_mock", "gateway_decides"].includes(b.error)) onStale?.(); // the server is in another mode than the page: ask it which
-      if (["cursor", "claude-code"].includes(agentId) && mode === "mock" && !c) (agentId === "cursor" ? setCursorError : setTerminalError)(b);
+      if (["cursor", "claude-code"].includes(agentId) && mode === "mock" && !c) (agentId === "cursor" ? setCursorError : setClaudeError)(b);
       else setError(`${b.error}: ${b.detail || b.message || ""}`);
       return null;
     } catch (e) {
       if (mine === seq.current && e.name !== "AbortError") {
         setRes(null); onRun?.(null);
-        if (["cursor", "claude-code"].includes(agentId) && mode === "mock" && !c) (agentId === "cursor" ? setCursorError : setTerminalError)({ error: "request_failed", detail: String(e.message || e) });
+        if (["cursor", "claude-code"].includes(agentId) && mode === "mock" && !c) (agentId === "cursor" ? setCursorError : setClaudeError)({ error: "request_failed", detail: String(e.message || e) });
         else setError("request failed");
       }
       return null;
@@ -113,7 +113,7 @@ export default function EvaluateTab({ story, mode, realState = null, config, res
 
   useEffect(() => {
     ++seq.current; controller.current?.abort(); setRunning(false);
-    setAudit([]); setCursorError(null); setTerminalError(null); setRes(null); onRun?.(null);
+    setAudit([]); setCursorError(null); setClaudeError(null); setRes(null); onRun?.(null);
   }, [resetSignal]);
   useEffect(() => () => { ++seq.current; controller.current?.abort(); }, []); // abandon an old-mode/vertical request on unmount
   // A switch of mode or of Real's state mid-run: the answer still on its way belongs to the old one, so it is dropped (declared before the effect below, which then runs afresh).
@@ -125,21 +125,21 @@ export default function EvaluateTab({ story, mode, realState = null, config, res
   }, [mode, realState]);
   useEffect(() => {
     if (cursorRequest.current) { cursorRequest.current = null; return; } // runCursor owns this selection, its result and any error; the effect must not clear either
-    if (claudeRequest.current) { claudeRequest.current = null; return; } // the terminal's one Fill script owns this same result
+    if (claudeRequest.current) { claudeRequest.current = null; return; } // the window's one scripted send owns this same result
     setRes(null); onRun?.(null);
     if (!customOn) {
-      setTerminalError(null);
+      setClaudeError(null);
       run(null, scenario, agent);
     }
   }, [mode, realState, agent, scenario, customOn, resetSignal, run]);
 
   const chooseAgent = (id) => {
     if (id === agent) return;
-    ++seq.current; controller.current?.abort(); setRes(null); setCursorError(null); setTerminalError(null); setRunning(false); setAgent(id);
+    ++seq.current; controller.current?.abort(); setRes(null); setCursorError(null); setClaudeError(null); setRunning(false); setAgent(id);
   };
   const chooseScenario = (id) => {
     if (scenario === id && !customOn) return;
-    ++seq.current; controller.current?.abort(); setRes(null); setCursorError(null); setTerminalError(null); setRunning(false); setUseCustom(false); setScenario(id);
+    ++seq.current; controller.current?.abort(); setRes(null); setCursorError(null); setClaudeError(null); setRunning(false); setUseCustom(false); setScenario(id);
   };
   const runCursor = (id) => {
     if (mode !== "mock" || agent !== "cursor") return Promise.resolve(null);
@@ -163,7 +163,7 @@ export default function EvaluateTab({ story, mode, realState = null, config, res
         <p className="muted" data-testid="evaluate-mode-note">{offline ? "Real, offline: no AI Gateway is set, so this lab's own rules answer the hook, in the server's own process. Nothing leaves this machine. The agent, the device and the action stay simulated." : real ? "Real: the hook event goes to your one configured AI Gateway. Only a verdict this lab recognizes in the reply is shown as the gateway's. The agent, the device and the action stay simulated." : "Mock: the decision and the native answer come from a table generated from the same engine."}</p>
         <p className="muted" data-testid="scan-limit">Limit: for any one field only the first 4000 and the last 4000 characters are scanned; a longer field is trimmed to those two ends. Something only in the middle of a very long field is not seen.</p>
         {mode === "mock" && agent === "cursor" && <CursorWindow key={resetSignal} scenarios={story.scenarios} result={!resetting && res?.agent === "cursor" ? res : null} runScenario={runCursor} host={story.cast.castHost} repo={story.cast.castRepo} resetSignal={resetSignal} running={busy} busy={busy} error={cursorError} />}
-        {mode === "mock" && agent === "claude-code" && <><ClaudeTerminal key={resetSignal} scenarios={story.scenarios} result={!resetting && res?.agent === "claude-code" ? res : null} runScenario={runClaude} running={busy} activeScenario={scenario} customOn={customOn} resetSignal={resetSignal} />{terminalError && <p className="field-error" role="alert">Scripted run failed: {visible(terminalError.error)}. Your draft is retained.</p>}</>}
+        {mode === "mock" && agent === "claude-code" && <><ClaudeWindow key={resetSignal} scenarios={story.scenarios} result={!resetting && res?.agent === "claude-code" ? res : null} runScenario={runClaude} running={busy} activeScenario={scenario} customOn={customOn} resetSignal={resetSignal} />{claudeError && <p className="field-error" role="alert">Scripted run failed: {visible(claudeError.error)}. Pick the prompt again to retry.</p>}</>}
         <h3 className="panel__sub">Agent</h3>
         <div className="seg" role="group" aria-label="Agent">
           {story.agents.map((a) => <button key={a.id} type="button" aria-pressed={agent === a.id} onClick={() => chooseAgent(a.id)} data-testid={`ev-agent-${a.id}`}>{a.name}</button>)}

@@ -56,3 +56,9 @@ test('each statement about what is simulated is true on its own: the Real agent 
   assert.match(s.talkTrack.find((t) => t.id === 'emulation').say, /Real agent tab does run the actual Claude Code/);
 });
 
+
+test('the talk track says the Claude surface is a window drawn by this lab, not a terminal, and states the cap of eight', () => {
+  const say = TALK_TRACK.find((t) => t.id === 'claude-window').say;
+  assert.match(say, /window/); assert.match(say, /drawn by this lab/); assert.match(say, /not a product screenshot/i);
+  assert.match(say, /eight paid submissions/); assert.doesNotMatch(say, /terminal/i);
+});

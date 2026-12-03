@@ -314,6 +314,16 @@
       ]
     },
     {
+      "id": "try-claude-window",
+      "label": "Claude Code window: a chat drawn by this lab",
+      "description": "On Evaluate, with Mock and Claude Code picked: a window drawn by this lab, not a product screenshot. Scripted prompts are free and run the lab's own Mock hook evaluation. The two Claude sources are real, paid model replies: each send needs its own consent, and a task stops after eight paid submissions. Files are browser-held and simulated.",
+      "group": "try-it",
+      "action": {
+        "type": "route",
+        "href": "/#evaluate"
+      }
+    },
+    {
       "id": "try-config",
       "label": "Config: the generated managed configuration",
       "description": "Editable CodingAgent config and the text for each agent. Text only.",

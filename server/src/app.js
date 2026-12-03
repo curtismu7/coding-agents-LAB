@@ -37,7 +37,8 @@ import { REAL_SCENARIO_IDS } from './realAgent/scenarios.js';
 import { SESSION_ID, SIZE_LIMITS, createTerminalManager, inDocker } from './realAgent/terminalSession.js';
 import { boundedWait } from './realAgent/wait.js';
 import { createClaudeChat } from './claudeChat.js';
-import { createClaudeAgent } from './claudeAgent.js';
+import { createClaudeAgent, TOO_LARGE_NOTE } from './claudeAgent.js';
+import { createProcessBudget } from './claudeBudget.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST = process.env.WEB_DIST || path.resolve(HERE, '../../web/dist');
@@ -64,11 +65,13 @@ const DECIDER_FIELDS = new Set(['source', 'offline', 'realState', 'state', 'deci
 const NO_CHOICE_NOTE = "Who decides follows the server's settings; a request cannot choose it.";
 const GATEWAY_DECIDES_NOTE = "The lab is in Real with your AI Gateway, which decides: this lab's rules and table judge nothing here. Switch the header to Mock for those.";
 const asksForDecider = (req) => Object.keys(req.query).some((k) => k === 'mode' || DECIDER_FIELDS.has(k)) || (req.body !== null && typeof req.body === 'object' && Object.keys(req.body).some((k) => DECIDER_FIELDS.has(k)));
+// The router ignores case and trailing slashes, so everything that decides by path (a body limit, the advice on a 413) names a route this way too.
+const routeOf = (path) => path.toLowerCase().replace(/\/+$/, '');
 const fail = (res, status, code, headers = {}) => res.set(headers).status(status).json({ error: code });
 const CONFIG = process.env.CUSTOMER_CONFIG || path.resolve(HERE, '../../customer.config.json');
 
 // `gatewayConfig` reads the AI Gateway settings. The process entry point (index.js) passes the ones it started with, because its network guard was built from them.
-export function createApp({ source = defaultMode(), retired = retiredMode(process.env), gatewayConfig = null, health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), claudeLock = { active: false }, claudeChat = createClaudeChat({ env, lock: claudeLock }), claudeAgent = createClaudeAgent({ env, lock: claudeLock }), realAgent = null, realTerminals = undefined } = {}) {
+export function createApp({ source = defaultMode(), retired = retiredMode(process.env), gatewayConfig = null, health = createHealth(), configFile = CONFIG, workspaces = createWorkspaces(), table = MOCK_TABLE, webDist = WEB_DIST, env = process.env, runLog = createRunLog({ workspaces }), claudeLock = { active: false }, claudeBudget = createProcessBudget(), claudeChat = createClaudeChat({ env, lock: claudeLock, processBudget: claudeBudget }), claudeAgent = createClaudeAgent({ env, lock: claudeLock, processBudget: claudeBudget }), realAgent = null, realTerminals = undefined } = {}) {
   // The runtime server-side mode (rule 19). `picked` starts where the lab opens (CODING_AGENTS_LAB_MODE) and the header's toggle switches it. The mode that RUNS is mock while Real
   // cannot run (only one gateway setting set).
   let picked = source;
@@ -107,7 +110,11 @@ export function createApp({ source = defaultMode(), retired = retiredMode(proces
   const api = express.Router();
   // A hook event can carry a long tool result; the hook trims every field to its head and tail (trim.js) and the gateway scans the first
   // and last 4000 characters of a field. Everything else is small.
-  api.use((req, res, next) => express.json({ limit: req.path === '/hook' ? '256kb' : req.path === '/claude-agent' ? '64kb' : '16kb' })(req, res, next));
+  // The Claude limits are in characters; a body limit is in bytes, and a character can take three (the worst a UTF-16 unit takes in UTF-8). A task is at most
+  // 100000 characters of history plus 100000 of virtual files, and a text conversation at most 100000 of history: so 640 KB and 320 KB, a little over three
+  // bytes a character for the keys, tags and JSON around them. A body over its limit is turned away with the same advice below.
+  const bodyLimit = (path) => ({ '/hook': '256kb', '/claude-agent': '640kb', '/claude-chat': '320kb' })[routeOf(path)] ?? '16kb';
+  api.use((req, res, next) => express.json({ limit: bodyLimit(req.path) })(req, res, next));
   api.use((req, res, next) => {
     if (!DECIDING_ROUTES.has(req.path.replace(/\/+$/, '').toLowerCase()) || !asksForDecider(req)) return next();
     runLog.turnedAway('no_decider_choice');
@@ -131,13 +138,19 @@ export function createApp({ source = defaultMode(), retired = retiredMode(proces
 
   // Optional API-backed conversation, wholly separate from the hook engine and every audit/run record.
   // Only configuration status is public; the owner key and upstream request/response diagnostics are not.
+  // A paid reply's tag is lab-made (an HMAC), and the response mask would take it for a credential and break it: everything else is masked as always.
+  const sendTagged = (res, result) => {
+    if (!result.body.tag) return res.status(result.status).json(result.body);
+    const { tag, ...rest } = result.body; res.locals.labOwned = true;
+    return res.status(result.status).json({ ...maskDeep(rest), tag });
+  };
   api.get('/claude-chat', (_req, res) => { noStore(res); res.json(claudeChat.status()); });
   api.post('/claude-chat', async (req, res) => {
     const id = ws(req, res); if (!id) return;
     noStore(res);
     if (!objectBody(req)) return res.status(400).json({ error: 'bad_request', message: 'A JSON object is required.' });
     const result = await claudeChat.send(id, req.body);
-    return res.status(result.status).json(result.body);
+    return sendTagged(res, result);
   });
 
   // A separate lab-built agent loop: the browser supplies virtual files and performs the tools. The
@@ -148,7 +161,7 @@ export function createApp({ source = defaultMode(), retired = retiredMode(proces
     noStore(res);
     if (!objectBody(req)) return res.status(400).json({ error: 'bad_request', message: 'A JSON object is required.' });
     const result = await claudeAgent.send(id, req.body);
-    return res.status(result.status).json(result.body);
+    return sendTagged(res, result);
   });
 
   // Rule 19: the Mock/Real toggle's runtime server-side mode. "real" is refused 409 only while exactly one gateway setting is set: with both it runs through your AI Gateway,
@@ -373,10 +386,12 @@ export function createApp({ source = defaultMode(), retired = retiredMode(proces
   // whitelist, the code is fixed, err.message and err.stack are never sent or logged.
   app.use((_req, res) => fail(res, 404, 'not_found'));
   // eslint-disable-next-line no-unused-vars
-  app.use((err, _req, res, _next) => {
+  app.use((err, req, res, _next) => {
     const status = [400, 413, 415].includes(err?.status) ? err.status : 500;
     const code = { 400: 'bad_request', 413: 'too_large', 415: 'unsupported_charset', 500: 'internal' }[status];
     if (res.headersSent) return res.end();
+    // A Claude tool task over the body limit gets the same advice as one over the character limit: a fixed line, nothing echoed.
+    if (status === 413 && ['/api/claude-agent', '/api/claude-chat'].includes(routeOf(req.path))) return res.status(413).json({ error: code, message: TOO_LARGE_NOTE });
     return fail(res, status, code);
   });
   return app;

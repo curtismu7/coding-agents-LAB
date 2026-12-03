@@ -35,6 +35,7 @@ export default function ClaudeCodeGuide() {
           <ul className="claude-guide__facts">
             <li>The lab mediates the model&apos;s three custom file requests.</li>
             <li>The virtual project uses bounded <code>sandbox:/</code> names, not your disk.</li>
+            <li>It is a chat window drawn by this lab, with at most eight paid submissions per task, each with its own consent.</li>
             <li>The server alone holds the API key; it is never sent to this page.</li>
           </ul>
         </article>

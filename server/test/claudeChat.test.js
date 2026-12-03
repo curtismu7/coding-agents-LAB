@@ -1,13 +1,14 @@
 import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CLAUDE_DEFAULT_MODEL, CLAUDE_HOST, CLAUDE_MODEL_KEY, CLAUDE_URL, claudeChatConfig, claudeNetguardAllowlist, createClaudeChat, validateClaudeHistory } from '../src/claudeChat.js';
+import { sealChatHistory, CLAUDE_DEFAULT_MODEL, CLAUDE_HOST, CLAUDE_MODEL_KEY, CLAUDE_URL, claudeChatConfig, claudeNetguardAllowlist, createClaudeChat, validateClaudeHistory } from '../src/claudeChat.js';
 import { post, withServer } from './helpers.js';
 
 const key = ['test', 'only', 'not', 'a', 'credential'].join('-');
 const env = { STANDALONE_ENV: '/nonexistent/none.env', ANTHROPIC_API_KEY: key };
 const user = (content = 'Explain a small JavaScript retry helper.') => ({ role: 'user', content });
-const input = (messages = [user()], confirmExternal = true) => ({ messages, confirmExternal });
+// A browser hands back each model turn with the tag this server gave that reply: the tests tag the turns they build, in order.
+const input = (messages = [user()], confirmExternal = true) => ({ messages: sealChatHistory(messages), confirmExternal });
 const response = (body = 'Here is a bounded retry helper.', status = 200, model = CLAUDE_DEFAULT_MODEL) => new Response(JSON.stringify({ type: 'message', role: 'assistant', model, stop_reason: 'end_turn', content: [{ type: 'text', text: body }] }), { status, headers: { 'content-type': 'application/json' } });
 
 async function withChat(fn, { fetchFn = async () => response(), env: passed = env, timeoutMs = 150, perHour = 40, now } = {}) {
@@ -21,7 +22,9 @@ const okBody = () => input();
 test('history is plain alternating text, bounded and ending at the user', () => {
   assert.deepEqual(validateClaudeHistory([user('hello')]), [user('hello')]);
   assert.deepEqual(validateClaudeHistory([user('one'), { role: 'assistant', content: 'two' }, user('three')]).length, 3);
-  for (const bad of [undefined, [], [user(), user()], [{ role: 'assistant', content: 'x' }], [user('')], [user(' ')], [{ role: 'user', content: 'x'.repeat(4001) }], [user('x'.repeat(4000)), { role: 'assistant', content: 'y'.repeat(4000) }, user('z'.repeat(4000)), { role: 'assistant', content: 'y'.repeat(4000) }, user('z')], [{ ...user(), extra: false }], [{ role: 'user', content: { text: 'x' } }], [user(), { role: 'assistant', content: 'done' }], Array(10).fill(null).map((_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: 'x' }))]) assert.equal(validateClaudeHistory(bad), null);
+  for (const bad of [undefined, [], [user(), user()], [{ role: 'assistant', content: 'x' }], [user('')], [user(' ')], [{ role: 'user', content: 'x'.repeat(4001) }], [{ ...user(), extra: false }], [{ role: 'user', content: { text: 'x' } }], [user(), { role: 'assistant', content: 'done' }], Array(17).fill(null).map((_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: 'x' })), Array(16).fill(null).map((_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: 'x' }))]) assert.equal(validateClaudeHistory(bad), null);
+  // eight user turns are the most one conversation may hold (the same as a tool task); the size is checked in send, as JSON
+  assert.equal(validateClaudeHistory(Array(15).fill(null).map((_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: 'x'.repeat(4000) }))).length, 15);
 });
 
 test('the fixed endpoint, credential header, timeout, no tools and bounded stateless messages are the entire upstream request', async () => {
@@ -78,8 +81,10 @@ test('defaults are 409 before upstream; validation, malformed JSON, origin and w
     assert.equal((await fetch(`${url}/api/claude-chat`, { method: 'POST', headers: { 'content-type': 'application/json', origin: url }, body: '{' })).status, 400);
     assert.equal((await fetch(`${url}/api/claude-chat`, { method: 'POST', headers: { 'content-type': 'application/json; charset=latin1', origin: url }, body: '{}' })).status, 415);
     const wrong = await fetch(`${url}/api/claude-chat`, { method: 'PUT', headers: { origin: url } }); assert.equal(wrong.status, 405); assert.equal(wrong.headers.get('allow'), 'GET, HEAD, POST');
-    const large = await post(url, '/api/claude-chat', { messages: [{ role: 'user', content: 'x'.repeat(18_000) }], confirmExternal: true });
-    assert.equal(large.status, 413); assert.deepEqual(await large.json(), { error: 'too_large' });
+    const large = await post(url, '/api/claude-chat', { messages: [{ role: 'user', content: 'x'.repeat(400_000) }], confirmExternal: true });
+    assert.equal(large.status, 413); assert.equal((await large.json()).error, 'too_large');
+    // 18000 characters is over the 4000 a turn but inside the body limit, which counts bytes: a plain refusal
+    assert.equal((await post(url, '/api/claude-chat', { messages: [{ role: 'user', content: 'x'.repeat(18_000) }], confirmExternal: true })).status, 400);
   });
   assert.equal(count, 0);
 });
@@ -89,7 +94,8 @@ test('the last reply alone becomes the next assistant turn; arbitrary annotation
   const count = await withChat(async (url) => {
     const r = await post(url, '/api/claude-chat', okBody()); assert.equal(r.status, 200);
     const body = await r.json();
-    assert.deepEqual(body, { text: 'Here is a bounded retry helper.', model: CLAUDE_DEFAULT_MODEL, stopReason: 'end_turn', source: 'claude-api', aiGenerated: true, toolsUsed: false, history: 'browser-only' });
+    const { tag, ...rest } = body; assert.match(tag, /^[A-Za-z0-9_-]{43}$/);
+    assert.deepEqual(rest, { text: 'Here is a bounded retry helper.', model: CLAUDE_DEFAULT_MODEL, stopReason: 'end_turn', source: 'claude-api', aiGenerated: true, toolsUsed: false, history: 'browser-only' });
     assert.equal(r.headers.get('x-request-id'), null);
   }, { fetchFn: async (url, opts) => { call = { url, opts }; const r = response(); r.headers.set('x-request-id', 'not-copied'); return r; } });
   assert.equal(count, 1); assert.ok(call);
