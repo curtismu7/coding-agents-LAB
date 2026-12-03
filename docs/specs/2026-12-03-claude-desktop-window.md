@@ -1,0 +1,47 @@
+# Claude desktop window spec
+
+**Status:** agreed (layout and follow-ups chosen by the owner, 2026-12-03)   **Owner:** curtismu7
+
+## Goal
+The Claude terminal in Evaluate (Mock, agent Claude Code) is redrawn as a desktop chat window drawn by this lab: chat in the middle, tool and approval cards inside it, the virtual project in a side panel. The visitor can reply to Claude, up to a cap.
+
+## Layout (owner: "Chat plus files")
+- Title bar: "Claude Code (drawn by this lab)". Always visible in the window: "Drawn by this lab. Not a product screenshot." No Anthropic or Claude logo, mark or artwork (including look-alike star glyphs). Look at `CursorWindow.jsx` for the house pattern.
+- Left rail: "New task" and the three reply sources: Scripted · offline (default), Claude API · text only, Real Claude · simulated tools. Configured / not-configured state is shown.
+- Middle: the conversation and, docked under it, the composer (type box and Send) with the consent tick for paid sources.
+- Right: the virtual project (file tabs, contents, edit), for the simulated-tools source only. For the other sources it says there are no files, or is hidden.
+- Below 900px: one column. Rail on top, then chat, then files.
+
+## Chat behaviour (final UI standard, criterion 21: the agent is a chat)
+- A greeting before the first turn, a type box with Send, prompts to pick, and the visitor's own words as the turn.
+- Scripted: picking a prompt sends it at once (free: the existing Mock hook evaluation, no model). Behaviour otherwise as today.
+- Paid sources: picking a prompt only fills the box. Nothing paid is ever sent without a fresh consent tick and Send. This is a deliberate difference from criterion 21's "chips send at once".
+- Tool cards and the write approval card keep their present rules (a write names the file and whether it exists; nothing changes before Approve).
+
+## Follow-ups (owner: "Yes, capped")
+- Simulated tools: after a reply in words, the composer stays and the visitor can reply. While tool cards are open or results unsent, there is no free text.
+- At most **8 paid submissions per task** (was 3), each with its own consent. The page shows how many are used. At the cap the composer is replaced by a notice and Reset.
+- Server (`claudeAgent.js`): accepts up to 8 user turns (odd length up to 15). A user turn after the first is EITHER the tool results matching the previous assistant turn's tool calls exactly, OR, only when the previous assistant turn had no tool calls, a non-empty string of at most 4000 characters. Everything else is refused as today. The request size limit rises to 100000 characters and the route's body limit to match; over it the answer says to start a new task. Unchanged: one request in flight (shared with text chat), 24 attempts per workspace per hour, 4096 output tokens, no retry or redirect, fixed endpoint.
+- Text only source: its own limits are unchanged.
+
+## Acceptance criteria (each a runnable check; failing test first)
+1. Evaluate, Mock, Claude Code shows the window (`data-testid="claude-window"`) with the drawn-by-this-lab line; the terminal is gone. Cursor and the other agents are unchanged.
+2. A task can go: prompt, read, results, write, approve, results, reply in words, follow-up text, reply. The browser's requests all pass `validateAgentInput`.
+3. The validator refuses: free text while tool calls are unanswered, a blank or over-long follow-up, a non-string follow-up (image or document blocks), 9 user turns, mismatched or extra tool results, a request over the size limit.
+4. The 8th submission is the last; no 9th request leaves the page or is accepted by the server.
+5. Consent clears after every send and after any change to a file or card; no paid request without it (including from prompt chips).
+6. Header Real, another agent, another tab, Reset or New task: the window's state is cleared or the window is gone, and a pending reply never appears afterwards.
+7. 1600, 1280, 900, 768, 375px, light and dark: no sideways page scroll; only the transcript scrolls inside the window; text at least 13px; every field and button text has contrast of at least 4.5; keyboard only works; reduced motion respected.
+8. Help, README, the "Run with Claude Code" guide, talk track and content pack say window, not terminal, where they mean this surface, and state the cap of 8. The Real agent tab (a real terminal) keeps its wording.
+
+## Unhappy paths (each needs a check)
+No API key (paid sources say so, Send disabled, Scripted works); upstream error, busy, rate limit, cut-off and too-large replies (message shown, conversation and draft kept, no automatic retry); request too large; very long reply, long file name, long code line (wrap or scroll inside their box); double click on Send; switching reply source mid-task (conversation discarded, as today).
+
+## Out of scope
+The Real agent tab, the Cursor window, other agents, the new-UI conversion of this lab, persisting conversations, streaming, more tools, any real filesystem or shell, a model picker.
+
+## Protected / must not break
+Server-held key never reaches the page or a child process; Mock/Real header meaning; netguard; test isolation (`server/test/isolate.js` first in every test file); vendored files; `mockTable.json` unchanged.
+
+## Verification plan
+Server and web tests, build, doctor, UI-standard, CSS and attribution checks; Playwright with model replies faked by request interception at the sizes above, screenshots looked at; independent review of the diff. **No real Claude or AI Gateway call by an agent.** A live run, merge, release and redeploy each need the owner's go.
