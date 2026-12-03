@@ -64,11 +64,11 @@ const KINDS = [["prompt", "Prompt"], ["shell", "Shell command"], ["file_read", "
 // The four panels of the old Evaluate tab, now in the evidence column beside the agent: one shown at a time, all kept on the page (their ids and
 // their Form | JSON choice stay), then the raw hops and the run's record (rule 27). The words are the old panels' words.
 const PANELS = [["decision", "Decision"], ["request", "Hook request"], ["native", "Native answer"], ["developer", "What the developer sees"]];
+// The run's record (rule 27) needs the page's width, so the Agent tab shows it under the two columns (RunRecord).
 export function EvidencePanels({ r }) {
   const [on, setOn] = useState("decision");
-  const runs = <RunObs mode={r.mode} obs={r.obs} />;
-  if (!r.installed) return <><p className="panel" data-state="warn" data-testid="untouched">{visible(r.note)}</p>{runs}</>;
-  if (!r.covered) return <><p className="panel" data-state="warn" data-testid="not-covered">{visible(r.note)}</p>{runs}</>;
+  if (!r.installed) return <p className="panel" data-state="warn" data-testid="untouched">{visible(r.note)}</p>;
+  if (!r.covered) return <p className="panel" data-state="warn" data-testid="not-covered">{visible(r.note)}</p>;
   return (
     <div className="stack" data-testid="result">
       {r.label && <p className="panel run-label" data-testid="decided-label">{visible(r.label)}</p>}
@@ -98,7 +98,6 @@ export function EvidencePanels({ r }) {
         <AgentDialog dialog={r.dialog} agentId={r.agent} />
       </section>
       <Hops hops={r.hops} traceId={r.traceId} />
-      {runs}
     </div>
   );
 }
@@ -292,14 +291,11 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
   const d = decisionOf(res);
   const status = busy || last?.working ? "running" : d?.outcome === "DENY" ? "refused" : res ? "done" : "ready";
   const byKind = Object.keys(story.kindLabel).map((k) => ({ label: story.kindLabel[k], items: story.scenarios.filter((s) => s.kind === k).map((s) => ({ id: s.id, text: s.title, title: promptOf(s), testId: `prompt-${s.id}`, onPick: () => say(s) })) })).filter((g) => g.items.length);
-  const firstOfKind = Object.keys(story.kindLabel).map((k) => story.scenarios.find((s) => s.kind === k)).filter(Boolean);
+  const firstOfKind = Object.keys(story.kindLabel).map((k) => story.scenarios.find((s) => s.kind === k)).filter(Boolean).slice(0, 3); // a short "Try one" list; All prompts has every action
 
   const evidence = (
     <Evidence live={live} hops={hops} runKey={runKey} decision={replace ? null : d} real={real} cast={castOf(a.name)} folded={folded} onFold={fold} lead={lead} replace={replace} saveTurns={turns.slice(-1)}>
       {!replace && res && <EvidencePanels r={res} />}
-      <section className="panel">
-        <AuditTable audit={audit} caption="Audit trail of this workspace: who ran what on which laptop (prompt text redacted)" />
-      </section>
     </Evidence>
   );
   const left = win === "cursor" ? <div className="ca-agent" data-window="cursor"><CursorWindow key={resetSignal} scenarios={story.scenarios} result={!resetting && res?.agent === "cursor" ? res : null} runScenario={runCursor} host={story.cast.castHost} repo={story.cast.castRepo} resetSignal={resetSignal} running={busy} busy={busy} error={cursorError} /></div>
@@ -326,7 +322,7 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
       </section>
       {realProgram
         ? <RealAgentTab key={story.vertical} story={story} mode={mode} realState={realState} realReason={realReason} config={config} resetSignal={resetSignal} onStale={onStale}
-            layout={({ left: l, right, hooks }) => <RealLayout left={l} right={right} hooks={hooks} folded={folded} onFold={fold} realState={realState} />} />
+            layout={({ left: l, right, below, hooks }) => <><RealLayout left={l} right={right} hooks={hooks} folded={folded} onFold={fold} realState={realState} />{below}</>} />
         : <AgentRunLayout agent={left} evidence={evidence} />}
       {!realProgram && (
         <section className="panel" aria-label="Every action, and your own">
@@ -351,6 +347,12 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
               </form>
             </>)}
           </details>
+        </section>
+      )}
+      {!realProgram && res && !replace && <RunObs mode={res.mode} obs={res.obs} />}
+      {!realProgram && (
+        <section className="panel">
+          <AuditTable audit={audit} caption="Audit trail of this workspace: who ran what on which laptop (prompt text redacted)" />
         </section>
       )}
     </div>

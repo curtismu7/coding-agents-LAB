@@ -1,13 +1,14 @@
 // The Real agent tab against a fake lab: the states a visitor can land in (Docker, claude not found, Mock, ready), the simulated labels, the dialog buttons,
 // and the refusals. The terminal widget is replaced by a stub (jsdom has no layout); the real browser run is the Playwright walk in the evidence file.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { forwardRef, useImperativeHandle } from "react";
 
 const written = [];
 vi.mock("./Terminal", () => ({ default: forwardRef(function T(_p, ref) { useImperativeHandle(ref, () => ({ fit: () => ({ cols: 100, rows: 30 }), size() {}, write: (b) => written.push(b), reset() { written.length = 0; } })); return <div data-testid="terminal" />; }) }));
 import RealAgentTab, { Unavailable } from "./RealAgentTab";
+import EvaluateTab from "./EvaluateTab";
 import { forgetWorkspace } from "../workspace";
 import { forgetStops, whenStopped } from "../realAgentApi";
 
@@ -481,5 +482,29 @@ describe("real agent tab: second review", () => {
   it("3: with no hook event at all it still says nothing decided", async () => {
     const ended = await run({ ended: "no_decision", label: "Your AI Gateway answers the hook; no hook decision in this run" }, []);
     expect(ended).toHaveTextContent("No hook event decided this run.");
+  });
+});
+
+// Spec 2026-12-03 criterion 3: "Claude Code (real program)" is one more agent on the Agent tab. Its controls and terminal are the agent column, and the hook
+// events it really wrote fill the evidence column beside it (four stages each); nothing is sent to /api/evaluate for it.
+describe("the Agent tab with Claude Code (real program) picked", () => {
+  it("the real program's hook events fill the evidence beside its terminal", async () => {
+    status(AVAILABLE);
+    handlers["/api/real-agent/terminal"] = () => json({ id: "rt-0123456789abcdef", scenario: "secret-prompt", mode: "real", state: "starting", source: "lab rules", version: "2.1.319", cols: 100, rows: 30 });
+    const hook = { hookEvent: "UserPromptSubmit", tool: null, request: { hook_event_name: "UserPromptSubmit", prompt: "hi" }, response: { decision: "deny", reasonCode: "DENY-SECRET-IN-PROMPT", reason: "r", decidedBy: "deterministic rules", findings: [], outcome: { native: "deny" }, native: { decision: "block" }, source: "lab rules" } };
+    handlers["/api/real-agent/stream"] = () => new Response(sse([["hello", {}], ["hook", hook], ["state", { state: "running", asking: false }], ["end", { ended: "completed", mode: "real", decision: { hookEvent: "UserPromptSubmit", decision: "deny", decidedBy: "deterministic rules" }, tripwire: { nonLoopback: 0, gatewayCallsFromServer: 0 }, stubRequests: 0, obs: { began: false } }]]));
+    handlers["/api/audit"] = () => json({ audit: [] });
+    const full = { ...story, kindLabel: { prompt: "Prompt", file_read: "File read" }, cast: { castAgentId: "alice.chen", castBrand: "AirGuard Airlines", castHost: "airguard", castRepo: "reservations-api" } };
+    render(<EvaluateTab story={full} mode="real" realState="offline" config={{}} resetSignal={0} realProgram onRealProgram={() => {}} />);
+    expect(screen.getByTestId("ev-agent-real")).toHaveAttribute("aria-pressed", "true");
+    const layout = within(screen.getByTestId("agent-run"));
+    expect(layout.getByTestId("evidence-count")).toHaveTextContent("nothing run yet");
+    await userEvent.click(await screen.findByTestId("ra-run"));
+    expect(await screen.findByTestId("rt-ended")).toHaveTextContent("Ended: completed");
+    expect(layout.getByTestId("terminal")).toBeInTheDocument();
+    await waitFor(() => expect(layout.getByTestId("evidence-count")).toHaveTextContent("4 of 4 hops"));
+    expect(layout.getByTestId("verdict-banner")).toHaveTextContent("REFUSED");
+    expect(within(layout.getByTestId("evidence-column")).getByTestId("rt-decision")).toBeInTheDocument(); // the tab's own panels sit in the evidence column
+    expect(calls.some((c) => c.u.startsWith("/api/evaluate"))).toBe(false);
   });
 });

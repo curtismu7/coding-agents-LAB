@@ -20,9 +20,9 @@ test('every banner and the intro say the claims are UNVERIFIED on our tenant, an
   assert.equal(s.claimLabel, CLAIM_LABEL);
   assert.match(s.banner.mock, /UNVERIFIED on our tenant/); assert.match(s.banner.offline, /UNVERIFIED on our tenant/);
   assert.match(s.banner.real, /UNVERIFIED on our tenant/); assert.match(s.banner.real, /ONE configured AI Gateway/);
-  // the Real banners (gateway and offline) say the one true exception to "everything is simulated": Claude Code on the Real agent tab
-  for (const m of ['offline', 'real']) { assert.match(s.banner[m], /Claude Code is real only on the Real agent tab/); assert.match(s.banner[m], /throwaway folder under the OS temp directory/); assert.match(s.banner[m], /Everything else stays simulated/); }
-  assert.doesNotMatch(s.banner.mock, /Real agent tab/, 'Mock runs no agent, so its banner needs no exception');
+  // the Real banners (gateway and offline) say the one true exception to "everything is simulated": "Claude Code (real program)" on the Agent tab
+  for (const m of ['offline', 'real']) { assert.match(s.banner[m], /Claude Code is real only with "Claude Code \(real program\)" picked on the Agent tab/); assert.match(s.banner[m], /throwaway folder under the OS temp directory/); assert.match(s.banner[m], /Everything else stays simulated/); }
+  assert.doesNotMatch(s.banner.mock, /real program/, 'Mock runs no agent, so its banner needs no exception');
   assert.deepEqual(s.claims.map((c) => c.id), ['hooks', 'same-policy', 'native', 'secrets', 'identity', 'origin', 'provenance', 'fail', 'why-hook']);
 });
 
@@ -41,19 +41,19 @@ test('no credential-shaped string is committed: the repository holds no sk-MOCK 
   assert.ok(!src.includes('sk-MOCK-'));
 });
 
-test('each statement about what is simulated is true on its own: the Real agent tab is the one named exception, and the gateway sweep is described as the sweep', () => {
+test('each statement about what is simulated is true on its own: "Claude Code (real program)" on the Agent tab is the one named exception, and the gateway sweep is described as the sweep', () => {
   const s = buildStory(DEFAULT_CAST, 'airlines');
   const say = s.talkTrack.find((t) => t.id === 'say-first').say;
-  assert.match(say, /On every tab except Real agent, the agents, identities and original tool actions are simulated/);
+  assert.match(say, /Everywhere except "Claude Code \(real program\)" on the Agent tab, the agents, identities and original tool actions are simulated/);
   assert.match(say, /actual Claude Code runs against a scripted local model/);
   assert.ok(!/No installed agent ran\./.test(say), 'that sentence was about the sweep, and it said so only by position');
   assert.match(say, /that sweep ran no installed agent/);
-  assert.match(s.banner.real, /On every tab except Real agent, the agents, identity and actions stay simulated and no original tool runs/);
+  assert.match(s.banner.real, /Everywhere except "Claude Code \(real program\)" on the Agent tab, the agents, identity and actions stay simulated and no original tool runs/);
   assert.ok(!/stay simulated; no original tool runs and/.test(s.banner.real));
   assert.match(s.intro, /that sweep ran no installed agent and no original tool/);
   assert.ok(!/no installed agent or original tool execution was tested\.$/.test(s.intro));
   assert.match(s.talkTrack.find((t) => t.id === 'unverified').say, /does not show a managed deployment of the product/);
-  assert.match(s.talkTrack.find((t) => t.id === 'emulation').say, /Real agent tab does run the actual Claude Code/);
+  assert.match(s.talkTrack.find((t) => t.id === 'emulation').say, /"Claude Code \(real program\)" on the Agent tab does run the actual Claude Code/);
 });
 
 

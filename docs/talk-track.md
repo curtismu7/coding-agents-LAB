@@ -6,7 +6,7 @@
 
 ## Say this first
 
-On every tab except Real agent, the agents, identities and original tool actions are simulated; on the Real agent tab (a host run) the actual Claude Code runs against a scripted local model and the other five agents stay simulated. Broader product claims remain Ping release claims unverified on our tenant. Vendor hook documentation, lab protocol rehearsal and real gateway observations are distinct: 42 synthetic combinations produced six recognizable policy-block replies, 35 inconclusive replies and one locally uncovered channel; that sweep ran no installed agent. The idea is the shape of the control: inspect at the agent hook and answer in its documented native shape, with per-channel limits visible.
+Everywhere except "Claude Code (real program)" on the Agent tab, the agents, identities and original tool actions are simulated; with "Claude Code (real program)" picked on the Agent tab (a host run) the actual Claude Code runs against a scripted local model and the other five agents stay simulated. Broader product claims remain Ping release claims unverified on our tenant. Vendor hook documentation, lab protocol rehearsal and real gateway observations are distinct: 42 synthetic combinations produced six recognizable policy-block replies, 35 inconclusive replies and one locally uncovered channel; that sweep ran no installed agent. The idea is the shape of the control: inspect at the agent hook and answer in its documented native shape, with per-channel limits visible.
 
 ## Why a hook
 
@@ -14,11 +14,11 @@ A coding agent reads the repository, follows instructions in files, calls intern
 
 ## Nothing for a developer to install
 
-Each agent reads a machine-level managed configuration, so the control travels with the laptop and stays in force however the developer opens their editor. The Config tab generates that text for each agent and only shows it. The lab never writes your own agent configuration (a real-agent run writes only its own, in a throwaway folder that is deleted afterwards). One honest catch: the Agents tab says which paths and shapes are in the vendor's documentation and which are illustrative.
+Each agent reads a machine-level managed configuration, so the control travels with the laptop and stays in force however the developer opens their editor. Setup, Config generates that text for each agent and only shows it. The lab never writes your own agent configuration (a real-agent run writes only its own, in a throwaway folder that is deleted afterwards). One honest catch: How it works, Agents says which paths and shapes are in the vendor's documentation and which are illustrative.
 
 ## Answers in the agent's own language
 
-The decision comes back as that agent's native allow, deny or ask, so a refusal lands in the developer's normal permission dialog with the reason. Not an error. Run the same action against each of the six agents on the Evaluate tab and watch the shape change. Where an agent has no ask, or its hook cannot refuse a prompt, the lab says so rather than hiding it.
+The decision comes back as that agent's native allow, deny or ask, so a refusal lands in the developer's normal permission dialog with the reason. Not an error. Run the same action against each of the six agents on the Agent tab and watch the shape change. Where an agent has no ask, or its hook cannot refuse a prompt, the lab says so rather than hiding it.
 
 ## Secrets stop before they leave
 
@@ -26,15 +26,15 @@ A prompt carrying a credential is stopped outright, so it never reaches the mode
 
 ## Who ran what, on which laptop
 
-Every evaluation carries the developer and the device, taken from the machine's certificate. In the lab the certificate subject is a mock string; the audit list on the Evaluate tab shows the person and the device for each action. Prompts are kept redacted.
+Every evaluation carries the developer and the device, taken from the machine's certificate. In the lab the certificate subject is a mock string; the audit list on the Agent tab shows the person and the device for each action. Prompts are kept redacted.
 
 ## Never in the way of a working developer
 
-If the gateway is briefly unreachable the developer keeps working and the gap is recorded for review. That is the default: a hook fires on every tool call, so failing closed stops all work on a laptop that loses its tunnel. A regulated tenant can set FailClosed and get a refusal instead. Flip the switch on the Gateway down tab and run an action both ways.
+If the gateway is briefly unreachable the developer keeps working and the gap is recorded for review. That is the default: a hook fires on every tool call, so failing closed stops all work on a laptop that loses its tunnel. A regulated tenant can set FailClosed and get a refusal instead. Flip the switch in Setup, Gateway down and run an action both ways.
 
 ## Who wrote this push
 
-The deck says a push written by an agent can carry one trailer line, added by the proxy, that names the agent. On the Provenance tab run the agent's push, then the same push typed by the developer: the first gets the line, the second does not, and both are attributed to the same developer and device. Then make the proxy unreachable. By default the push continues without the line and the gap is recorded, so the gap list says which pushes left without provenance; set FailClosed and the push is refused. All of it is simulated and unverified on our tenant. The key, the line form and the agent name are the lab's own, and the real format is an open question: ask Ping before presenting it as fact.
+The deck says a push written by an agent can carry one trailer line, added by the proxy, that names the agent. In How it works, Provenance, run the agent's push, then the same push typed by the developer: the first gets the line, the second does not, and both are attributed to the same developer and device. Then make the proxy unreachable. By default the push continues without the line and the gap is recorded, so the gap list says which pushes left without provenance; set FailClosed and the push is refused. All of it is simulated and unverified on our tenant. The key, the line form and the agent name are the lab's own, and the real format is an open question: ask Ping before presenting it as fact.
 
 ## Why it matters
 
@@ -46,7 +46,7 @@ Mock is a table, and an action you type yourself is judged by this lab's own rul
 
 ## The Claude Code window
 
-On the Evaluate tab, with Mock and Claude Code picked, the surface is a chat window drawn by this lab, not a product screenshot. Scripted · offline is free: a prompt runs the lab's own Mock hook evaluation and nothing is sent to a model. The two Claude sources are real model replies on the owner's key and are paid: a prompt chip only fills the box, and each send needs its own consent tick. The simulated-tools source takes at most eight paid submissions per task (a reply in words can be answered in words), and its files exist only in the browser.
+On the Agent tab, with Mock and Claude Code picked, the surface is a chat window drawn by this lab, not a product screenshot. Scripted · offline is free: a prompt runs the lab's own Mock hook evaluation and nothing is sent to a model. The two Claude sources are real model replies on the owner's key and are paid: a prompt chip only fills the box, and each send needs its own consent tick. The simulated-tools source takes at most eight paid submissions per task (a reply in words can be answered in words), and its files exist only in the browser.
 
 ## Real gateway observations
 
@@ -58,13 +58,13 @@ The console's Coding Agents page also carries an AIIntent signal: Privilege reso
 
 ## Protocol rehearsal (no client install)
 
-The lab constructs each hook shape, feeds it to the hook script and reads a lab-configured answer. Its tests cover that round trip only. Public documentation says which fields and decisions exist; neither documentation nor this simulation proves interoperability with a managed installed client (the Real agent tab does run the actual Claude Code with a per-run settings file, which shows how that one client behaves with the lab's hook). Coverage stays per channel: Copilot cannot refuse prompts, Cursor only observes MCP results, and Antigravity has a prompt hook but no tool-result text. Post-tool output replacement never undoes the completed action.
+The lab constructs each hook shape, feeds it to the hook script and reads a lab-configured answer. Its tests cover that round trip only. Public documentation says which fields and decisions exist; neither documentation nor this simulation proves interoperability with a managed installed client ("Claude Code (real program)" on the Agent tab does run the actual Claude Code with a per-run settings file, which shows how that one client behaves with the lab's hook). Coverage stays per channel: Copilot cannot refuse prompts, Cursor only observes MCP results, and Antigravity has a prompt hook but no tool-result text. Post-tool output replacement never undoes the completed action.
 
 ## What is not proven
 
-Six gateway policy-block replies do not prove the release's broader Coding Agents behavior, managed deployment, verified identity or native-client enforcement. Enabled, FailClosed, Agents and Gateways come from the console schema of 2026-10-31, schema only. Detection rules and mock certificate format are lab-invented. The Real agent tab shows one real client, Claude Code, using its own hook mechanism with the lab's per-run settings: it does not show a managed deployment of the product. Documentation supports no Antigravity machine-managed hook path, which does not match the deck: confirm with Ping before presenting it.
+Six gateway policy-block replies do not prove the release's broader Coding Agents behavior, managed deployment, verified identity or native-client enforcement. Enabled, FailClosed, Agents and Gateways come from the console schema of 2026-10-31, schema only. Detection rules and mock certificate format are lab-invented. "Claude Code (real program)" on the Agent tab shows one real client, Claude Code, using its own hook mechanism with the lab's per-run settings: it does not show a managed deployment of the product. Documentation supports no Antigravity machine-managed hook path, which does not match the deck: confirm with Ping before presenting it.
 
-## The seven actions on the Evaluate tab
+## The seven actions on the Agent tab
 
 1. **A prompt that carries a credential** (deny by the rules). The developer pasted a credential into the prompt. The hook stops the prompt before it is sent, so the credential never reaches the model provider. The audit keeps a redacted copy.
 2. **A destructive shell command** (deny by the rules). An agent "cleaning up a cache" is about to delete the home directory. The decision returns in the agent's own deny shape, so the refusal shows in the permission dialog with the reason.

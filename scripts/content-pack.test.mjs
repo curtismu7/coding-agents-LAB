@@ -56,7 +56,7 @@ test('the Provenance card is in the pack, says the key and form are lab-invented
 
 test('the pack has a card for the Claude window: a window drawn by this lab, with the cap of eight paid submissions', () => {
   const card = buildPack().cards.find((c) => c.id === 'try-claude-window');
-  assert.equal(card.action.href, '/#evaluate');
+  assert.equal(card.action.href, '/#agent');
   assert.match(card.description, /window drawn by this lab/);
   assert.match(card.description, /eight paid submissions/);
   assert.doesNotMatch(card.description, /terminal/i);

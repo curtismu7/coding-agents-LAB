@@ -51,7 +51,7 @@ export default function ClaudeCodeGuide() {
         </article>
       </section>
 
-      <p className="claude-guide__note" data-testid="claude-guide-real-agent">This lab&apos;s <strong>Real agent</strong> tab is a third thing: when the lab runs directly on your machine (not in Docker), it starts the actual claude program in a throwaway folder against a scripted stand-in model, so nothing goes to Anthropic.</p>
+      <p className="claude-guide__note" data-testid="claude-guide-real-agent">This lab&apos;s <strong>Claude Code (real program)</strong>, one of the agents on the Agent tab, is a third thing: when the lab runs directly on your machine (not in Docker), it starts the actual claude program in a throwaway folder against a scripted stand-in model, so nothing goes to Anthropic.</p>
 
       <section className="claude-guide__section" aria-labelledby="claude-guide-difference">
         <div className="claude-guide__section-heading">

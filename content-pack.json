@@ -171,7 +171,7 @@
       "group": "try-it",
       "action": {
         "type": "route",
-        "href": "/#evaluate"
+        "href": "/#agent"
       },
       "terms": [
         "hook",
@@ -187,7 +187,7 @@
       "group": "try-it",
       "action": {
         "type": "route",
-        "href": "/#evaluate"
+        "href": "/#agent"
       },
       "terms": [
         "hook",
@@ -203,7 +203,7 @@
       "group": "try-it",
       "action": {
         "type": "route",
-        "href": "/#evaluate"
+        "href": "/#agent"
       },
       "terms": [
         "alert-vs-block",
@@ -218,7 +218,7 @@
       "group": "try-it",
       "action": {
         "type": "route",
-        "href": "/#evaluate"
+        "href": "/#agent"
       },
       "terms": [
         "native-response",
@@ -233,7 +233,7 @@
       "group": "try-it",
       "action": {
         "type": "route",
-        "href": "/#evaluate"
+        "href": "/#agent"
       },
       "terms": [
         "same-policy",
@@ -248,7 +248,7 @@
       "group": "try-it",
       "action": {
         "type": "route",
-        "href": "/#evaluate"
+        "href": "/#agent"
       },
       "terms": [
         "hidden-instructions",
@@ -263,7 +263,7 @@
       "group": "try-it",
       "action": {
         "type": "route",
-        "href": "/#evaluate"
+        "href": "/#agent"
       },
       "terms": [
         "audit-trail",
@@ -273,7 +273,7 @@
     },
     {
       "id": "try-agents",
-      "label": "Agents: paths, events and native shapes",
+      "label": "How it works, Agents: paths, events and native shapes",
       "description": "Six agents, which shapes are documented and which are illustrative.",
       "group": "try-it",
       "action": {
@@ -287,7 +287,7 @@
     },
     {
       "id": "try-gateway",
-      "label": "Gateway down: fail open or FailClosed",
+      "label": "Setup, Gateway down: fail open or FailClosed",
       "description": "Flip the switch and run an action both ways; the gap list records it.",
       "group": "try-it",
       "action": {
@@ -300,7 +300,7 @@
     },
     {
       "id": "try-provenance",
-      "label": "Provenance: who wrote this push",
+      "label": "How it works, Provenance: who wrote this push",
       "description": "A mock git push through the lab's own proxy: an agent's push gets a trailer line naming the agent, the developer's own push gets none, and an unreachable proxy continues and records a gap, or refuses under FailClosed. The key and line form are lab-invented.",
       "group": "try-it",
       "action": {
@@ -316,16 +316,16 @@
     {
       "id": "try-claude-window",
       "label": "Claude Code window: a chat drawn by this lab",
-      "description": "On Evaluate, with Mock and Claude Code picked: a window drawn by this lab, not a product screenshot. Scripted prompts are free and run the lab's own Mock hook evaluation. The two Claude sources are real, paid model replies: each send needs its own consent, and a task stops after eight paid submissions. Files are browser-held and simulated.",
+      "description": "On the Agent tab, with Mock and Claude Code picked: a window drawn by this lab, not a product screenshot. Scripted prompts are free and run the lab's own Mock hook evaluation. The two Claude sources are real, paid model replies: each send needs its own consent, and a task stops after eight paid submissions. Files are browser-held and simulated.",
       "group": "try-it",
       "action": {
         "type": "route",
-        "href": "/#evaluate"
+        "href": "/#agent"
       }
     },
     {
       "id": "try-config",
-      "label": "Config: the generated managed configuration",
+      "label": "Setup, Config: the generated managed configuration",
       "description": "Editable CodingAgent config and the text for each agent. Text only.",
       "group": "try-it",
       "action": {
@@ -353,7 +353,7 @@
     },
     {
       "id": "concept-diagram",
-      "label": "Diagrams",
+      "label": "How it works, Diagrams",
       "description": "Two diagrams: hook, gateway and the native answer; and why a hook and where it stops.",
       "group": "concept",
       "action": {

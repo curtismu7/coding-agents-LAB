@@ -318,7 +318,7 @@ export function createApp({ source = defaultMode(), retired = retiredMode(proces
   });
 
   // The Provenance card: one mock git push through the lab's own mock proxy (provenance.js). Mock only in every mode, so no mode field is read.
-  // An unreachable proxy records a gap in the same list as the Gateway down tab. config.FailClosed is the existing toggle.
+  // An unreachable proxy records a gap in the same list as Setup, Gateway down. config.FailClosed is the existing toggle.
   api.post('/provenance', (req, res) => {
     const id = ws(req, res); if (!id) return;
     noStore(res);

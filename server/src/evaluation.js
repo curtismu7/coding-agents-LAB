@@ -90,7 +90,7 @@ export function dialogFor({ agent, call, outcome, reason }) {
 
 // ---- Raw hops with W3C traceparent. ------------------------------------------------------------------------------------------
 // The hops say what happened. Only Mock's recorded table is an ILLUSTRATION of the hook flow (nothing runs), and every one of its hops says "Simulated". Everything else is what
-// this server did itself: no hook script runs on the Evaluate and Gateway down tabs and nothing is posted to /api/hook. `from` and `to` name who really did each stage
+// this server did itself: no hook script runs on the Agent tab and in Setup, Gateway down and nothing is posted to /api/hook. `from` and `to` name who really did each stage
 // ('server' is this lab's server); the Diagram tab places each hop on the arrow that stands for that stage.
 function hopList(trace) {
   const hops = [];

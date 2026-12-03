@@ -9,7 +9,7 @@
       "healthPath": "/api/health",
       "composeFile": "coding-agents-LAB/docker-compose.yml",
       "composeOverlays": [],
-      "notes": "Host-run: ./scripts/run.sh (port 7150). Docker: HOST_PORT=7150 docker compose up --build -d (published on 127.0.0.1 only). Mock and Real offline are loopback-only with zero outbound calls; Real with both gateway settings calls that one gateway; the lab never writes a person's own agent configuration (a real-agent run, host-run only, writes its own only in a throwaway folder that is deleted afterwards). No catalog id yet (placeholder D0 in the content pack).",
+      "notes": "Four tabs: Agent (opens first: pick an agent, its own window beside the evidence of its hook decision; Claude Code (real program) is one of the agents), How it works, Setup, Talk track. Host-run: ./scripts/run.sh (port 7150). Docker: HOST_PORT=7150 docker compose up --build -d (published on 127.0.0.1 only). Mock and Real offline are loopback-only with zero outbound calls; Real with both gateway settings calls that one gateway; the lab never writes a person's own agent configuration (a real-agent run, host-run only, writes its own only in a throwaway folder that is deleted afterwards). No catalog id yet (placeholder D0 in the content pack).",
       "catalogId": "D102"
     }
   ]

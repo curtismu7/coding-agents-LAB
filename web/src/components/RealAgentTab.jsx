@@ -249,7 +249,7 @@ export default function RealAgentTab({ story, mode, realState = null, realReason
         </section>
       </div>
   );
-  const tail = (<>
+  const ending = (<>
       {result && (
         <section className="panel" aria-label="How the run ended" data-testid="rt-result">
           <h3 className="panel__sub">How it ended</h3>
@@ -260,18 +260,21 @@ export default function RealAgentTab({ story, mode, realState = null, realReason
             : `Tripwire: ${result.tripwire.nonLoopback} connections left this machine from the agent`}{result.tripwire.sampler === "unavailable" ? "" : "."}{result.realState === "gateway" ? ` The lab's server made ${result.tripwire.gatewayCallsFromServer} call(s) to your AI Gateway.` : ""}{result.realState === "offline" ? " Offline: the lab's server made no call either." : ""} The stand-in model received {result.stubRequests} request(s).</p>
         </section>
       )}
+  </>);
+  const record = (<>
       {result && <RunObs mode={result.mode} obs={result.obs} />}
       <section className="panel">
         <AuditTable audit={audit} caption="Audit trail of this workspace: who ran what on which laptop (prompt text redacted)" />
       </section>
   </>);
-  if (layout) return <div className="stack" data-testid="real-agent-tab">{layout({ left: <>{head}{terminal}</>, right: <>{panels}{tail}</>, hooks, result, running })}</div>;
+  if (layout) return <div className="stack" data-testid="real-agent-tab">{layout({ left: <>{head}{terminal}</>, right: <>{panels}{ending}</>, below: record, hooks, result, running })}</div>;
   return (
     <div className="stack" data-testid="real-agent-tab">
       {head}
       {terminal}
       {panels}
-      {tail}
+      {ending}
+      {record}
     </div>
   );
 }

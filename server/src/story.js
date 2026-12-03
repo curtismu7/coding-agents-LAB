@@ -22,7 +22,7 @@ function agentView(a, cast, scenarios) {
     return { ...row, request: nativeRequest(a.id, call, ctxFor(cast)), responses };
   });
   // Per scenario: this agent's native hook request for that action, so the agent window can run
-  // a real scripted prompt (the same ones the Evaluate tab drives) instead of one per kind.
+  // a real scripted prompt (the same ones the Agent tab drives) instead of one per kind.
   const scenarioRequests = scenarios
     .map((sc) => {
       if (!a.channels[sc.kind]?.event || !a.channels[sc.kind]?.canInspect) return null;
@@ -54,7 +54,7 @@ export function renderTalkTrackMarkdown(cast) {
   const s = buildStory(cast, 'airlines');
   const parts = ['# Talk track', '', '<!-- Generated from server/src/data.js by `npm run talk-track`. Do not edit by hand. -->', '', `> Broader product claims: ${s.claimLabel}, from the Ping ID4AI Workforce H2 2026 deck, slide 49 (release ${s.release}). Vendor-doc checks, lab simulation and scoped gateway observations are distinct evidence layers.`, ''];
   for (const t of s.talkTrack) parts.push(`## ${t.title}`, '', t.say, '');
-  parts.push('## The seven actions on the Evaluate tab', '');
+  parts.push('## The seven actions on the Agent tab', '');
   s.scenarios.forEach((sc, i) => parts.push(`${i + 1}. **${sc.title}** (${sc.expected} by the rules). ${sc.lesson}`));
   return `${parts.join('\n')}\n`;
 }

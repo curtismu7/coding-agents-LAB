@@ -155,7 +155,7 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
         {source === "agent" ? <ClaudeSandbox key={`agent-${resetSignal}-${task}`} resetSignal={resetSignal} configured={configured} /> : <div className="cl-chat">
           <div className="cl-transcript" ref={transcript} tabIndex="0" role="log" aria-label="Conversation" aria-busy={busy} data-testid="claude-transcript">
             {source === "scripted" ? <>
-              <div className="cl-turn cl-turn--lab" data-testid="claude-greeting"><span className="cl-who">Scripted assistant · drawn by this lab</span><p>Hello. Pick a prompt below, or type it, and the lab’s Mock hook judges it. The result also appears in the evaluation panels under this window.</p></div>
+              <div className="cl-turn cl-turn--lab" data-testid="claude-greeting"><span className="cl-who">Scripted assistant · drawn by this lab</span><p>Hello. Pick a prompt below, or type it, and the lab’s Mock hook judges it. The result also appears in the evidence beside this window.</p></div>
               {scriptTurn && <div className="cl-turn cl-turn--you" data-testid="claude-script-turn">
                 <span className="cl-who">You</span><p>{visible(scriptTurn.hookRequest?.prompt || scriptTurn.call?.summary)}</p>
                 <section className="cl-tool" data-write={scriptTurn.outcome.native === "deny"}>
@@ -165,7 +165,7 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
               </div>}
               {unscripted && <div className="cl-turn cl-turn--you" data-testid="claude-unscripted">
                 <span className="cl-who">You</span><p>{visible(unscripted)}</p>
-                <div className="cl-said"><span className="cl-who">Scripted assistant</span><p>Which prompt did you mean? I only know the scripted ones, so nothing was evaluated or sent. Pick one below, use “Your own action” under this window, or choose a Claude source.</p></div>
+                <div className="cl-said"><span className="cl-who">Scripted assistant</span><p>Which prompt did you mean? I only know the scripted ones, so nothing was evaluated or sent. Pick one below, use “Your own action” under the two columns, or choose a Claude source.</p></div>
               </div>}
               {scriptPending && <p className="cl-wait" role="status">Evaluating the scripted hook event…</p>}
             </> : <>

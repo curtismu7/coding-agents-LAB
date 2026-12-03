@@ -69,7 +69,7 @@ export default function AgentsTab({ story }) {
         ) : <p className="field-error" data-testid="no-event">{ch.event && !ch.canInspect ? `${agent.name}'s ${ch.event} event carries no tool-result text. It cannot inspect or withhold the result, and it cannot undo the completed action. The lab sends no gateway request for this channel.` : `${agent.name} has no hook event for this kind of action, so a hook never sees it. This is a coverage gap: the endpoint sensor is what still finds it.`}</p>}
 
         <h3 className="panel__sub">The agent window — {agent.name} running its hook</h3>
-        <p className="muted" data-testid="aw-note">A little {agent.name}: press its control and it types the event above into its hook, then shows the native answer in this chrome. The request and the answers come from the same engine as the Evaluate tab; this window is the look-and-feel rehearsal, not the product UI.</p>
+        <p className="muted" data-testid="aw-note">A little {agent.name}: press its control and it types the event above into its hook, then shows the native answer in this chrome. The request and the answers come from the same engine as the Agent tab; this window is the look-and-feel rehearsal, not the product UI.</p>
         <AgentWindow agent={agent} kind={kind} />
       </section>
 

@@ -224,3 +224,19 @@ summary { cursor: pointer; font-weight: 700; font-size: 14px; }
 .push-pane { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font-family: var(--font-mono); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .prov-steps { margin: 0; padding-left: 22px; line-height: 1.5; overflow-wrap: anywhere; }
 .prov-steps li + li { margin-top: 6px; }
+
+/* The Agent tab (spec 2026-12-03): the shared two-column frame (agent-run/agent-run.css) holds the agent's own window on the left and the evidence on the
+   right. The lab only sizes its own wrappers; the shared columns keep their own rules. Each drawn window gets the width its own layout needs: the Cursor
+   window's three panes need about 800px, the real terminal about 640px (60 columns), the Claude window turns to one column by itself below 860px.
+   The evidence sits in a lab wrapper, so below 900px it follows the chat instead of coming first, and it can fold to a rail without unmounting. */
+.ca-agent { flex: 1 1 clamp(380px, 34vw, 520px); min-width: 0; max-width: 100%; }
+.ca-agent[data-window="cursor"] { flex-basis: 800px; }
+.ca-agent[data-window="real"] { flex-basis: 640px; }
+.ca-agent .claude-window, .ca-agent .cursor-window { margin-bottom: 0; }
+.ca-evidence { flex: 999 1 360px; min-width: 0; max-width: 100%; }
+.ca-evidence--folded { flex: 0 0 auto; }
+.ca-evidence__rail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; max-width: 200px; padding: 8px 12px; writing-mode: vertical-rl; }
+@media (max-width: 899px) {
+  .ca-evidence--folded { flex: 1 1 100%; }
+  .ca-evidence__rail { max-width: none; width: 100%; writing-mode: horizontal-tb; }
+}
