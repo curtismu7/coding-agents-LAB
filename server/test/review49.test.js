@@ -70,3 +70,28 @@ test('review 49.9: the app itself wires one lock into both routes', async () => 
     assert.deepEqual(guard.attempts, []);
   } finally { globalThis.fetch = real; }
 });
+
+const ask = async (content, stop) => createClaudeAgent({ env, fetchFn: async () => reply(content, stop) }).send('w-long', body([{ role: 'user', content: 'read it' }]));
+
+test('review 49b.1: a long reply that was paid for is shown, cut with a note, and a too-large write says why', async () => {
+  const long = await ask([{ type: 'text', text: 'word '.repeat(1500) }], 'max_tokens');
+  assert.equal(long.status, 200);
+  assert.equal(long.body.content[0].text.length, 6000);
+  assert.match(long.body.content[0].text, /\[cut here by the lab/);
+  const big = await ask([use('toolu_big', 'write_file', { path: 'sandbox:/retry.js', content: 'x'.repeat(6500) })], 'tool_use');
+  assert.equal(big.status, 502);
+  assert.equal(big.body.error, 'claude_too_large');
+  assert.match(big.body.message, /Reset/);
+});
+
+test('review 49b.2: the cut-off message gives advice the page can act on', async () => {
+  const out = await ask([use('toolu_w', 'write_file', { path: 'sandbox:/retry.js' })], 'max_tokens');
+  assert.match(out.body.message, /Reset this task/);
+});
+
+test('review 49b.3: a blank text block beside a tool request does not throw the request away', async () => {
+  const out = await ask([{ type: 'text', text: '\n\n' }, use('toolu_r')], 'tool_use');
+  assert.equal(out.status, 200);
+  assert.deepEqual(out.body.content, [use('toolu_r')]);
+  assert.equal((await ask([{ type: 'text', text: '  ' }], 'end_turn')).status, 502);
+});
