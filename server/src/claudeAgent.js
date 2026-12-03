@@ -1,9 +1,11 @@
 // Real Claude Messages replies with three explicitly mediated, lab-defined file tools. This is NOT
 // Claude Code or the Agent SDK: the browser owns bounded virtual files and returns their tool results.
 // This module never executes a requested tool or accesses a real file, shell, repository or MCP server.
-import { maskText } from './mask.js';
+import crypto from 'node:crypto';
+import { maskText, maskDeep } from './mask.js';
 import { findSecrets } from './detect.js';
 import { CLAUDE_URL, claudeChatConfig } from './claudeChat.js';
+import { createProcessBudget, PROCESS_LIMIT_NOTE } from './claudeBudget.js';
 
 export const AGENT_TOOLS = [
   { name: 'list_files', description: 'List names in this lab\'s virtual project. No real filesystem is accessed.', input_schema: { type: 'object', properties: {}, additionalProperties: false } },
@@ -11,11 +13,24 @@ export const AGENT_TOOLS = [
   { name: 'write_file', description: 'Prepare a proposed replacement for a supplied virtual file; the browser user must separately approve it before any browser-held content changes. No disk is accessed.', input_schema: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'], additionalProperties: false } },
 ];
 // resultChars leaves room for the `Virtual file: <name>` line a read adds to a full-size file; maxTokens leaves room to rewrite one.
-// turns is the number of user turns, so of paid submissions, one task may hold; requestChars bounds the history plus the virtual files.
-const MAX = { turns: 8, textChars: 4000, requestChars: 100000, blocks: 8, chars: 6000, files: 40, fileChars: 6000, resultChars: 6200, maxTokens: 4096, replyBytes: 256 * 1024 };
+// turns is the number of user turns, so of paid submissions, one task may hold. requestChars bounds the history that goes upstream; the browser-held
+// virtual files never go upstream except inside a tool result, so they are bounded on their own (workspaceChars, files, fileChars).
+const MAX = { turns: 8, textChars: 4000, requestChars: 100000, workspaceChars: 100000, blocks: 8, chars: 6000, files: 40, fileChars: 6000, resultChars: 6200, maxTokens: 4096, replyBytes: 256 * 1024 };
 export const TOO_LARGE_NOTE = 'This task is too large to send. Nothing was sent: start a new task.';
-// Never throws: a body nested too deeply to serialise is just not a request.
-const tooLarge = (value) => { try { return JSON.stringify({ messages: value?.messages, workspace: value?.workspace }).length > MAX.requestChars; } catch { return false; } };
+export const HISTORY_NOTE = 'This task was not started by this server, or its history was changed, or the lab server restarted since. Nothing was sent: start a new task.';
+
+// Every model turn in a history is one this server produced: each reply leaves with an HMAC-SHA256 tag over its content, under a random key made when the
+// process starts. The key is never logged, returned or exported, so a restart invalidates open tasks, and the browser can carry a tag but not make one.
+const SECRET = crypto.randomBytes(32);
+const TAG = /^[A-Za-z0-9_-]{43}$/;
+// A fixed field order and one JSON array per block, so the tag does not depend on how a client orders keys.
+const canonical = (content) => JSON.stringify(content.map((block) => (block.type === 'text' ? ['t', block.text] : ['u', block.id, block.name, block.input.path ?? null, block.input.content ?? null])));
+// Exported for the tests, which stand in for a reply this server produced; nothing else calls it.
+export const signAgentTurn = (content) => crypto.createHmac('sha256', SECRET).update(canonical(content)).digest('base64url');
+const genuine = (content, tag) => typeof tag === 'string' && TAG.test(tag) && crypto.timingSafeEqual(Buffer.from(tag), Buffer.from(signAgentTurn(content)));
+// Never throws: a value nested too deeply to serialise is just too large.
+const chars = (value) => { try { return JSON.stringify(value).length; } catch { return Infinity; } };
+const upstreamOf = (messages) => messages.map(({ role, content }) => ({ role, content }));
 const nonEmpty = (value, max = MAX.chars) => typeof value === 'string' && value.trim() && value.length <= max;
 // A flat, explicitly supplied virtual name. It is never converted to an OS path and never passed to fs.
 export const sandboxPath = (value) => typeof value === 'string' && /^sandbox:\/[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(value) && !/(?:^|[._-])(?:env|credentials?)(?:$|[._-])/i.test(value.slice(9));
@@ -42,32 +57,43 @@ export function validAgentBlocks(value, upstream = false) {
   return true;
 }
 
-export function validateAgentInput(value) {
-  if (!exact(value, ['messages', 'workspace', 'confirmExternal']) || value.confirmExternal !== true && value.confirmExternal !== false) return null;
+// problem is 'shape' (not a request we accept), 'size' (too large to send) or 'history' (well formed, but a model turn this server did not produce).
+function inspect(value) {
+  const bad = (problem) => ({ problem });
+  if (!exact(value, ['messages', 'workspace', 'confirmExternal']) || value.confirmExternal !== true && value.confirmExternal !== false) return bad('shape');
   const { messages, workspace } = value;
   // One prompt, then at most seven more user turns, each after one model turn. What a later user turn may be follows from that model turn.
-  if (!Array.isArray(messages) || messages.length % 2 !== 1 || messages.length > MAX.turns * 2 - 1) return null;
-  if (!messages.every((message, index) => exact(message, ['role', 'content']) && message.role === (index % 2 ? 'assistant' : 'user'))) return null;
-  if (!nonEmpty(messages[0].content, MAX.textChars)) return null;
+  if (!Array.isArray(messages) || messages.length % 2 !== 1 || messages.length > MAX.turns * 2 - 1) return bad('shape');
+  if (!messages.every((message, index) => message?.role === (index % 2 ? 'assistant' : 'user') && exact(message, message.role === 'assistant' ? ['role', 'content', 'tag'] : ['role', 'content']))) return bad('shape');
+  if (!nonEmpty(messages[0].content, MAX.textChars)) return bad('shape');
   const requested = [];
   const answered = [];
   for (let i = 1; i < messages.length; i += 2) {
     const reply = messages[i].content;
-    if (!validAgentBlocks(reply)) return null;
+    if (!validAgentBlocks(reply)) return bad('shape');
     const calls = reply.filter((block) => block.type === 'tool_use');
     const { content } = messages[i + 1];
     // A reply in words may be followed only by the visitor's own words: a string, never blocks (so no image, document or invented result).
-    if (!calls.length) { if (!nonEmpty(content, MAX.textChars)) return null; continue; }
+    if (!calls.length) { if (!nonEmpty(content, MAX.textChars)) return bad('shape'); continue; }
     // A reply with tool requests may be followed only by exactly their results, in order: no free text beside or instead of them.
-    if (!Array.isArray(content) || content.length !== calls.length || content.some((result, index) => !exact(result, ['type', 'tool_use_id', 'content']) || result.type !== 'tool_result' || result.tool_use_id !== calls[index].id || !nonEmpty(result.content, MAX.resultChars))) return null;
+    if (!Array.isArray(content) || content.length !== calls.length || content.some((result, index) => !exact(result, ['type', 'tool_use_id', 'content']) || result.type !== 'tool_result' || result.tool_use_id !== calls[index].id || !nonEmpty(result.content, MAX.resultChars))) return bad('shape');
     requested.push(...calls.map((block) => block.id));
     answered.push(...content.map((result) => result.tool_use_id));
   }
-  if (new Set(requested).size !== requested.length || new Set(answered).size !== answered.length || requested.length !== answered.length) return null;
-  if (!Array.isArray(workspace) || workspace.length > MAX.files || workspace.some((file) => !exact(file, ['path', 'content']) || !sandboxPath(file.path) || typeof file.content !== 'string' || file.content.length > MAX.fileChars)) return null;
+  if (new Set(requested).size !== requested.length || new Set(answered).size !== answered.length || requested.length !== answered.length) return bad('shape');
+  if (!Array.isArray(workspace) || workspace.length > MAX.files || workspace.some((file) => !exact(file, ['path', 'content']) || !sandboxPath(file.path) || typeof file.content !== 'string' || file.content.length > MAX.fileChars)) return bad('shape');
   const paths = workspace.map((file) => file.path);
-  if (new Set(paths).size !== paths.length || tooLarge(value)) return null;
-  return { messages, workspace };
+  if (new Set(paths).size !== paths.length) return bad('shape');
+  const upstream = upstreamOf(messages);
+  if (chars(upstream) > MAX.requestChars || chars(workspace) > MAX.workspaceChars) return bad('size');
+  if (messages.some((message, index) => index % 2 && !genuine(message.content, message.tag))) return bad('history');
+  return { messages: upstream, workspace };
+}
+
+// The history that would go upstream (tags removed) and the browser's virtual files, or null.
+export function validateAgentInput(value) {
+  const checked = inspect(value);
+  return checked.problem ? null : checked;
 }
 
 // A reply that was paid for is not thrown away over its prose: blank text blocks are dropped and a long one is cut, with a note. It is masked
@@ -93,15 +119,16 @@ const system = [
 const rejected = (status, error, message) => ({ status, body: { error, message } });
 
 // `lock` is shared with the text chat (app.js), so the process has one paid request in flight, not one per source.
-export function createClaudeAgent({ env = process.env, fetchFn = fetch, timeoutMs = 15000, perHour = 24, now = () => Date.now(), lock = { active: false } } = {}) {
+export function createClaudeAgent({ env = process.env, fetchFn = fetch, timeoutMs = 15000, perHour = 24, now = () => Date.now(), lock = { active: false }, processBudget = createProcessBudget({ now }) } = {}) {
   const calls = new Map();
   let config = null;
   const cfg = () => (env === process.env ? claudeChatConfig(env) : config ??= claudeChatConfig(env));
   const status = () => ({ source: 'claude-api', agentRuntime: 'lab-simulated', virtualTools: AGENT_TOOLS.map((tool) => tool.name), history: 'browser-only', streaming: false, configured: cfg().configured, model: cfg().model });
   async function send(id, input) {
-    const validated = validateAgentInput(input);
-    if (!validated && tooLarge(input)) return rejected(413, 'agent_too_large', TOO_LARGE_NOTE);
-    if (!validated) return rejected(400, 'bad_agent_turn', 'Send bounded text/tool turns, valid sandbox:/ names, and the browser-held virtual project.');
+    const validated = inspect(input);
+    if (validated.problem === 'size') return rejected(413, 'agent_too_large', TOO_LARGE_NOTE);
+    if (validated.problem === 'history') return rejected(400, 'agent_history_unrecognised', HISTORY_NOTE);
+    if (validated.problem) return rejected(400, 'bad_agent_turn', 'Send bounded text/tool turns, valid sandbox:/ names, and the browser-held virtual project.');
     if (input.confirmExternal !== true) return rejected(409, 'confirmation_required', 'Confirm each text or tool-result submission to Anthropic separately.');
     if (!cfg().configured || !cfg().modelValid) return rejected(409, 'claude_not_configured', 'Real Claude needs the owner-supplied shared server-side key and an accepted model identifier.');
     const at = now();
@@ -109,8 +136,9 @@ export function createClaudeAgent({ env = process.env, fetchFn = fetch, timeoutM
     while (calls.size >= 1000) calls.delete(calls.keys().next().value);
     const old = calls.get(id) || [];
     if (old.length >= perHour) return rejected(429, 'claude_rate_limited', 'The lab’s hourly Claude API limit for this workspace is reached.');
+    if (processBudget.full()) return rejected(429, 'claude_process_limit', PROCESS_LIMIT_NOTE);
     if (lock.active) return rejected(429, 'claude_busy', 'Another Claude API request is in flight.');
-    calls.set(id, [...old, at]); lock.active = true;
+    calls.set(id, [...old, at]); processBudget.spend(); lock.active = true;
     try {
       const response = await fetchFn(CLAUDE_URL, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs), headers: { accept: 'application/json', 'content-type': 'application/json', 'x-api-key': cfg().apiKey, 'anthropic-version': '2023-06-01' }, body: JSON.stringify({ model: cfg().model, max_tokens: MAX.maxTokens, system, tools: AGENT_TOOLS, tool_choice: { type: 'auto' }, messages: validated.messages, stream: false }) });
       if (!response.body) throw new Error('missing upstream body');
@@ -143,7 +171,10 @@ export function createClaudeAgent({ env = process.env, fetchFn = fetch, timeoutM
         // only the same strict four-field tool requests that our validator accepts from a visitor.
         return { type: 'tool_use', id: part.id, name: part.name, input: part.input };
       });
-      return { status: 200, body: { content, model: cfg().model, stopReason: parsed.stop_reason, source: 'claude-api', aiGenerated: true, agentRuntime: 'lab-simulated', tools: 'browser-confirmed-virtual-files', history: 'browser-only' } };
+      // What the browser will hold is what the route's response mask leaves, so that is what is signed; it must still be a reply we would accept back.
+      const shown = maskDeep(content);
+      if (!validAgentBlocks(shown)) throw new Error('masked reply is not a valid turn');
+      return { status: 200, body: { content: shown, tag: signAgentTurn(shown), model: cfg().model, stopReason: parsed.stop_reason, source: 'claude-api', aiGenerated: true, agentRuntime: 'lab-simulated', tools: 'browser-confirmed-virtual-files', history: 'browser-only' } };
     } catch {
       return rejected(502, 'claude_upstream', 'Claude API could not answer. No virtual action was taken; no retry was made.');
     } finally { lock.active = false; }

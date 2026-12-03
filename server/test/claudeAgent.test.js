@@ -1,7 +1,7 @@
 import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AGENT_TOOLS, createClaudeAgent, sandboxPath, validAgentBlocks, validateAgentInput } from '../src/claudeAgent.js';
+import { AGENT_TOOLS, createClaudeAgent, sandboxPath, signAgentTurn, validAgentBlocks, validateAgentInput } from '../src/claudeAgent.js';
 import { CLAUDE_DEFAULT_MODEL, CLAUDE_HOST, CLAUDE_URL } from '../src/claudeChat.js';
 import { withServer, post } from './helpers.js';
 
@@ -10,7 +10,9 @@ const workspace = [{ path: 'sandbox:/retry.js', content: 'export function retry(
 const use = (id, name = 'read_file', input = { path: 'sandbox:/retry.js' }) => ({ type: 'tool_use', id, name, input });
 const result = (id, content = 'export function retry(fn) { return fn(); }') => ({ type: 'tool_result', tool_use_id: id, content });
 const prompt = (content = 'Read sandbox:/retry.js, improve its handling of a failed attempt, wait for my approval to write it, then explain the change. Do not list files unless needed.') => ({ role: 'user', content });
-const body = (messages = [prompt()]) => ({ messages, workspace, confirmExternal: true });
+// Every model turn a browser hands back carries the tag this server gave that reply. The tests stand in for the browser: they tag the turns they build.
+const seal = (messages) => messages.map((m) => { try { return m?.role === 'assistant' && Array.isArray(m.content) && !('tag' in m) ? { ...m, tag: signAgentTurn(m.content) } : m; } catch { return m; } });
+const body = (messages = [prompt()]) => ({ messages: seal(messages), workspace, confirmExternal: true });
 const reply = (content = [{ type: 'text', text: 'The proposed virtual edit awaits your approval.' }], stop = 'end_turn', model = CLAUDE_DEFAULT_MODEL) => new Response(JSON.stringify({ type: 'message', role: 'assistant', model, stop_reason: stop, content }), { status: 200 });
 
 test('the tool list is exactly list, read and write of bounded flat virtual files', () => {
@@ -233,28 +235,24 @@ test('a reply in the history is still only text and our three tools', () => {
 });
 
 // The size is counted on what would be sent on: the history and the virtual files.
-const sized = (chars) => {
-  const messages = [prompt('start'), ...Array.from({ length: 7 }, () => [said('y'.repeat(6000)), typed('z'.repeat(4000))]).flat()];
-  const files = Array.from({ length: 6 }, (_, i) => ({ path: `sandbox:/f${i}.js`, content: '' }));
-  let missing = chars - JSON.stringify({ messages, workspace: files }).length;
-  for (const file of files) { const take = Math.max(0, Math.min(6000, missing)); file.content = 'w'.repeat(take); missing -= take; }
-  assert.equal(missing, 0, 'the fixture must reach the wanted size');
-  return { messages, workspace: files, confirmExternal: true };
-};
+// A history whose upstream JSON is exactly `chars` long (the browser-held files are bounded on their own, see review51.test.js).
+const blocks = (count) => Array.from({ length: count }, () => ({ type: 'text', text: 'y'.repeat(6000) }));
+const make = (last) => [prompt('q'.repeat(4000)), { role: 'assistant', content: blocks(8) }, typed('z'.repeat(4000)), { role: 'assistant', content: blocks(7) }, typed(last)];
+const sized = (chars) => ({ messages: seal(make('l'.repeat(chars - JSON.stringify(make('')).length))), workspace, confirmExternal: true });
 
-test('a request may hold 100000 characters and not one more; over it the answer says to start a new task and nothing is sent', async () => {
-  assert.equal(JSON.stringify({ messages: sized(100000).messages, workspace: sized(100000).workspace }).length, 100000);
+test('a history may hold 100000 characters and not one more; over it the answer says to start a new task and nothing is sent', async () => {
+  assert.equal(JSON.stringify(make('l'.repeat(100000 - JSON.stringify(make('')).length))).length, 100000);
   assert.ok(validateAgentInput(sized(100000)));
   assert.equal(validateAgentInput(sized(100001)), null);
   const count = await withAgent(async (url) => {
     const ok = await post(url, '/api/claude-agent', sized(100000), { 'x-workspace': 'w-size' });
     assert.equal(ok.status, 200, 'the body limit of the route lets a full-size request in');
-    for (const value of [sized(100001), { ...sized(100000), confirmExternal: false, workspace: [...sized(100000).workspace, { path: 'sandbox:/more.js', content: 'm' }] }]) {
+    for (const value of [sized(100001), { ...sized(100002), confirmExternal: false }]) {
       const r = await post(url, '/api/claude-agent', value, { 'x-workspace': 'w-big' }); const out = await r.json();
       assert.equal(r.status, 413); assert.equal(out.error, 'agent_too_large'); assert.match(out.message, /start a new task/i);
     }
     // Over the route's body limit (bytes), for example from characters that take three bytes each: the same advice.
-    for (const content of ['x'.repeat(200000), '\u4e2d'.repeat(50000)]) {
+    for (const content of ['x'.repeat(300000), '\u4e2d'.repeat(100000)]) {
       const r = await post(url, '/api/claude-agent', body([prompt(content)]), { 'x-workspace': 'w-big' }); const out = await r.json();
       assert.equal(r.status, 413); assert.equal(out.error, 'too_large'); assert.match(out.message, /start a new task/i);
     }

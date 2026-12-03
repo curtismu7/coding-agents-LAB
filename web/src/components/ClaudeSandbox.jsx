@@ -52,10 +52,10 @@ const TASKS = [
   { title: "Check it against the notes", text: "Read sandbox:/README.md and sandbox:/retry.js and say where the code does not do what the notes ask. Do not change any file." },
 ];
 
-// What the server accepts as history: the roles, the text and the three-field tool requests. A reply's model name and each card's local
-// result are this page's own and are not part of a turn (the results travel in the following user turn).
+// What the server accepts as history: the roles, the text and the three-field tool requests, and for a model turn the tag the server gave that reply
+// (it only accepts turns it produced). A reply's model name and each card's local result are this page's own and are not part of a turn.
 const wireTurn = (message) => message.role !== "assistant" ? { role: message.role, content: message.content }
-  : { role: "assistant", content: message.content.map((block) => block.type === "text" ? { type: "text", text: block.text } : { type: "tool_use", id: block.id, name: block.name, input: block.input }) };
+  : { role: "assistant", content: message.content.map((block) => block.type === "text" ? { type: "text", text: block.text } : { type: "tool_use", id: block.id, name: block.name, input: block.input }), tag: message.tag };
 
 // The chat column and the virtual project of the simulated-tools source: two siblings in the window's grid.
 export default function ClaudeSandbox({ resetSignal = 0, configured = true }) {
@@ -66,6 +66,7 @@ export default function ClaudeSandbox({ resetSignal = 0, configured = true }) {
   const [sending, setSending] = useState(false);
   const [lost, setLost] = useState(0); // submissions that may have been paid for and brought no reply
   const [error, setError] = useState("");
+  const [unknownTask, setUnknownTask] = useState(false); // the server does not recognise this task's history
   const [editing, setEditing] = useState(null);
   const [selected, setSelected] = useState("sandbox:/retry.js");
   const seq = useRef(0);
@@ -82,7 +83,7 @@ export default function ClaudeSandbox({ resetSignal = 0, configured = true }) {
   const sendable = configured && !capped && (typing ? Boolean(draft.trim()) : readyForModel);
   const reset = () => {
     seq.current += 1; controller.current?.abort(); controller.current = null; submitting.current = false;
-    setMessages([]); setFiles(structuredClone(INITIAL_VIRTUAL_PROJECT)); setDraft(TASKS[0].text); setLost(0); setError(""); setConfirmed(false); setSending(false); setEditing(null); setSelected("sandbox:/retry.js");
+    setMessages([]); setFiles(structuredClone(INITIAL_VIRTUAL_PROJECT)); setDraft(TASKS[0].text); setLost(0); setError(""); setUnknownTask(false); setConfirmed(false); setSending(false); setEditing(null); setSelected("sandbox:/retry.js");
   };
   useEffect(() => { reset(); }, [resetSignal]);
   useEffect(() => () => { ++seq.current; controller.current?.abort(); }, []);
@@ -98,15 +99,16 @@ export default function ClaudeSandbox({ resetSignal = 0, configured = true }) {
     const outgoing = [...snapshot, { role: "user", content }];
     const typed = typing;
     const mine = ++seq.current; controller.current = new AbortController(); submitting.current = true;
-    setSending(true); setError(""); setConfirmed(false);
+    setSending(true); setError(""); setUnknownTask(false); setConfirmed(false);
     try {
       const { ok, status, body } = await postJson("/api/claude-agent", { messages: outgoing.map(wireTurn), workspace: workspaceSnapshot, confirmExternal: true }, controller.current.signal);
       if (mine !== seq.current) return;
       if (!ok) {
         if (!REFUSED_BY_THE_LAB.includes(status)) setLost((count) => count + 1);
+        setUnknownTask(body.error === "agent_history_unrecognised");
         setError(body.message || "Claude could not answer. The conversation is retained, and no automatic retry was made."); return;
       }
-      setMessages([...outgoing, { role: "assistant", content: body.content, model: body.model }]);
+      setMessages([...outgoing, { role: "assistant", content: body.content, model: body.model, tag: body.tag }]);
       if (typed) setDraft("");
     } catch (e) {
       if (mine === seq.current && e.name !== "AbortError") { setLost((count) => count + 1); setError("The request failed before a reply arrived. Nothing continued automatically."); }
@@ -158,7 +160,7 @@ export default function ClaudeSandbox({ resetSignal = 0, configured = true }) {
         </div>)}
         {sending && <p className="cl-wait" role="status">Waiting for one real Claude reply…</p>}
       </div>
-      {error && <p className="cl-error" role="alert" data-testid="claude-error">{visible(error)}</p>}
+      {error && <p className="cl-error" role="alert" data-testid="claude-error">{visible(error)}{unknownTask && <> <button type="button" onClick={reset}>Start a new task</button></>}</p>}
       {capped ? <div className="cl-composer" data-testid="agent-cap">
         <p>{used} of {MAX_SUBMISSIONS} paid submissions used. This task sends nothing more; cards in the last reply still run here.</p>
         <div className="cl-foot"><span>Reset starts a new task with the original virtual project.</span><button type="button" className="primary" onClick={reset}>Reset task</button></div>

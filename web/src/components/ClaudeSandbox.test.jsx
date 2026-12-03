@@ -3,11 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ClaudeSandbox, { INITIAL_VIRTUAL_PROJECT, runVirtualTool } from "./ClaudeSandbox";
 import * as api from "../api";
-import { validateAgentInput } from "../../../server/src/claudeAgent.js";
+import { signAgentTurn, validateAgentInput } from "../../../server/src/claudeAgent.js";
 
 const post = () => vi.spyOn(api, "postJson");
 const use = (id, name = "read_file", input = { path: "sandbox:/retry.js" }) => ({ type: "tool_use", id, name, input });
-const answer = (content, stopReason = "tool_use") => ({ ok: true, body: { content, stopReason, model: "claude-test", source: "claude-api" } });
+// A reply carries the tag this server gives every reply; the page must hand it back with the turn.
+const answer = (content, stopReason = "tool_use") => ({ ok: true, body: { content, tag: signAgentTurn(content), stopReason, model: "claude-test", source: "claude-api" } });
 
 async function mount() {
   const request = post();
@@ -99,7 +100,7 @@ describe("Real Claude with virtual tools", () => {
     expect(screen.queryByTestId("agent-draft")).toBeNull();
     expect(screen.queryByTestId("agent-consent")).toBeNull();
     // a ninth turn built by hand is refused by the server's validator too
-    const ninth = { ...request.mock.calls[7][1], messages: [...request.mock.calls[7][1].messages, { role: "assistant", content: [{ type: "text", text: "reply 8" }] }, { role: "user", content: "nine" }] };
+    const ninth = { ...request.mock.calls[7][1], messages: [...request.mock.calls[7][1].messages, { role: "assistant", content: [{ type: "text", text: "reply 8" }], tag: signAgentTurn([{ type: "text", text: "reply 8" }]) }, { role: "user", content: "nine" }] };
     expect(validateAgentInput(ninth)).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Reset task" }));
     expect(screen.queryByTestId("agent-cap")).toBeNull();
@@ -297,5 +298,45 @@ describe("the default task can finish inside the page", () => {
     expect(task).toMatch(/approve it on the card/);
     expect(task).toMatch(/do not ask me first/);
     expect(task).not.toMatch(/Wait for my approval before writing/);
+  });
+});
+
+describe("review 51: signed history", () => {
+  it("hands each reply's tag back with the turn, and the server's validator accepts the whole task", async () => {
+    const request = await mount();
+    request.mockResolvedValueOnce(answer([{ type: "text", text: "Reading." }, use("toolu_read1")]));
+    await userEvent.click(screen.getByTestId("agent-submit"));
+    await userEvent.click(await screen.findByTestId("run-virtual-tool"));
+    await userEvent.click(screen.getByTestId("agent-consent"));
+    request.mockResolvedValueOnce(answer([{ type: "text", text: "All good." }], "end_turn"));
+    await userEvent.click(screen.getByTestId("agent-submit"));
+    await screen.findByText("All good.");
+    await userEvent.type(screen.getByTestId("agent-draft"), "And then?");
+    await userEvent.click(screen.getByTestId("agent-consent"));
+    request.mockResolvedValueOnce(answer([{ type: "text", text: "Nothing." }], "end_turn"));
+    await userEvent.click(screen.getByTestId("agent-submit"));
+    await screen.findByText("Nothing.");
+    const last = request.mock.calls[2][1].messages;
+    expect(last.filter((m) => m.role === "assistant").every((m) => /^[A-Za-z0-9_-]{43}$/.test(m.tag))).toBe(true);
+    expect(last.filter((m) => m.role === "user").every((m) => !("tag" in m))).toBe(true);
+    for (const [, sent] of request.mock.calls) expect(validateAgentInput(sent)).not.toBeNull();
+  });
+
+  it("when the server does not know the task (it restarted, or the history was changed) it says so and offers New task", async () => {
+    const request = await mount();
+    request.mockResolvedValueOnce(answer([{ type: "text", text: "First." }], "end_turn"));
+    await userEvent.click(screen.getByTestId("agent-submit"));
+    await screen.findByText("First.");
+    await userEvent.type(screen.getByTestId("agent-draft"), "Carry on");
+    await userEvent.click(screen.getByTestId("agent-consent"));
+    request.mockResolvedValueOnce({ ok: false, status: 400, body: { error: "agent_history_unrecognised", message: "This task was not started by this server, or its history was changed, or the lab server restarted since. Nothing was sent: start a new task." } });
+    await userEvent.click(screen.getByTestId("agent-submit"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/restarted/);
+    expect(screen.getByTestId("agent-count")).toHaveTextContent("1 of 8"); // the lab turned it away: nothing was spent
+    await userEvent.click(screen.getByRole("button", { name: "Start a new task" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText("First.")).toBeNull();
+    expect(screen.getByTestId("agent-count")).toHaveTextContent("0 of 8");
+    expect(screen.getByTestId("agent-consent")).not.toBeChecked();
   });
 });

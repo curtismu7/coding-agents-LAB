@@ -6,6 +6,7 @@
 // redirects, retries, streaming, arbitrary headers or unbounded history. Upstream bodies and transport
 // errors stay on the server and are never logged. fetchFn and the clocks are injectable for offline tests.
 import { maskText } from './mask.js';
+import { createProcessBudget, PROCESS_LIMIT_NOTE } from './claudeBudget.js';
 
 export const CLAUDE_API_KEY = 'ANTHROPIC_API_KEY';
 export const CLAUDE_MODEL_KEY = 'CODING_AGENTS_LAB_CLAUDE_MODEL';
@@ -66,7 +67,7 @@ function validModelAnswer(body, expectedModel) {
 const view = { source: 'claude-api', history: 'browser-only', tools: false, streaming: false };
 const rejected = (status, error, message) => ({ status, body: { error, message } });
 
-export function createClaudeChat({ env = process.env, fetchFn = fetch, timeoutMs = 15000, now = () => Date.now(), perHour = 40, lock = { active: false } } = {}) {
+export function createClaudeChat({ env = process.env, fetchFn = fetch, timeoutMs = 15000, now = () => Date.now(), perHour = 40, lock = { active: false }, processBudget = createProcessBudget({ now }) } = {}) {
   const calls = new Map(); // no prompt text; the existing workspace rule permits only a small id
   const MAX_WORKSPACES = 1000;
   let config = null;
@@ -87,8 +88,9 @@ export function createClaudeChat({ env = process.env, fetchFn = fetch, timeoutMs
     while (calls.size >= MAX_WORKSPACES) calls.delete(calls.keys().next().value);
     const old = calls.get(ws) || [];
     if (old.length >= budget.limit) { calls.set(ws, old); return rejected(429, 'claude_rate_limited', 'The lab’s hourly Claude API limit for this workspace is reached. Use the scripted prompts or try again later.'); }
+    if (processBudget.full()) return rejected(429, 'claude_process_limit', PROCESS_LIMIT_NOTE);
     if (lock.active) return rejected(429, 'claude_busy', 'Another Claude API request is in flight. Try again when it finishes.');
-    calls.set(ws, [...old, t]);
+    calls.set(ws, [...old, t]); processBudget.spend();
     lock.active = true;
     try {
       // redirect: error is an additional guard: fixed origin only, and never a redirected credential.
