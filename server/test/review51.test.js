@@ -146,7 +146,7 @@ test('review 51.4: the body limits hold on every spelling the router accepts', a
     }
     const hook = await post(url, '/api/hook/', { agent: 'claude-code', event: 'x', payload: { text: 'h'.repeat(40000) } });
     assert.notEqual(hook.status, 413, 'the hook\'s 256 KB limit also follows the normalised path');
-    const other = await post(url, '/api/claude-chat/', { messages: 'x'.repeat(80000) });
+    const other = await post(url, '/api/claude-chat/', { messages: 'x'.repeat(400000) });
     assert.equal(other.status, 413); assert.equal((await other.json()).error, 'too_large');
     const bigHook = await post(url, '/api/hook/', { agent: 'claude-code', event: 'x', payload: { text: 'h'.repeat(300000) } });
     assert.equal(bigHook.status, 413); assert.deepEqual(await bigHook.json(), { error: 'too_large' });

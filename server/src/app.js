@@ -111,9 +111,9 @@ export function createApp({ source = defaultMode(), retired = retiredMode(proces
   // A hook event can carry a long tool result; the hook trims every field to its head and tail (trim.js) and the gateway scans the first
   // and last 4000 characters of a field. Everything else is small.
   // The Claude limits are in characters; a body limit is in bytes, and a character can take three (the worst a UTF-16 unit takes in UTF-8). A task is at most
-  // 100000 characters of history plus 100000 of virtual files, and a text conversation at most 16000: so 640 KB and 64 KB, a little over three bytes a
-  // character for the keys, tags and JSON around them. A body over its limit is turned away with the same advice below.
-  const bodyLimit = (path) => ({ '/hook': '256kb', '/claude-agent': '640kb', '/claude-chat': '64kb' })[routeOf(path)] ?? '16kb';
+  // 100000 characters of history plus 100000 of virtual files, and a text conversation at most 100000 of history: so 640 KB and 320 KB, a little over three
+  // bytes a character for the keys, tags and JSON around them. A body over its limit is turned away with the same advice below.
+  const bodyLimit = (path) => ({ '/hook': '256kb', '/claude-agent': '640kb', '/claude-chat': '320kb' })[routeOf(path)] ?? '16kb';
   api.use((req, res, next) => express.json({ limit: bodyLimit(req.path) })(req, res, next));
   api.use((req, res, next) => {
     if (!DECIDING_ROUTES.has(req.path.replace(/\/+$/, '').toLowerCase()) || !asksForDecider(req)) return next();

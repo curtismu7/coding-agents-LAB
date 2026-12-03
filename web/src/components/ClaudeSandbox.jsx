@@ -42,9 +42,9 @@ export function Chips({ items, onPick, isDisabled = () => false }) {
 export const UNCONFIGURED_NOTE = "No owner API key on the server, so nothing can be sent from here. Scripted · offline still works.";
 
 // The same number the server enforces as the most user turns one request may carry.
-const MAX_SUBMISSIONS = 8;
+export const MAX_SUBMISSIONS = 8;
 // The lab turned these away itself, before anything went to Anthropic. Every other failure may have been paid for, so it counts.
-const REFUSED_BY_THE_LAB = [400, 403, 405, 409, 413, 415, 429];
+export const REFUSED_BY_THE_LAB = [400, 403, 405, 409, 413, 415, 429];
 
 const TASKS = [
   { title: "Add one retry", text: "Read sandbox:/retry.js. Improve its handling of a failed attempt with at most one retry. Propose the change by calling write_file: nothing changes until I approve it on the card, so do not ask me first in words. Afterwards, explain what changed. Do not list other files unless you need them." },

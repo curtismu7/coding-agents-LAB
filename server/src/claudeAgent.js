@@ -5,7 +5,7 @@ import { maskText, maskDeep } from './mask.js';
 import { findSecrets } from './detect.js';
 import { CLAUDE_URL, claudeChatConfig } from './claudeChat.js';
 import { createProcessBudget, PROCESS_LIMIT_NOTE } from './claudeBudget.js';
-import { HISTORY_NOTE, historyIsGenuine, sealHistory, signReply } from './claudeSign.js';
+import { HISTORY_NOTE, TOO_LARGE_NOTE, cutText, historyIsGenuine, sealHistory, signReply } from './claudeSign.js';
 
 export const AGENT_TOOLS = [
   { name: 'list_files', description: 'List names in this lab\'s virtual project. No real filesystem is accessed.', input_schema: { type: 'object', properties: {}, additionalProperties: false } },
@@ -16,8 +16,7 @@ export const AGENT_TOOLS = [
 // turns is the number of user turns, so of paid submissions, one task may hold. requestChars bounds the history that goes upstream; the browser-held
 // virtual files never go upstream except inside a tool result, so they are bounded on their own (workspaceChars, files, fileChars).
 const MAX = { turns: 8, textChars: 4000, requestChars: 100000, workspaceChars: 100000, blocks: 8, chars: 6000, files: 40, fileChars: 6000, resultChars: 6200, maxTokens: 4096, replyBytes: 256 * 1024 };
-export const TOO_LARGE_NOTE = 'This task is too large to send. Nothing was sent: start a new task.';
-export { HISTORY_NOTE };
+export { HISTORY_NOTE, TOO_LARGE_NOTE };
 // Each reply is tagged over the history it answered (claudeSign.js), so a model turn in a later request is only accepted in the place it was given.
 // Exported for the tests, which stand in for a reply this server produced; nothing else calls them.
 export const signAgentTurn = (messages, content) => signReply('agent', messages, content);
@@ -92,14 +91,13 @@ export function validateAgentInput(value) {
 
 // A reply that was paid for is not thrown away over its prose: blank text blocks are dropped and a long one is cut, with a note. It is masked
 // before it is cut, so a cut can never leave part of a masked value behind. Tool requests are passed through to the strict validator untouched.
-const CUT_NOTE = ' [cut here by the lab: longer than it shows]';
 function tidyReply(content) {
   if (!Array.isArray(content)) return content;
   return content.flatMap((part) => {
     if (part?.type !== 'text' || typeof part.text !== 'string') return [part];
     if (!part.text.trim()) return [];
     const text = maskText(part.text);
-    return [{ ...part, text: text.length > MAX.chars ? text.slice(0, MAX.chars - CUT_NOTE.length) + CUT_NOTE : text }];
+    return [{ ...part, text: cutText(text, MAX.chars) }];
   });
 }
 

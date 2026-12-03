@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, postJson } from "../api";
 import { visible } from "../safeText";
 import "./ClaudeWindow.css";
-import ClaudeSandbox, { Chips, UNCONFIGURED_NOTE, useFollow } from "./ClaudeSandbox";
+import ClaudeSandbox, { Chips, MAX_SUBMISSIONS, REFUSED_BY_THE_LAB, UNCONFIGURED_NOTE, useFollow } from "./ClaudeSandbox";
 
 const SOURCES = [
   { id: "scripted", name: "Scripted · offline", short: "Free. No model.", about: "The lab’s hook simulation judges a fixed prompt. It is not a model conversation, and nothing is sent to a model." },
@@ -32,7 +32,8 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
   const [confirmed, setConfirmed] = useState(false);
   const [messages, setMessages] = useState([]);
   const [error, setError] = useState("");
-  const [unknownChat, setUnknownChat] = useState(false); // the server does not recognise this conversation
+  const [unknownChat, setUnknownChat] = useState(false); // the server does not recognise this conversation, or it is too long to send
+  const [lost, setLost] = useState(0); // submissions that may have been paid for and brought no reply
   const [sending, setSending] = useState(false);
   const seq = useRef(0);
   const controller = useRef(null);
@@ -43,6 +44,8 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
   const dropNext = useRef(false); // New task was pressed while an evaluation was running: its answer is not this task's
   const scriptPending = pendingScript !== null;
   const busy = sending || scriptPending;
+  const used = messages.length / 2 + lost;
+  const capped = used >= MAX_SUBMISSIONS;
   const configured = status?.configured === true;
   const transcript = useFollow([source, messages.length, sending, scriptTurn, unscripted, scriptPending]);
 
@@ -93,7 +96,7 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
     dropTextRequest(); setSource(id);
   };
   const newTask = () => {
-    dropTextRequest(); setMessages([]); setDraft("");
+    dropTextRequest(); setMessages([]); setDraft(""); setLost(0);
     if (running || scriptPending) dropNext.current = true;
     ++scriptSeq.current; scriptActive.current = null; setPendingScript(null); setScriptTurn(null); setScriptDraft(""); setUnscripted("");
     setTask((n) => n + 1);
@@ -104,23 +107,26 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
   async function sendText(event) {
     event.preventDefault();
     const text = draft.trim();
-    if (textBusy.current || !text || busy || !confirmed || !configured) return;
+    if (textBusy.current || !text || busy || !confirmed || !configured || capped) return;
     const own = new AbortController(); controller.current = own;
     const mine = ++seq.current;
     textBusy.current = true;
     setSending(true); setError(""); setUnknownChat(false); setConfirmed(false);
-    // Keep whole turns: after the new prompt this is never more than eight messages and always starts with user. A model turn goes back with the tag the
-    // server gave that reply; the tag of the reply that fell off the window is the anchor the window follows.
-    const previous = messages.slice(-6).map((m) => (m.role === "assistant" ? { role: m.role, content: m.content, tag: m.tag } : { role: m.role, content: m.content }));
-    const anchor = messages.slice(0, messages.length - previous.length).at(-1)?.tag;
+    // The whole conversation goes every time, from its first turn: the server only accepts a history made of replies it produced, each handed back with
+    // the tag it gave that reply.
+    const previous = messages.map((m) => (m.role === "assistant" ? { role: m.role, content: m.content, tag: m.tag } : { role: m.role, content: m.content }));
     const outgoing = [...previous, { role: "user", content: text }];
     try {
-      const { ok, body } = await postJson("/api/claude-chat", { messages: outgoing, confirmExternal: true, ...(anchor ? { anchor } : {}) }, own.signal);
+      const { ok, status, body } = await postJson("/api/claude-chat", { messages: outgoing, confirmExternal: true }, own.signal);
       if (mine !== seq.current) return;
-      if (!ok) { setUnknownChat(body.error === "chat_history_unrecognised"); setError(body.message || "Claude API could not answer. Your draft is retained."); return; }
+      if (!ok) {
+        if (!REFUSED_BY_THE_LAB.includes(status)) setLost((count) => count + 1);
+        setUnknownChat(["chat_history_unrecognised", "bad_messages", "chat_too_large"].includes(body.error));
+        setError(body.message || "Claude API could not answer. Your draft is retained."); return;
+      }
       setMessages([...outgoing, { role: "assistant", content: body.text, model: body.model, stopReason: body.stopReason, tag: body.tag }]);
       setDraft("");
-    } catch (e) { if (mine === seq.current && e.name !== "AbortError") setError("The request failed before a reply arrived. Your draft is retained."); }
+    } catch (e) { if (mine === seq.current && e.name !== "AbortError") { setLost((count) => count + 1); setError("The request failed before a reply arrived. Your draft is retained."); } }
     finally { if (mine === seq.current) { textBusy.current = false; setSending(false); controller.current = null; } }
   }
 
@@ -172,13 +178,16 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
             <label htmlFor="cl-script-draft">Message to the scripted assistant</label>
             <textarea id="cl-script-draft" rows="2" maxLength="2000" value={scriptDraft} onChange={(e) => setScriptDraft(e.target.value)} placeholder="Type a scripted prompt, or pick one above" data-testid="claude-script-draft" />
             <div className="cl-foot"><span>Free · nothing is sent to a model</span><button type="submit" className="primary" disabled={busy || !scriptDraft.trim()} data-testid="claude-script-send">Send</button></div>
-          </form> : <form className="cl-composer" onSubmit={sendText}>
+          </form> : capped ? <div className="cl-composer" data-testid="claude-cap">
+            <p>{used} of {MAX_SUBMISSIONS} paid submissions used. This conversation sends nothing more.</p>
+            <div className="cl-foot"><span>Reset starts a new conversation.</span><button type="button" className="primary" onClick={newTask}>Reset task</button></div>
+          </div> : <form className="cl-composer" onSubmit={sendText}>
             {messages.length === 0 && <Chips items={QUESTIONS} isDisabled={() => sending} onPick={(q) => changeDraft(q.text)} />}
             <label htmlFor="cl-draft">Prompt to the lab’s text-only API conversation</label>
             <textarea id="cl-draft" rows="2" maxLength="4000" value={draft} disabled={sending} onChange={(e) => changeDraft(e.target.value)} placeholder="Ask a programming question…" data-testid="claude-draft" />
-            <label className="cl-consent"><input type="checkbox" checked={confirmed} disabled={sending || !configured} onChange={(e) => setConfirmed(e.target.checked)} data-testid="claude-consent" /><span>I consent to send this prompt and up to three earlier browser-held exchanges to Anthropic. Editing the prompt requires confirmation again.</span></label>
+            <label className="cl-consent"><input type="checkbox" checked={confirmed} disabled={sending || !configured} onChange={(e) => setConfirmed(e.target.checked)} data-testid="claude-consent" /><span>I consent to send this prompt and the earlier browser-held exchanges of this conversation to Anthropic. This is submission {used + 1} of at most {MAX_SUBMISSIONS}. Editing the prompt requires confirmation again.</span></label>
             {status !== null && !configured && <p className="cl-note" data-testid="claude-unconfigured">{UNCONFIGURED_NOTE}</p>}
-            <div className="cl-foot"><span>{draft.length}/4000 · each send needs fresh consent</span><button type="submit" disabled={busy || !configured || !confirmed || !draft.trim()} className="primary" data-testid="claude-send">{sending ? "Sending…" : "Send to Claude API"}</button></div>
+            <div className="cl-foot"><span data-testid="claude-count">{draft.length}/4000 · {used} of {MAX_SUBMISSIONS} paid submissions used · each send needs fresh consent</span><button type="submit" disabled={busy || !configured || !confirmed || !draft.trim()} className="primary" data-testid="claude-send">{sending ? "Sending…" : "Send to Claude API"}</button></div>
           </form>}
         </div>}
       </div>

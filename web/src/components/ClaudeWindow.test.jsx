@@ -179,7 +179,7 @@ describe("lab-drawn Claude window", () => {
     expect(screen.queryByTestId("claude-script-turn")).toBeNull();
   });
 
-  it("sends only the latest three complete prior exchanges with the new user input, each reply with its tag and the tag of the reply that fell off as the anchor", async () => {
+  it("sends the whole conversation from its first turn every time, each reply with its tag, and no anchor", async () => {
     await mount();
     let n = 0;
     const post = vi.spyOn(api, "postJson").mockImplementation(async () => { n += 1; return { ok: true, body: { text: `reply ${n}`, model: "claude-test", stopReason: "end_turn", tag: `tag-${n}` } }; });
@@ -189,18 +189,53 @@ describe("lab-drawn Claude window", () => {
       await userEvent.click(screen.getByTestId("claude-consent"));
       await userEvent.click(screen.getByTestId("claude-send"));
       await waitFor(() => expect(post).toHaveBeenCalledTimes(k));
-      expect(screen.getAllByTestId("claude-api-reply")).toHaveLength(Math.min(k, 4));
+      expect(screen.getAllByTestId("claude-api-reply")).toHaveLength(k);
+      expect(screen.getByTestId("claude-count")).toHaveTextContent(`${k} of 8`);
     }
     const body = post.mock.calls.at(-1)[1];
-    const sent = body.messages;
-    expect(sent).toHaveLength(7); // three earlier pairs + the new prompt; the bounded transcript is already three pairs
-    expect(sent.at(-1)).toEqual({ role: "user", content: "question 5" });
-    expect(sent.some((m) => m.content === "question 1")).toBe(false);
-    expect(sent.every((m, i) => m.role === (i % 2 ? "assistant" : "user"))).toBe(true);
-    expect(sent.filter((m) => m.role === "assistant").map((m) => m.tag)).toEqual(["tag-2", "tag-3", "tag-4"]);
-    expect(sent.filter((m) => m.role === "user").every((m) => Object.keys(m).length === 2)).toBe(true);
-    expect(body.anchor).toBe("tag-1"); // the reply that fell off the window
-    expect(post.mock.calls[3][1].anchor).toBeUndefined(); // nothing had fallen off yet
+    expect(Object.keys(body).sort()).toEqual(["confirmExternal", "messages"]);
+    expect(body.messages).toHaveLength(9);
+    expect(body.messages[0]).toEqual({ role: "user", content: "question 1" });
+    expect(body.messages.at(-1)).toEqual({ role: "user", content: "question 5" });
+    expect(body.messages.filter((m) => m.role === "assistant").map((m) => m.tag)).toEqual(["tag-1", "tag-2", "tag-3", "tag-4"]);
+    expect(body.messages.filter((m) => m.role === "user").every((m) => Object.keys(m).length === 2)).toBe(true);
+  });
+
+  it("stops after the eighth paid submission: the cap notice replaces the composer and no ninth request leaves the page", async () => {
+    await mount();
+    let n = 0;
+    const post = vi.spyOn(api, "postJson").mockImplementation(async () => { n += 1; return { ok: true, body: { text: `reply ${n}`, model: "claude-test", stopReason: "end_turn", tag: `tag-${n}` } }; });
+    await pick("api");
+    for (const k of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      await userEvent.type(screen.getByTestId("claude-draft"), `question ${k}`);
+      await userEvent.click(screen.getByTestId("claude-consent"));
+      await userEvent.click(screen.getByTestId("claude-send"));
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(k));
+    }
+    expect(await screen.findByTestId("claude-cap")).toHaveTextContent("8 of 8");
+    expect(screen.queryByTestId("claude-send")).toBeNull();
+    expect(screen.queryByTestId("claude-draft")).toBeNull();
+    expect(post.mock.calls.at(-1)[1].messages).toHaveLength(15);
+    await userEvent.click(screen.getByRole("button", { name: "Reset task" }));
+    expect(screen.queryByTestId("claude-cap")).toBeNull();
+    expect(screen.queryByText("reply 8")).toBeNull();
+    expect(screen.getByTestId("claude-count")).toHaveTextContent("0 of 8");
+    expect(post).toHaveBeenCalledTimes(8);
+  }, 60000);
+
+  it("a failure that may have been paid for uses a submission; one the lab turned away does not", async () => {
+    await mount();
+    const post = vi.spyOn(api, "postJson").mockResolvedValueOnce({ ok: false, status: 502, body: { error: "claude_upstream", message: "Claude API could not answer." } })
+      .mockResolvedValueOnce({ ok: false, status: 429, body: { error: "claude_busy", message: "Another request is in flight." } });
+    await pick("api");
+    for (const used of ["1 of 8", "1 of 8"]) {
+      await userEvent.type(screen.getByTestId("claude-draft"), "x");
+      await userEvent.click(screen.getByTestId("claude-consent")); await userEvent.click(screen.getByTestId("claude-send"));
+      await screen.findByTestId("claude-error");
+      expect(screen.getByTestId("claude-count")).toHaveTextContent(used);
+      await userEvent.clear(screen.getByTestId("claude-draft"));
+    }
+    expect(post).toHaveBeenCalledTimes(2);
   });
 
   it("when the server does not recognise the conversation (it restarted, or it was changed) it says so and offers a new task", async () => {
@@ -219,6 +254,16 @@ describe("lab-drawn Claude window", () => {
     expect(screen.queryByTestId("claude-error")).toBeNull();
     expect(screen.queryByText("A reply.")).toBeNull();
     expect(screen.getByTestId("claude-draft")).toHaveValue("");
+  });
+
+  it("offers a new task on a bad_messages refusal too (a conversation the server will not take)", async () => {
+    await mount();
+    vi.spyOn(api, "postJson").mockResolvedValueOnce({ ok: false, status: 400, body: { error: "bad_messages", message: "Use 1-15 alternating user/assistant text turns. If this conversation is already that long, start a new task." } });
+    await pick("api");
+    await userEvent.type(screen.getByTestId("claude-draft"), "One");
+    await userEvent.click(screen.getByTestId("claude-consent")); await userEvent.click(screen.getByTestId("claude-send"));
+    expect(await screen.findByTestId("claude-error")).toHaveTextContent(/start a new task/);
+    expect(screen.getByRole("button", { name: "Start a new task" })).toBeInTheDocument();
   });
 
   it("never sends from a prompt chip on a paid source: it only fills the box and clears consent", async () => {

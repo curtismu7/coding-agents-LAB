@@ -22,7 +22,9 @@ const okBody = () => input();
 test('history is plain alternating text, bounded and ending at the user', () => {
   assert.deepEqual(validateClaudeHistory([user('hello')]), [user('hello')]);
   assert.deepEqual(validateClaudeHistory([user('one'), { role: 'assistant', content: 'two' }, user('three')]).length, 3);
-  for (const bad of [undefined, [], [user(), user()], [{ role: 'assistant', content: 'x' }], [user('')], [user(' ')], [{ role: 'user', content: 'x'.repeat(4001) }], [user('x'.repeat(4000)), { role: 'assistant', content: 'y'.repeat(4000) }, user('z'.repeat(4000)), { role: 'assistant', content: 'y'.repeat(4000) }, user('z')], [{ ...user(), extra: false }], [{ role: 'user', content: { text: 'x' } }], [user(), { role: 'assistant', content: 'done' }], Array(10).fill(null).map((_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: 'x' }))]) assert.equal(validateClaudeHistory(bad), null);
+  for (const bad of [undefined, [], [user(), user()], [{ role: 'assistant', content: 'x' }], [user('')], [user(' ')], [{ role: 'user', content: 'x'.repeat(4001) }], [{ ...user(), extra: false }], [{ role: 'user', content: { text: 'x' } }], [user(), { role: 'assistant', content: 'done' }], Array(17).fill(null).map((_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: 'x' })), Array(16).fill(null).map((_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: 'x' }))]) assert.equal(validateClaudeHistory(bad), null);
+  // eight user turns are the most one conversation may hold (the same as a tool task); the size is checked in send, as JSON
+  assert.equal(validateClaudeHistory(Array(15).fill(null).map((_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: 'x'.repeat(4000) }))).length, 15);
 });
 
 test('the fixed endpoint, credential header, timeout, no tools and bounded stateless messages are the entire upstream request', async () => {
@@ -79,9 +81,9 @@ test('defaults are 409 before upstream; validation, malformed JSON, origin and w
     assert.equal((await fetch(`${url}/api/claude-chat`, { method: 'POST', headers: { 'content-type': 'application/json', origin: url }, body: '{' })).status, 400);
     assert.equal((await fetch(`${url}/api/claude-chat`, { method: 'POST', headers: { 'content-type': 'application/json; charset=latin1', origin: url }, body: '{}' })).status, 415);
     const wrong = await fetch(`${url}/api/claude-chat`, { method: 'PUT', headers: { origin: url } }); assert.equal(wrong.status, 405); assert.equal(wrong.headers.get('allow'), 'GET, HEAD, POST');
-    const large = await post(url, '/api/claude-chat', { messages: [{ role: 'user', content: 'x'.repeat(70_000) }], confirmExternal: true });
+    const large = await post(url, '/api/claude-chat', { messages: [{ role: 'user', content: 'x'.repeat(400_000) }], confirmExternal: true });
     assert.equal(large.status, 413); assert.equal((await large.json()).error, 'too_large');
-    // 18000 characters is over the 16000 limit but inside the body limit, which counts bytes: a plain refusal
+    // 18000 characters is over the 4000 a turn but inside the body limit, which counts bytes: a plain refusal
     assert.equal((await post(url, '/api/claude-chat', { messages: [{ role: 'user', content: 'x'.repeat(18_000) }], confirmExternal: true })).status, 400);
   });
   assert.equal(count, 0);
