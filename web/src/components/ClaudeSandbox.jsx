@@ -33,7 +33,7 @@ const wireTurn = (message) => message.role !== "assistant" ? { role: message.rol
 export default function ClaudeSandbox({ resetSignal = 0 }) {
   const [messages, setMessages] = useState([]);
   const [files, setFiles] = useState(() => structuredClone(INITIAL_VIRTUAL_PROJECT));
-  const [draft, setDraft] = useState("Read sandbox:/retry.js. Improve its handling of a failed attempt with at most one retry. Wait for my approval before writing the virtual file, then explain what changed. Do not list other files unless you need them.");
+  const [draft, setDraft] = useState("Read sandbox:/retry.js. Improve its handling of a failed attempt with at most one retry. Propose the change by calling write_file: nothing changes until I approve it on the card, so do not ask me first in words. Afterwards, explain what changed. Do not list other files unless you need them.");
   const [confirmed, setConfirmed] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
