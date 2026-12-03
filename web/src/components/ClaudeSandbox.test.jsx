@@ -188,3 +188,13 @@ describe("review 49: what the page really sends and shows", () => {
   });
 });
 
+describe("the default task can finish inside the page", () => {
+  it("asks for the change through write_file: the page has no reply box, so approval is the card", () => {
+    render(<ClaudeSandbox />);
+    const task = screen.getByLabelText("Task for Real Claude").value;
+    expect(task).toMatch(/calling write_file/);
+    expect(task).toMatch(/approve it on the card/);
+    expect(task).toMatch(/do not ask me first/);
+    expect(task).not.toMatch(/Wait for my approval before writing/);
+  });
+});
