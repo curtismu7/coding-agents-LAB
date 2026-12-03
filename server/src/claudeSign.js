@@ -21,7 +21,9 @@ const nothing = '';
 // A reply that was paid for is not thrown away over its length: it is cut to the per-turn limit with a note the reader can see. Cut after masking,
 // so a cut can never leave part of a masked value behind.
 export const CUT_NOTE = ' [cut here by the lab: longer than it shows]';
-export const cutText = (text, max) => (text.length > max ? text.slice(0, max - CUT_NOTE.length) + CUT_NOTE : text);
+// Whole code points only: half an emoji would be signed, sent back on every later turn, and break the request upstream.
+const head = (text, n) => { const t = text.slice(0, n); return /[\uD800-\uDBFF]$/.test(t) ? t.slice(0, -1) : t; };
+export const cutText = (text, max) => (text.length > max ? head(text, max - CUT_NOTE.length) + CUT_NOTE : text);
 
 // `messages` is a history that ends with the user turn being answered.
 export function signReply(kind, messages, reply) {

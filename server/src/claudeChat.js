@@ -70,7 +70,7 @@ function validModelAnswer(body, expectedModel) {
   const stopReason = body.stop_reason;
   if (!(stopReason === null || ['end_turn', 'max_tokens', 'stop_sequence', 'pause_turn', 'refusal'].includes(stopReason))) return null;
   const masked = maskText(text.join('\n'));
-  if (!masked.trim()) return null; // an empty reply is never signed: it could not be sent back as history
+  if (!masked.trim()) return { empty: true }; // an empty reply is never signed: it could not be sent back as history
   return { text: cutText(masked, MAX_MESSAGE_CHARS), model: expectedModel, stopReason };
 }
 
@@ -133,6 +133,8 @@ export function createClaudeChat({ env = process.env, fetchFn = fetch, timeoutMs
       const parsed = JSON.parse(raw); // caught below; malformed JSON must also release the single-flight lock
       const answer = validModelAnswer(parsed, cfg.model);
       if (!answer) throw new Error('unexpected upstream reply');
+      // A paid call that brought no text: say so, so nobody retries blind believing the API was down.
+      if (answer.empty) return rejected(502, 'claude_empty', 'Claude returned no text, so nothing was signed or added to the conversation. Rephrase, or start a new task.');
       // What the browser will hold is what the route's response mask leaves, so that is what is signed.
       const shown = maskDeep({ text: answer.text }).text;
       if (!shown.trim() || shown.length > MAX_MESSAGE_CHARS) throw new Error('masked reply is not valid history');

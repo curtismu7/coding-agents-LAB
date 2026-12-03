@@ -93,6 +93,7 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
   const dropTextRequest = () => { ++seq.current; controller.current?.abort(); controller.current = null; textBusy.current = false; setSending(false); setError(""); setUnknownChat(false); setConfirmed(false); };
   const changeSource = (id) => {
     if (id === source) return;
+    if (textBusy.current) setLost((count) => count + 1); // already sent: it may have been paid for although its reply is dropped
     dropTextRequest(); setSource(id);
   };
   const newTask = () => {
@@ -121,7 +122,7 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
       if (mine !== seq.current) return;
       if (!ok) {
         if (!REFUSED_BY_THE_LAB.includes(status)) setLost((count) => count + 1);
-        setUnknownChat(["chat_history_unrecognised", "bad_messages", "chat_too_large"].includes(body.error));
+        setUnknownChat(["chat_history_unrecognised", "bad_messages", "chat_too_large", "too_large"].includes(body.error));
         setError(body.message || "Claude API could not answer. Your draft is retained."); return;
       }
       setMessages([...outgoing, { role: "assistant", content: body.text, model: body.model, stopReason: body.stopReason, tag: body.tag }]);

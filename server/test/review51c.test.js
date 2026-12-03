@@ -90,11 +90,11 @@ test('review 51c.2: a long reply is cut to the per-turn limit with the visible n
   }, (n) => (n === 1 ? 'word '.repeat(3000) : 'y'.repeat(4000)));
 });
 
-test('review 51c.2: an empty reply is never signed: the answer is the generic upstream error', async () => {
+test('review 51c.2: an empty reply is never signed', async () => {
   for (const text of ['', '   \n\t ']) {
     await withUpstream(async (url) => {
       const r = await talk(url, [user('hello')]); const out = await r.json();
-      assert.equal(r.status, 502); assert.equal(out.error, 'claude_upstream'); assert.equal(out.tag, undefined); assert.equal(out.text, undefined);
+      assert.equal(r.status, 502); assert.equal(out.error, 'claude_empty'); assert.equal(out.tag, undefined); assert.equal(out.text, undefined);
     }, () => text);
   }
 });
@@ -131,4 +131,25 @@ test('review 51c.3: a history of three-byte characters is not refused for its by
   await withUpstream(async (url) => {
     const r = await talk(url, messages); assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
   });
+});
+
+// ---- Fourth review ----
+test('review 51d.1: a cut never splits an emoji, so a cut reply is always valid history', async () => {
+  const { cutText } = await import('../src/claudeSign.js');
+  const max = 100; const at = max - ' [cut here by the lab: longer than it shows]'.length - 1;
+  const cut = cutText('a'.repeat(at) + '\u{1F600}' + 'b'.repeat(200), max);
+  assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(cut), 'no lone high surrogate');
+  assert.ok(cut.length <= max);
+  await withUpstream(async (url) => {
+    const first = await talk(url, [user('hello')]); const out = await first.json();
+    assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(out.text));
+    assert.equal((await talk(url, [user('hello'), { role: 'assistant', content: out.text, tag: out.tag }, user('and?')])).status, 200);
+  }, () => 'x'.repeat(3956 - ' [cut here by the lab: longer than it shows]'.length) + '\u{1F600}'.repeat(400));
+});
+
+test('review 51d.3: an empty reply says so, instead of claiming the API was unreachable', async () => {
+  await withUpstream(async (url) => {
+    const r = await talk(url, [user('hello')]); const out = await r.json();
+    assert.equal(r.status, 502); assert.equal(out.error, 'claude_empty'); assert.match(out.message, /no text/); assert.equal(out.tag, undefined);
+  }, () => '  ');
 });

@@ -266,6 +266,27 @@ describe("lab-drawn Claude window", () => {
     expect(screen.getByRole("button", { name: "Start a new task" })).toBeInTheDocument();
   });
 
+  it("offers a new task on the body-limit refusal too_large", async () => {
+    await mount();
+    vi.spyOn(api, "postJson").mockResolvedValueOnce({ ok: false, status: 413, body: { error: "too_large", message: "This task is too large to send. Start a new task." } });
+    await pick("api");
+    await userEvent.type(screen.getByTestId("claude-draft"), "One");
+    await userEvent.click(screen.getByTestId("claude-consent")); await userEvent.click(screen.getByTestId("claude-send"));
+    await screen.findByTestId("claude-error");
+    expect(screen.getByRole("button", { name: "Start a new task" })).toBeInTheDocument();
+  });
+
+  it("counts a send dropped by a source switch as possibly paid", async () => {
+    await mount();
+    let release; vi.spyOn(api, "postJson").mockImplementationOnce(() => new Promise((r) => { release = r; }));
+    await pick("api");
+    await userEvent.type(screen.getByTestId("claude-draft"), "One");
+    await userEvent.click(screen.getByTestId("claude-consent")); await userEvent.click(screen.getByTestId("claude-send"));
+    await pick("scripted"); await pick("api");
+    release({ ok: true, body: { text: "late", model: "claude-test", stopReason: "end_turn", tag: "t" } });
+    expect(await screen.findByText(/1 of 8 paid submissions used/)).toBeInTheDocument();
+  });
+
   it("never sends from a prompt chip on a paid source: it only fills the box and clears consent", async () => {
     await mount();
     const post = vi.spyOn(api, "postJson");
