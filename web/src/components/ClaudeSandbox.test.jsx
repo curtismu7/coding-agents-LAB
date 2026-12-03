@@ -3,12 +3,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ClaudeSandbox, { INITIAL_VIRTUAL_PROJECT, runVirtualTool } from "./ClaudeSandbox";
 import * as api from "../api";
-import { signAgentTurn, validateAgentInput } from "../../../server/src/claudeAgent.js";
+import { sealAgentHistory, signAgentTurn, validateAgentInput } from "../../../server/src/claudeAgent.js";
 
 const post = () => vi.spyOn(api, "postJson");
 const use = (id, name = "read_file", input = { path: "sandbox:/retry.js" }) => ({ type: "tool_use", id, name, input });
-// A reply carries the tag this server gives every reply; the page must hand it back with the turn.
-const answer = (content, stopReason = "tool_use") => ({ ok: true, body: { content, tag: signAgentTurn(content), stopReason, model: "claude-test", source: "claude-api" } });
+// A reply carries the tag this server gives every reply, over the history it answered; the page must hand it back with the turn.
+const answerTo = (payload, content, stopReason = "tool_use") => ({ ok: true, body: { content, tag: signAgentTurn(payload.messages, content), stopReason, model: "claude-test", source: "claude-api" } });
+const answer = (content, stopReason) => async (_url, payload) => answerTo(payload, content, stopReason);
 
 async function mount() {
   const request = post();
@@ -22,7 +23,7 @@ afterEach(() => vi.restoreAllMocks());
 describe("Real Claude with virtual tools", () => {
   it("keeps list/read local and sends no tool result until separate consent", async () => {
     const request = await mount();
-    request.mockResolvedValueOnce(answer([use("toolu_read1")]));
+    request.mockImplementationOnce(answer([use("toolu_read1")]));
     await act(async () => { screen.getByTestId("agent-submit").click(); });
     await screen.findByTestId("virtual-tool-read_file");
     expect(request).toHaveBeenCalledTimes(1);
@@ -37,7 +38,7 @@ describe("Real Claude with virtual tools", () => {
     expect(request).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("agent-submit")).toBeDisabled();
     await userEvent.click(screen.getByTestId("agent-consent"));
-    request.mockResolvedValueOnce(answer([{ type: "text", text: "Virtual review only." }], "end_turn"));
+    request.mockImplementationOnce(answer([{ type: "text", text: "Virtual review only." }], "end_turn"));
     await userEvent.click(screen.getByTestId("agent-submit"));
     await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
     expect(request.mock.calls[1][1].messages[2].content[0]).toEqual({ type: "tool_result", tool_use_id: "toolu_read1", content: expect.stringContaining("export function retry") });
@@ -49,7 +50,7 @@ describe("Real Claude with virtual tools", () => {
   it("does not change a file until its write card is approved; decline is retained as a simulated result", async () => {
     const request = await mount();
     const write = use("toolu_write1", "write_file", { path: "sandbox:/retry.js", content: "export async function retry(fn) { return fn(); }" });
-    request.mockResolvedValueOnce(answer([write]));
+    request.mockImplementationOnce(answer([write]));
     await act(async () => { screen.getByTestId("agent-submit").click(); });
     await screen.findByTestId("approve-virtual-write");
     expect(screen.queryByText("export async function retry(fn) { return fn(); }", { selector: ".cl-files pre" })).toBeNull();
@@ -83,7 +84,7 @@ describe("Real Claude with virtual tools", () => {
   it("stops after the eighth submission: no ninth request leaves the page", async () => {
     const request = await mount();
     for (let n = 1; n <= 8; n += 1) {
-      request.mockResolvedValueOnce(answer([{ type: "text", text: `reply ${n}` }], "end_turn"));
+      request.mockImplementationOnce(answer([{ type: "text", text: `reply ${n}` }], "end_turn"));
       if (n > 1) {
         await userEvent.type(screen.getByTestId("agent-draft"), `follow-up ${n}`);
         await userEvent.click(screen.getByTestId("agent-consent"));
@@ -100,7 +101,7 @@ describe("Real Claude with virtual tools", () => {
     expect(screen.queryByTestId("agent-draft")).toBeNull();
     expect(screen.queryByTestId("agent-consent")).toBeNull();
     // a ninth turn built by hand is refused by the server's validator too
-    const ninth = { ...request.mock.calls[7][1], messages: [...request.mock.calls[7][1].messages, { role: "assistant", content: [{ type: "text", text: "reply 8" }], tag: signAgentTurn([{ type: "text", text: "reply 8" }]) }, { role: "user", content: "nine" }] };
+    const ninth = { ...request.mock.calls[7][1], messages: sealAgentHistory([...request.mock.calls[7][1].messages, { role: "assistant", content: [{ type: "text", text: "reply 8" }] }, { role: "user", content: "nine" }]) };
     expect(validateAgentInput(ninth)).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Reset task" }));
     expect(screen.queryByTestId("agent-cap")).toBeNull();
@@ -114,17 +115,17 @@ describe("Real Claude with virtual tools", () => {
   it("runs a whole task: prompt, read, results, write, approve, results, words, follow-up, reply", async () => {
     const request = await mount();
     const send = async () => { const n = request.mock.calls.length; await userEvent.click(screen.getByTestId("agent-submit")); await waitFor(() => expect(request).toHaveBeenCalledTimes(n + 1)); };
-    request.mockResolvedValueOnce(answer([use("toolu_r1")]));
+    request.mockImplementationOnce(answer([use("toolu_r1")]));
     await send();
     expect(screen.queryByTestId("agent-draft")).toBeNull(); // no free text while a card is open
     await userEvent.click(await screen.findByTestId("run-virtual-tool"));
     expect(screen.queryByTestId("agent-draft")).toBeNull(); // nor while results are unsent
     await userEvent.click(screen.getByTestId("agent-consent"));
-    request.mockResolvedValueOnce(answer([use("toolu_w1", "write_file", { path: "sandbox:/retry.js", content: "improved" })]));
+    request.mockImplementationOnce(answer([use("toolu_w1", "write_file", { path: "sandbox:/retry.js", content: "improved" })]));
     await send();
     await userEvent.click(await screen.findByTestId("approve-virtual-write"));
     await userEvent.click(screen.getByTestId("agent-consent"));
-    request.mockResolvedValueOnce(answer([{ type: "text", text: "I added one retry." }], "end_turn"));
+    request.mockImplementationOnce(answer([{ type: "text", text: "I added one retry." }], "end_turn"));
     await send();
     await screen.findByText("I added one retry.");
     expect(screen.getByTestId("agent-draft")).toHaveValue("");
@@ -136,7 +137,7 @@ describe("Real Claude with virtual tools", () => {
     await userEvent.type(screen.getByTestId("agent-draft"), "!");
     expect(screen.getByTestId("agent-consent")).not.toBeChecked(); // editing asks again
     await userEvent.click(screen.getByTestId("agent-consent"));
-    request.mockResolvedValueOnce(answer([{ type: "text", text: "Then the error surfaces." }], "end_turn"));
+    request.mockImplementationOnce(answer([{ type: "text", text: "Then the error surfaces." }], "end_turn"));
     await send();
     await screen.findByText("Then the error surfaces.");
     expect(request.mock.calls[3][1].messages.at(-1)).toEqual({ role: "user", content: "What if it fails twice?  !" });
@@ -148,7 +149,7 @@ describe("Real Claude with virtual tools", () => {
 
   it("keeps the conversation and the draft when a follow-up fails; only a failure that may have been paid for uses a submission", async () => {
     const request = await mount();
-    request.mockResolvedValueOnce(answer([{ type: "text", text: "First answer." }], "end_turn"));
+    request.mockImplementationOnce(answer([{ type: "text", text: "First answer." }], "end_turn"));
     await userEvent.click(screen.getByTestId("agent-submit"));
     await screen.findByText("First answer.");
     await userEvent.type(screen.getByTestId("agent-draft"), "Keep these words");
@@ -203,7 +204,7 @@ describe("Real Claude with virtual tools", () => {
 
   it("invalidates consent when a tool result or another write changes after it", async () => {
     const request = await mount();
-    request.mockResolvedValueOnce(answer([
+    request.mockImplementationOnce(answer([
       use("toolu_read1"),
       use("toolu_write1", "write_file", { path: "sandbox:/retry.js", content: "changed" }),
     ]));
@@ -232,7 +233,7 @@ describe("Real Claude with virtual tools", () => {
     expect(screen.getByRole("button", { name: "Done editing" })).toBeDisabled();
     expect(screen.getByLabelText("Virtual contents only")).toBeDisabled();
     expect(request.mock.calls[0][1].workspace[0].content).toBe(INITIAL_VIRTUAL_PROJECT[0].content);
-    await act(async () => { resolve(answer([{ type: "text", text: "Done" }], "end_turn")); });
+    await act(async () => { resolve(answerTo(request.mock.calls[0][1], [{ type: "text", text: "Done" }], "end_turn")); });
   });
 
   it("invalidates a pending response on Reset without overwriting the new task", async () => {
@@ -243,7 +244,7 @@ describe("Real Claude with virtual tools", () => {
     await userEvent.click(screen.getByTestId("agent-submit"));
     await waitFor(() => expect(screen.getByTestId("agent-submit")).toBeDisabled());
     rerender(<ClaudeSandbox resetSignal={1} />);
-    await act(async () => { resolve(answer([{ type: "text", text: "Old response" }], "end_turn")); });
+    await act(async () => { resolve(answerTo(request.mock.calls[0][1], [{ type: "text", text: "Old response" }], "end_turn")); });
     expect(screen.queryByText("Old response")).toBeNull();
     expect(screen.getByTestId("agent-submit")).toBeDisabled();
     expect(request).toHaveBeenCalledTimes(1);
@@ -253,11 +254,11 @@ describe("Real Claude with virtual tools", () => {
 describe("review 49: what the page really sends and shows", () => {
   it("sends a second request the server accepts: no page-only fields in the history", async () => {
     const request = await mount();
-    request.mockResolvedValueOnce(answer([{ type: "text", text: "Reading." }, use("toolu_read1")]));
+    request.mockImplementationOnce(answer([{ type: "text", text: "Reading." }, use("toolu_read1")]));
     await act(async () => { screen.getByTestId("agent-submit").click(); });
     await userEvent.click(await screen.findByTestId("run-virtual-tool"));
     await userEvent.click(screen.getByTestId("agent-consent"));
-    request.mockResolvedValueOnce(answer([use("toolu_read2")]));
+    request.mockImplementationOnce(answer([use("toolu_read2")]));
     await userEvent.click(screen.getByTestId("agent-submit"));
     await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
     expect(validateAgentInput(request.mock.calls[1][1])).not.toBeNull();
@@ -265,7 +266,7 @@ describe("review 49: what the page really sends and shows", () => {
     expect(screen.getAllByTestId("virtual-tool-result")[0]).toHaveTextContent("export function retry");
     await userEvent.click(screen.getAllByTestId("run-virtual-tool")[0]);
     await userEvent.click(screen.getByTestId("agent-consent"));
-    request.mockResolvedValueOnce(answer([{ type: "text", text: "Done." }], "end_turn"));
+    request.mockImplementationOnce(answer([{ type: "text", text: "Done." }], "end_turn"));
     await userEvent.click(screen.getByTestId("agent-submit"));
     await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
     expect(validateAgentInput(request.mock.calls[2][1])).not.toBeNull();
@@ -273,7 +274,7 @@ describe("review 49: what the page really sends and shows", () => {
 
   it("names the file a write would change, and whether it exists", async () => {
     const request = await mount();
-    request.mockResolvedValueOnce(answer([use("toolu_w1", "write_file", { path: "sandbox:/README.md", content: "new" }), use("toolu_w2", "write_file", { path: "sandbox:/added.js", content: "new" })]));
+    request.mockImplementationOnce(answer([use("toolu_w1", "write_file", { path: "sandbox:/README.md", content: "new" }), use("toolu_w2", "write_file", { path: "sandbox:/added.js", content: "new" })]));
     await act(async () => { screen.getByTestId("agent-submit").click(); });
     const cards = await screen.findAllByTestId("virtual-tool-write_file");
     expect(cards[0]).toHaveTextContent("sandbox:/README.md");
@@ -304,16 +305,16 @@ describe("the default task can finish inside the page", () => {
 describe("review 51: signed history", () => {
   it("hands each reply's tag back with the turn, and the server's validator accepts the whole task", async () => {
     const request = await mount();
-    request.mockResolvedValueOnce(answer([{ type: "text", text: "Reading." }, use("toolu_read1")]));
+    request.mockImplementationOnce(answer([{ type: "text", text: "Reading." }, use("toolu_read1")]));
     await userEvent.click(screen.getByTestId("agent-submit"));
     await userEvent.click(await screen.findByTestId("run-virtual-tool"));
     await userEvent.click(screen.getByTestId("agent-consent"));
-    request.mockResolvedValueOnce(answer([{ type: "text", text: "All good." }], "end_turn"));
+    request.mockImplementationOnce(answer([{ type: "text", text: "All good." }], "end_turn"));
     await userEvent.click(screen.getByTestId("agent-submit"));
     await screen.findByText("All good.");
     await userEvent.type(screen.getByTestId("agent-draft"), "And then?");
     await userEvent.click(screen.getByTestId("agent-consent"));
-    request.mockResolvedValueOnce(answer([{ type: "text", text: "Nothing." }], "end_turn"));
+    request.mockImplementationOnce(answer([{ type: "text", text: "Nothing." }], "end_turn"));
     await userEvent.click(screen.getByTestId("agent-submit"));
     await screen.findByText("Nothing.");
     const last = request.mock.calls[2][1].messages;
@@ -324,7 +325,7 @@ describe("review 51: signed history", () => {
 
   it("when the server does not know the task (it restarted, or the history was changed) it says so and offers New task", async () => {
     const request = await mount();
-    request.mockResolvedValueOnce(answer([{ type: "text", text: "First." }], "end_turn"));
+    request.mockImplementationOnce(answer([{ type: "text", text: "First." }], "end_turn"));
     await userEvent.click(screen.getByTestId("agent-submit"));
     await screen.findByText("First.");
     await userEvent.type(screen.getByTestId("agent-draft"), "Carry on");

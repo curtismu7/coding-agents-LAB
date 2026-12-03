@@ -1,11 +1,11 @@
 // Real Claude Messages replies with three explicitly mediated, lab-defined file tools. This is NOT
 // Claude Code or the Agent SDK: the browser owns bounded virtual files and returns their tool results.
 // This module never executes a requested tool or accesses a real file, shell, repository or MCP server.
-import crypto from 'node:crypto';
 import { maskText, maskDeep } from './mask.js';
 import { findSecrets } from './detect.js';
 import { CLAUDE_URL, claudeChatConfig } from './claudeChat.js';
 import { createProcessBudget, PROCESS_LIMIT_NOTE } from './claudeBudget.js';
+import { HISTORY_NOTE, historyIsGenuine, sealHistory, signReply } from './claudeSign.js';
 
 export const AGENT_TOOLS = [
   { name: 'list_files', description: 'List names in this lab\'s virtual project. No real filesystem is accessed.', input_schema: { type: 'object', properties: {}, additionalProperties: false } },
@@ -17,17 +17,11 @@ export const AGENT_TOOLS = [
 // virtual files never go upstream except inside a tool result, so they are bounded on their own (workspaceChars, files, fileChars).
 const MAX = { turns: 8, textChars: 4000, requestChars: 100000, workspaceChars: 100000, blocks: 8, chars: 6000, files: 40, fileChars: 6000, resultChars: 6200, maxTokens: 4096, replyBytes: 256 * 1024 };
 export const TOO_LARGE_NOTE = 'This task is too large to send. Nothing was sent: start a new task.';
-export const HISTORY_NOTE = 'This task was not started by this server, or its history was changed, or the lab server restarted since. Nothing was sent: start a new task.';
-
-// Every model turn in a history is one this server produced: each reply leaves with an HMAC-SHA256 tag over its content, under a random key made when the
-// process starts. The key is never logged, returned or exported, so a restart invalidates open tasks, and the browser can carry a tag but not make one.
-const SECRET = crypto.randomBytes(32);
-const TAG = /^[A-Za-z0-9_-]{43}$/;
-// A fixed field order and one JSON array per block, so the tag does not depend on how a client orders keys.
-const canonical = (content) => JSON.stringify(content.map((block) => (block.type === 'text' ? ['t', block.text] : ['u', block.id, block.name, block.input.path ?? null, block.input.content ?? null])));
-// Exported for the tests, which stand in for a reply this server produced; nothing else calls it.
-export const signAgentTurn = (content) => crypto.createHmac('sha256', SECRET).update(canonical(content)).digest('base64url');
-const genuine = (content, tag) => typeof tag === 'string' && TAG.test(tag) && crypto.timingSafeEqual(Buffer.from(tag), Buffer.from(signAgentTurn(content)));
+export { HISTORY_NOTE };
+// Each reply is tagged over the history it answered (claudeSign.js), so a model turn in a later request is only accepted in the place it was given.
+// Exported for the tests, which stand in for a reply this server produced; nothing else calls them.
+export const signAgentTurn = (messages, content) => signReply('agent', messages, content);
+export const sealAgentHistory = (messages) => sealHistory('agent', messages);
 // Never throws: a value nested too deeply to serialise is just too large.
 const chars = (value) => { try { return JSON.stringify(value).length; } catch { return Infinity; } };
 const upstreamOf = (messages) => messages.map(({ role, content }) => ({ role, content }));
@@ -86,7 +80,7 @@ function inspect(value) {
   if (new Set(paths).size !== paths.length) return bad('shape');
   const upstream = upstreamOf(messages);
   if (chars(upstream) > MAX.requestChars || chars(workspace) > MAX.workspaceChars) return bad('size');
-  if (messages.some((message, index) => index % 2 && !genuine(message.content, message.tag))) return bad('history');
+  if (!historyIsGenuine('agent', messages)) return bad('history');
   return { messages: upstream, workspace };
 }
 
@@ -174,7 +168,7 @@ export function createClaudeAgent({ env = process.env, fetchFn = fetch, timeoutM
       // What the browser will hold is what the route's response mask leaves, so that is what is signed; it must still be a reply we would accept back.
       const shown = maskDeep(content);
       if (!validAgentBlocks(shown)) throw new Error('masked reply is not a valid turn');
-      return { status: 200, body: { content: shown, tag: signAgentTurn(shown), model: cfg().model, stopReason: parsed.stop_reason, source: 'claude-api', aiGenerated: true, agentRuntime: 'lab-simulated', tools: 'browser-confirmed-virtual-files', history: 'browser-only' } };
+      return { status: 200, body: { content: shown, tag: signReply('agent', input.messages, shown), model: cfg().model, stopReason: parsed.stop_reason, source: 'claude-api', aiGenerated: true, agentRuntime: 'lab-simulated', tools: 'browser-confirmed-virtual-files', history: 'browser-only' } };
     } catch {
       return rejected(502, 'claude_upstream', 'Claude API could not answer. No virtual action was taken; no retry was made.');
     } finally { lock.active = false; }

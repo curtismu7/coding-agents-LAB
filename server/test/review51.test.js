@@ -11,8 +11,7 @@ import { installNetguard } from '../src/netguard.js';
 installNetguard(); // nothing in this file may leave the machine, whatever the test fakes
 
 const env = { STANDALONE_ENV: '/nonexistent/none.env', ANTHROPIC_API_KEY: ['test', 'only', 'not', 'a', 'credential'].join('-') };
-const sign = (content) => agentModule.signAgentTurn?.(content); // undefined before the history was signed
-const sealed = (turn) => (sign ? { ...turn, tag: sign(turn.content) } : turn);
+const seal = (messages) => agentModule.sealAgentHistory(messages);
 const use = (id, name = 'read_file', input = { path: 'sandbox:/retry.js' }) => ({ type: 'tool_use', id, name, input });
 const said = (text = 'Here is what I found.') => ({ role: 'assistant', content: [{ type: 'text', text }] });
 const typed = (content) => ({ role: 'user', content });
@@ -121,31 +120,19 @@ test('review 51.2: a conversation the server never produced is refused, with no 
   });
 });
 
-test('review 51.2: the server itself holds a task to 8 user turns, because it can no longer be made up', async () => {
-  const made = await realReply(text('Real.'));
-  const real = { role: 'assistant', content: made.content, tag: made.tag };
-  const turns = (n) => Array.from({ length: n * 2 - 1 }, (_, i) => (i % 2 ? real : typed(`q${i}`)));
-  await withFakeUpstream(async (url, upstream) => {
-    assert.equal((await ask(url, 'w-cap', turns(8))).status, 200);
-    const before = upstream();
-    const ninth = await ask(url, 'w-cap', turns(9)); assert.equal(ninth.status, 400);
-    assert.equal(upstream(), before);
-  });
-});
-
 test('review 51.2: the tag key is per process, never returned, and a tag from another process does not verify', async () => {
   const out = await realReply(text('Secret check.'));
   assert.deepEqual(Object.keys(out).filter((k) => /secret|key/i.test(k)), []);
   assert.equal(JSON.stringify(out).includes(env.ANTHROPIC_API_KEY), false);
   const { execFileSync } = await import('node:child_process');
-  const script = "import('./server/src/claudeAgent.js').then((m) => process.stdout.write(m.signAgentTurn([{ type: 'text', text: 'Secret check.' }])))";
+  const script = "import('./server/src/claudeAgent.js').then((m) => process.stdout.write(m.signAgentTurn([{ role: 'user', content: 'Read sandbox:/retry.js and improve it.' }], [{ type: 'text', text: 'Secret check.' }])))";
   const elsewhere = execFileSync(process.execPath, ['-e', script], { cwd: new URL('../..', import.meta.url), env: { PATH: process.env.PATH, STANDALONE_ENV: '/nonexistent/none.env', HOME: process.env.HOME }, encoding: 'utf8' });
   assert.match(elsewhere, /^[A-Za-z0-9_-]{43}$/);
   assert.notEqual(elsewhere, out.tag, 'two processes sign differently');
 });
 
 // ---- 4. Routing ignores case and a trailing slash, so the body limit must too ----
-test('review 51.4: the 256 KB body limit holds on every spelling the router accepts', async () => {
+test('review 51.4: the body limits hold on every spelling the router accepts', async () => {
   const files = Array.from({ length: 6 }, (_, i) => ({ path: `sandbox:/f${i}.js`, content: 'c'.repeat(5000) })); // about 30 KB: over the 16 KB default
   await withFakeUpstream(async (url) => {
     for (const path of ['/api/claude-agent', '/api/claude-agent/', '/api/Claude-Agent', '/api/CLAUDE-AGENT/']) {
@@ -154,13 +141,15 @@ test('review 51.4: the 256 KB body limit holds on every spelling the router acce
     }
     // a body over the limit is still turned away, in every spelling, with the advice for this route only on this route
     for (const path of ['/api/claude-agent/', '/api/Claude-Agent']) {
-      const r = await post(url, path, body([typed('x'.repeat(300000))]));
+      const r = await post(url, path, body([typed('x'.repeat(700000))]));
       assert.equal(r.status, 413); assert.match((await r.json()).message, /start a new task/i);
     }
     const hook = await post(url, '/api/hook/', { agent: 'claude-code', event: 'x', payload: { text: 'h'.repeat(40000) } });
     assert.notEqual(hook.status, 413, 'the hook\'s 256 KB limit also follows the normalised path');
-    const other = await post(url, '/api/claude-chat/', { messages: 'x'.repeat(20000) });
-    assert.equal(other.status, 413); assert.deepEqual(await other.json(), { error: 'too_large' });
+    const other = await post(url, '/api/claude-chat/', { messages: 'x'.repeat(80000) });
+    assert.equal(other.status, 413); assert.equal((await other.json()).error, 'too_large');
+    const bigHook = await post(url, '/api/hook/', { agent: 'claude-code', event: 'x', payload: { text: 'h'.repeat(300000) } });
+    assert.equal(bigHook.status, 413); assert.deepEqual(await bigHook.json(), { error: 'too_large' });
   });
 });
 
@@ -168,18 +157,17 @@ test('review 51.4: the 256 KB body limit holds on every spelling the router acce
 const stripped = (messages) => JSON.stringify(messages.map(({ role, content }) => ({ role, content })));
 const upstreamOf = (n) => { // a history whose upstream JSON is exactly n characters
   const blocks = (k) => Array.from({ length: k }, () => ({ type: 'text', text: 'y'.repeat(6000) }));
-  const make = (last) => [typed('q'.repeat(4000)), sealed({ role: 'assistant', content: blocks(8) }), typed('z'.repeat(4000)), sealed({ role: 'assistant', content: blocks(7) }), typed(last)];
+  const make = (last) => [typed('q'.repeat(4000)), { role: 'assistant', content: blocks(8) }, typed('z'.repeat(4000)), { role: 'assistant', content: blocks(7) }, typed(last)];
   const base = stripped(make('')).length;
   assert.ok(n - base > 0 && n - base <= 4000, `the last turn must fit its own 4000: ${n - base}`);
-  const messages = make('l'.repeat(n - base));
+  const messages = seal(make('l'.repeat(n - base)));
   assert.equal(stripped(messages).length, n);
   return messages;
 };
 const files = (count, chars) => Array.from({ length: count }, (_, i) => ({ path: `sandbox:/f${i}.js`, content: 'w'.repeat(chars) }));
 
 test('review 51.5: the limit counts the history that goes upstream, not the files the browser holds', async () => {
-  const messages = [first, sealed(said('y'.repeat(5500))), sealed(said('y'.repeat(5500))), typed('z'.repeat(3000))];
-  messages.splice(2, 1); messages.push(sealed(said('y'.repeat(5500))), typed('z'.repeat(3000)));
+  const messages = seal([first, said('y'.repeat(5500)), typed('z'.repeat(3000)), said('y'.repeat(5500)), typed('z'.repeat(3000))]);
   const big = files(15, 6000); // 90 KB of files that never leave the browser
   assert.ok(stripped(messages).length + JSON.stringify(big).length > 100000, 'together they used to be over the old limit');
   const ok = agentModule.validateAgentInput(body(messages, big));

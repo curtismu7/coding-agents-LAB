@@ -110,8 +110,10 @@ export function createApp({ source = defaultMode(), retired = retiredMode(proces
   const api = express.Router();
   // A hook event can carry a long tool result; the hook trims every field to its head and tail (trim.js) and the gateway scans the first
   // and last 4000 characters of a field. Everything else is small.
-  // A Claude tool task is at most 100000 characters of history plus 100000 of virtual files (a body over its limit is turned away with the same advice below).
-  const bodyLimit = (path) => ({ '/hook': '256kb', '/claude-agent': '256kb' })[routeOf(path)] ?? '16kb';
+  // The Claude limits are in characters; a body limit is in bytes, and a character can take three (the worst a UTF-16 unit takes in UTF-8). A task is at most
+  // 100000 characters of history plus 100000 of virtual files, and a text conversation at most 16000: so 640 KB and 64 KB, a little over three bytes a
+  // character for the keys, tags and JSON around them. A body over its limit is turned away with the same advice below.
+  const bodyLimit = (path) => ({ '/hook': '256kb', '/claude-agent': '640kb', '/claude-chat': '64kb' })[routeOf(path)] ?? '16kb';
   api.use((req, res, next) => express.json({ limit: bodyLimit(req.path) })(req, res, next));
   api.use((req, res, next) => {
     if (!DECIDING_ROUTES.has(req.path.replace(/\/+$/, '').toLowerCase()) || !asksForDecider(req)) return next();
@@ -136,13 +138,19 @@ export function createApp({ source = defaultMode(), retired = retiredMode(proces
 
   // Optional API-backed conversation, wholly separate from the hook engine and every audit/run record.
   // Only configuration status is public; the owner key and upstream request/response diagnostics are not.
+  // A paid reply's tag is lab-made (an HMAC), and the response mask would take it for a credential and break it: everything else is masked as always.
+  const sendTagged = (res, result) => {
+    if (!result.body.tag) return res.status(result.status).json(result.body);
+    const { tag, ...rest } = result.body; res.locals.labOwned = true;
+    return res.status(result.status).json({ ...maskDeep(rest), tag });
+  };
   api.get('/claude-chat', (_req, res) => { noStore(res); res.json(claudeChat.status()); });
   api.post('/claude-chat', async (req, res) => {
     const id = ws(req, res); if (!id) return;
     noStore(res);
     if (!objectBody(req)) return res.status(400).json({ error: 'bad_request', message: 'A JSON object is required.' });
     const result = await claudeChat.send(id, req.body);
-    return res.status(result.status).json(result.body);
+    return sendTagged(res, result);
   });
 
   // A separate lab-built agent loop: the browser supplies virtual files and performs the tools. The
@@ -153,9 +161,7 @@ export function createApp({ source = defaultMode(), retired = retiredMode(proces
     noStore(res);
     if (!objectBody(req)) return res.status(400).json({ error: 'bad_request', message: 'A JSON object is required.' });
     const result = await claudeAgent.send(id, req.body);
-    // The reply's tag is lab-made (an HMAC), and the response mask would take it for a credential and break it: everything else is masked as always.
-    if (result.body.tag) { const { tag, ...rest } = result.body; res.locals.labOwned = true; return res.status(result.status).json({ ...maskDeep(rest), tag }); }
-    return res.status(result.status).json(result.body);
+    return sendTagged(res, result);
   });
 
   // Rule 19: the Mock/Real toggle's runtime server-side mode. "real" is refused 409 only while exactly one gateway setting is set: with both it runs through your AI Gateway,
@@ -385,7 +391,7 @@ export function createApp({ source = defaultMode(), retired = retiredMode(proces
     const code = { 400: 'bad_request', 413: 'too_large', 415: 'unsupported_charset', 500: 'internal' }[status];
     if (res.headersSent) return res.end();
     // A Claude tool task over the body limit gets the same advice as one over the character limit: a fixed line, nothing echoed.
-    if (status === 413 && routeOf(req.path) === '/api/claude-agent') return res.status(413).json({ error: code, message: TOO_LARGE_NOTE });
+    if (status === 413 && ['/api/claude-agent', '/api/claude-chat'].includes(routeOf(req.path))) return res.status(413).json({ error: code, message: TOO_LARGE_NOTE });
     return fail(res, status, code);
   });
   return app;

@@ -1,7 +1,7 @@
 import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createClaudeAgent, signAgentTurn, validateAgentInput } from '../src/claudeAgent.js';
+import { createClaudeAgent, sealAgentHistory, validateAgentInput } from '../src/claudeAgent.js';
 import { CLAUDE_DEFAULT_MODEL, createClaudeChat } from '../src/claudeChat.js';
 import { withServer, post } from './helpers.js';
 import { installNetguard } from '../src/netguard.js';
@@ -12,8 +12,8 @@ const env = { STANDALONE_ENV: '/nonexistent/none.env', ANTHROPIC_API_KEY: ['test
 const workspace = [{ path: 'sandbox:/retry.js', content: 'x' }];
 const use = (id, name = 'read_file', input = { path: 'sandbox:/retry.js' }) => ({ type: 'tool_use', id, name, input });
 const turns = (first, content = 'x') => [{ role: 'user', content: first }, { role: 'assistant', content: [use('toolu_a')] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_a', content }] }];
-// Every model turn a browser hands back carries the tag this server gave that reply. The tests stand in for the browser: they tag the turns they build.
-const seal = (messages) => messages.map((m) => { try { return m?.role === 'assistant' && Array.isArray(m.content) && !('tag' in m) ? { ...m, tag: signAgentTurn(m.content) } : m; } catch { return m; } });
+// Every model turn a browser hands back carries the tag this server gave that reply, in the place it was given. The tests stand in for the browser: they tag the turns they build, in order.
+const seal = (messages) => sealAgentHistory(messages);
 const body = (messages) => ({ messages: seal(messages), workspace, confirmExternal: true });
 const reply = (content, stop) => new Response(JSON.stringify({ type: 'message', role: 'assistant', model: CLAUDE_DEFAULT_MODEL, stop_reason: stop, content }), { status: 200 });
 

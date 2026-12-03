@@ -32,6 +32,7 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
   const [confirmed, setConfirmed] = useState(false);
   const [messages, setMessages] = useState([]);
   const [error, setError] = useState("");
+  const [unknownChat, setUnknownChat] = useState(false); // the server does not recognise this conversation
   const [sending, setSending] = useState(false);
   const seq = useRef(0);
   const controller = useRef(null);
@@ -86,7 +87,7 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
   }
 
   // Leaving the text source or starting over: a reply already sent cannot be retracted by browser cancellation, so it is ignored.
-  const dropTextRequest = () => { ++seq.current; controller.current?.abort(); controller.current = null; textBusy.current = false; setSending(false); setError(""); setConfirmed(false); };
+  const dropTextRequest = () => { ++seq.current; controller.current?.abort(); controller.current = null; textBusy.current = false; setSending(false); setError(""); setUnknownChat(false); setConfirmed(false); };
   const changeSource = (id) => {
     if (id === source) return;
     dropTextRequest(); setSource(id);
@@ -107,15 +108,17 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
     const own = new AbortController(); controller.current = own;
     const mine = ++seq.current;
     textBusy.current = true;
-    setSending(true); setError(""); setConfirmed(false);
-    // Keep whole turns: after the new prompt this is never more than eight messages and always starts with user.
-    const previous = messages.slice(-6).map((m) => ({ role: m.role, content: m.content }));
+    setSending(true); setError(""); setUnknownChat(false); setConfirmed(false);
+    // Keep whole turns: after the new prompt this is never more than eight messages and always starts with user. A model turn goes back with the tag the
+    // server gave that reply; the tag of the reply that fell off the window is the anchor the window follows.
+    const previous = messages.slice(-6).map((m) => (m.role === "assistant" ? { role: m.role, content: m.content, tag: m.tag } : { role: m.role, content: m.content }));
+    const anchor = messages.slice(0, messages.length - previous.length).at(-1)?.tag;
     const outgoing = [...previous, { role: "user", content: text }];
     try {
-      const { ok, body } = await postJson("/api/claude-chat", { messages: outgoing, confirmExternal: true }, own.signal);
+      const { ok, body } = await postJson("/api/claude-chat", { messages: outgoing, confirmExternal: true, ...(anchor ? { anchor } : {}) }, own.signal);
       if (mine !== seq.current) return;
-      if (!ok) { setError(body.message || "Claude API could not answer. Your draft is retained."); return; }
-      setMessages([...outgoing, { role: "assistant", content: body.text, model: body.model, stopReason: body.stopReason }]);
+      if (!ok) { setUnknownChat(body.error === "chat_history_unrecognised"); setError(body.message || "Claude API could not answer. Your draft is retained."); return; }
+      setMessages([...outgoing, { role: "assistant", content: body.text, model: body.model, stopReason: body.stopReason, tag: body.tag }]);
       setDraft("");
     } catch (e) { if (mine === seq.current && e.name !== "AbortError") setError("The request failed before a reply arrived. Your draft is retained."); }
     finally { if (mine === seq.current) { textBusy.current = false; setSending(false); controller.current = null; } }
@@ -163,7 +166,7 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
               {sending && <p className="cl-wait" role="status">Waiting for one Claude API reply…</p>}
             </>}
           </div>
-          {source === "api" && error && <p className="cl-error" role="alert" data-testid="claude-error">{visible(error)}</p>}
+          {source === "api" && error && <p className="cl-error" role="alert" data-testid="claude-error">{visible(error)}{unknownChat && <> <button type="button" onClick={newTask}>Start a new task</button></>}</p>}
           {source === "scripted" ? <form className="cl-composer" onSubmit={submitScript}>
             <Chips items={scripts} isDisabled={(s) => busy || scriptRunning(s.id)} onPick={(s) => sendScript(s.id)} />
             <label htmlFor="cl-script-draft">Message to the scripted assistant</label>

@@ -1,7 +1,7 @@
 import './isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AGENT_TOOLS, createClaudeAgent, sandboxPath, signAgentTurn, validAgentBlocks, validateAgentInput } from '../src/claudeAgent.js';
+import { AGENT_TOOLS, createClaudeAgent, sandboxPath, sealAgentHistory, validAgentBlocks, validateAgentInput } from '../src/claudeAgent.js';
 import { CLAUDE_DEFAULT_MODEL, CLAUDE_HOST, CLAUDE_URL } from '../src/claudeChat.js';
 import { withServer, post } from './helpers.js';
 
@@ -10,8 +10,8 @@ const workspace = [{ path: 'sandbox:/retry.js', content: 'export function retry(
 const use = (id, name = 'read_file', input = { path: 'sandbox:/retry.js' }) => ({ type: 'tool_use', id, name, input });
 const result = (id, content = 'export function retry(fn) { return fn(); }') => ({ type: 'tool_result', tool_use_id: id, content });
 const prompt = (content = 'Read sandbox:/retry.js, improve its handling of a failed attempt, wait for my approval to write it, then explain the change. Do not list files unless needed.') => ({ role: 'user', content });
-// Every model turn a browser hands back carries the tag this server gave that reply. The tests stand in for the browser: they tag the turns they build.
-const seal = (messages) => messages.map((m) => { try { return m?.role === 'assistant' && Array.isArray(m.content) && !('tag' in m) ? { ...m, tag: signAgentTurn(m.content) } : m; } catch { return m; } });
+// Every model turn a browser hands back carries the tag this server gave that reply, in the place it was given. The tests stand in for the browser: they tag the turns they build, in order.
+const seal = (messages) => sealAgentHistory(messages);
 const body = (messages = [prompt()]) => ({ messages: seal(messages), workspace, confirmExternal: true });
 const reply = (content = [{ type: 'text', text: 'The proposed virtual edit awaits your approval.' }], stop = 'end_turn', model = CLAUDE_DEFAULT_MODEL) => new Response(JSON.stringify({ type: 'message', role: 'assistant', model, stop_reason: stop, content }), { status: 200 });
 
@@ -252,13 +252,13 @@ test('a history may hold 100000 characters and not one more; over it the answer 
       assert.equal(r.status, 413); assert.equal(out.error, 'agent_too_large'); assert.match(out.message, /start a new task/i);
     }
     // Over the route's body limit (bytes), for example from characters that take three bytes each: the same advice.
-    for (const content of ['x'.repeat(300000), '\u4e2d'.repeat(100000)]) {
+    for (const content of ['x'.repeat(700000), '\u4e2d'.repeat(250000)]) {
       const r = await post(url, '/api/claude-agent', body([prompt(content)]), { 'x-workspace': 'w-big' }); const out = await r.json();
       assert.equal(r.status, 413); assert.equal(out.error, 'too_large'); assert.match(out.message, /start a new task/i);
     }
     // Only this route gets that wording.
-    const other = await post(url, '/api/claude-chat', { messages: 'x'.repeat(20000) });
-    assert.equal(other.status, 413); assert.deepEqual(await other.json(), { error: 'too_large' });
+    const small = await post(url, '/api/config', { config: 'x'.repeat(20000) });
+    assert.equal(small.status, 413); assert.deepEqual(await small.json(), { error: 'too_large' });
     // A refused request took no attempt from the hourly allowance.
     assert.equal((await post(url, '/api/claude-agent', body(), { 'x-workspace': 'w-big' })).status, 200);
   }, { perHour: 1 });

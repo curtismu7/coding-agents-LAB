@@ -5,8 +5,13 @@
 // The only upstream is the fixed https://api.anthropic.com/v1/messages URL below: no client-selected URL,
 // redirects, retries, streaming, arbitrary headers or unbounded history. Upstream bodies and transport
 // errors stay on the server and are never logged. fetchFn and the clocks are injectable for offline tests.
-import { maskText } from './mask.js';
+import { maskText, maskDeep } from './mask.js';
 import { createProcessBudget, PROCESS_LIMIT_NOTE } from './claudeBudget.js';
+import { HISTORY_NOTE, historyIsGenuine, sealHistory, signReply } from './claudeSign.js';
+
+// Exported for the tests, which stand in for a reply this server produced; nothing else calls them.
+export const signChatTurn = (messages, text, anchor) => signReply('chat', messages, text, anchor);
+export const sealChatHistory = (messages, anchor) => sealHistory('chat', messages, anchor);
 
 export const CLAUDE_API_KEY = 'ANTHROPIC_API_KEY';
 export const CLAUDE_MODEL_KEY = 'CODING_AGENTS_LAB_CLAUDE_MODEL';
@@ -37,7 +42,8 @@ export function validateClaudeHistory(value) {
   const messages = [];
   for (let i = 0; i < value.length; i += 1) {
     const m = value[i];
-    if (!m || typeof m !== 'object' || Array.isArray(m) || Object.keys(m).length !== 2) return null;
+    // A model turn also carries the tag this server gave that reply (checked in send, with the whole history); nothing else is accepted.
+    if (!m || typeof m !== 'object' || Array.isArray(m) || !Object.keys(m).every((key) => key === 'role' || key === 'content' || (key === 'tag' && i % 2 === 1)) || !('role' in m) || !('content' in m)) return null;
     if (m.role !== (i % 2 === 0 ? 'user' : 'assistant') || typeof m.content !== 'string') return null;
     if (m.content.trim().length === 0 || m.content.length > MAX_MESSAGE_CHARS) return null;
     total += m.content.length;
@@ -78,7 +84,9 @@ export function createClaudeChat({ env = process.env, fetchFn = fetch, timeoutMs
     const cfg = configNow();
     const messages = validateClaudeHistory(input?.messages);
     if (!messages) return rejected(400, 'bad_messages', `Use 1-${MAX_MESSAGES} alternating user/assistant text turns, at most ${MAX_TOTAL_CHARS} characters, ending with user.`);
-    if (Object.keys(input).some((k) => k !== 'messages' && k !== 'confirmExternal')) return rejected(400, 'bad_messages', 'Only messages and confirmExternal are accepted.');
+    if (Object.keys(input).some((k) => k !== 'messages' && k !== 'confirmExternal' && k !== 'anchor')) return rejected(400, 'bad_messages', 'Only messages, confirmExternal and anchor are accepted.');
+    // Every model turn must be one this server produced, in the place it was given (the anchor names the reply a sliding window follows).
+    if (!historyIsGenuine('chat', input.messages, input.anchor === undefined ? '' : input.anchor)) return rejected(400, 'chat_history_unrecognised', HISTORY_NOTE);
     if (input.confirmExternal !== true) return rejected(409, 'confirmation_required', 'Confirm that this prompt and the earlier turns shown will be sent to Anthropic.');
     if (!cfg.configured) return rejected(409, 'claude_not_configured', 'The scripted prompts still work. Claude API replies require an owner-supplied server-side key; the key is never shown here.');
     if (!cfg.modelValid) return rejected(409, 'claude_not_configured', 'The server-side Claude model name is not accepted. Use an owner-supplied Claude model identifier.');
@@ -120,7 +128,9 @@ export function createClaudeChat({ env = process.env, fetchFn = fetch, timeoutMs
       const parsed = JSON.parse(raw); // caught below; malformed JSON must also release the single-flight lock
       const answer = validModelAnswer(parsed, cfg.model);
       if (!answer) throw new Error('unexpected upstream reply');
-      return { status: 200, body: { ...answer, source: 'claude-api', aiGenerated: true, toolsUsed: false, history: 'browser-only' } };
+      // What the browser will hold is what the route's response mask leaves, so that is what is signed.
+      const shown = maskDeep({ text: answer.text }).text;
+      return { status: 200, body: { ...answer, text: shown, tag: signReply('chat', input.messages, shown, input.anchor === undefined ? '' : input.anchor), source: 'claude-api', aiGenerated: true, toolsUsed: false, history: 'browser-only' } };
     } catch {
       return rejected(502, 'claude_upstream', 'Claude API was unreachable or timed out. Nothing else was tried, and your draft is retained.');
     } finally { lock.active = false; }

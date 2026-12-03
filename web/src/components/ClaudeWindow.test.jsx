@@ -179,22 +179,46 @@ describe("lab-drawn Claude window", () => {
     expect(screen.queryByTestId("claude-script-turn")).toBeNull();
   });
 
-  it("sends only the latest three complete prior exchanges with the new user input", async () => {
+  it("sends only the latest three complete prior exchanges with the new user input, each reply with its tag and the tag of the reply that fell off as the anchor", async () => {
     await mount();
-    const post = vi.spyOn(api, "postJson").mockResolvedValue({ ok: true, body: { text: "reply", model: "claude-test", stopReason: "end_turn" } });
+    let n = 0;
+    const post = vi.spyOn(api, "postJson").mockImplementation(async () => { n += 1; return { ok: true, body: { text: `reply ${n}`, model: "claude-test", stopReason: "end_turn", tag: `tag-${n}` } }; });
     await pick("api");
-    for (const n of [1, 2, 3, 4, 5]) {
-      await userEvent.type(screen.getByTestId("claude-draft"), `question ${n}`);
+    for (const k of [1, 2, 3, 4, 5]) {
+      await userEvent.type(screen.getByTestId("claude-draft"), `question ${k}`);
       await userEvent.click(screen.getByTestId("claude-consent"));
       await userEvent.click(screen.getByTestId("claude-send"));
-      await waitFor(() => expect(post).toHaveBeenCalledTimes(n));
-      expect(screen.getAllByTestId("claude-api-reply")).toHaveLength(Math.min(n, 4));
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(k));
+      expect(screen.getAllByTestId("claude-api-reply")).toHaveLength(Math.min(k, 4));
     }
-    const sent = post.mock.calls.at(-1)[1].messages;
+    const body = post.mock.calls.at(-1)[1];
+    const sent = body.messages;
     expect(sent).toHaveLength(7); // three earlier pairs + the new prompt; the bounded transcript is already three pairs
     expect(sent.at(-1)).toEqual({ role: "user", content: "question 5" });
     expect(sent.some((m) => m.content === "question 1")).toBe(false);
-    expect(sent.every((m, i) => m.role === (i % 2 ? "assistant" : "user") && Object.keys(m).length === 2)).toBe(true);
+    expect(sent.every((m, i) => m.role === (i % 2 ? "assistant" : "user"))).toBe(true);
+    expect(sent.filter((m) => m.role === "assistant").map((m) => m.tag)).toEqual(["tag-2", "tag-3", "tag-4"]);
+    expect(sent.filter((m) => m.role === "user").every((m) => Object.keys(m).length === 2)).toBe(true);
+    expect(body.anchor).toBe("tag-1"); // the reply that fell off the window
+    expect(post.mock.calls[3][1].anchor).toBeUndefined(); // nothing had fallen off yet
+  });
+
+  it("when the server does not recognise the conversation (it restarted, or it was changed) it says so and offers a new task", async () => {
+    await mount();
+    vi.spyOn(api, "postJson").mockResolvedValueOnce({ ok: true, body: { text: "A reply.", model: "claude-test", stopReason: "end_turn", tag: "t" } })
+      .mockResolvedValueOnce({ ok: false, status: 400, body: { error: "chat_history_unrecognised", message: "This task was not started by this server, or its history was changed, or the lab server restarted since. Nothing was sent: start a new task." } });
+    await pick("api");
+    await userEvent.type(screen.getByTestId("claude-draft"), "One");
+    await userEvent.click(screen.getByTestId("claude-consent")); await userEvent.click(screen.getByTestId("claude-send"));
+    await screen.findByTestId("claude-api-reply");
+    await userEvent.type(screen.getByTestId("claude-draft"), "Two");
+    await userEvent.click(screen.getByTestId("claude-consent")); await userEvent.click(screen.getByTestId("claude-send"));
+    expect(await screen.findByTestId("claude-error")).toHaveTextContent(/restarted/);
+    expect(screen.getByTestId("claude-draft")).toHaveValue("Two");
+    await userEvent.click(screen.getByRole("button", { name: "Start a new task" }));
+    expect(screen.queryByTestId("claude-error")).toBeNull();
+    expect(screen.queryByText("A reply.")).toBeNull();
+    expect(screen.getByTestId("claude-draft")).toHaveValue("");
   });
 
   it("never sends from a prompt chip on a paid source: it only fills the box and clears consent", async () => {
