@@ -118,7 +118,7 @@ export default function RealAgentTab({ story, mode, realState = null, realReason
         if (name === "output") term.current?.write(bytesOf(d.b64));
         else if (name === "hook") setHooks((h) => { const next = [...h, d]; setPick(next.length - 1); return next; });
         else if (name === "state") setPhase(d.state === "ended" ? "ended" : d.asking ? "asking" : d.state === "starting" ? "starting" : "running");
-        else if (name === "end") { sawEnd = true; endedAs.current = d.ended; if (sess.current === body.id) sess.current = null; setResult(d); setPhase("ended"); getJson("/api/audit").then((j) => { if (mine === seq.current) setAudit(j.audit); }, () => {}); }
+        else if (name === "end") { sawEnd = true; endedAs.current = d.ended; if (sess.current === body.id) sess.current = null; setResult(d); setPhase("ended"); if (!layout) getJson("/api/audit").then((j) => { if (mine === seq.current) setAudit(j.audit); }, () => {}); } // in the Agent tab the audit trail is How it works' own section
       }, ac.signal);
       lost();
     } catch { lost(); }

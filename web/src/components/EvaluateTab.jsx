@@ -11,7 +11,8 @@ import AgentColumn from "../agent-run/AgentColumn";
 import EvidenceColumn from "../agent-run/EvidenceColumn";
 import { useRevealedHops } from "../agent-run/useRevealedHops";
 import { nowOf } from "../agent-run/nowLine";
-import { calledGateway, decisionOf, demoHops, hookEventHops, promptOf, realDecisionOf, replyOf, scenarioFor, typedAction } from "../evidenceHops";
+import { calledGateway, decisionOf, demoHops, hookEventHops, ownWords, promptOf, realDecisionOf, replyOf, scenarioFor, typedAction } from "../evidenceHops";
+import { maskText } from "../../../server/src/mask.js"; // the lab's adapter over the shared masker (no node APIs): what you type is never shown raw
 
 // Everything shown here comes from the run's own answer (its mode, its state, its label): a later switch or settings change never relabels a finished decision.
 const evaluationTitle = (r) => {
@@ -262,13 +263,17 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
   const judgeOwn = (c) => { setUseCustom(true); return request(c, scenario, agent); };
 
   // The chat (criterion 21): the visitor's own words are the turn; the reply is read from the run. A turn whose run was replaced says so and shows nothing of it.
-  const turnFor = (id, r) => setTurns((ts) => ts.map((t) => (t.id !== id ? t : r.status === "ok"
-    ? { id, you: t.you, who: a.name, working: false, ...replyOf(r.body), steps: demoHops(r.body) }
+  // An action of your own is shown, remembered (Up arrow) and saved only as the server masked it: until its answer arrives the bubble shows it masked
+  // here by the same shared masker, then the words rebuilt from the masked call the server sent back (second review of #53, finding 4).
+  const turnFor = (id, r, own = false) => setTurns((ts) => ts.map((t) => (t.id !== id ? t : r.status === "ok"
+    ? { id, you: own ? ownWords(r.body) : t.you, who: a.name, working: false, ...replyOf(r.body), steps: demoHops(r.body) }
     : { id, you: t.you, who: a.name, working: false, text: r.status === "failed" ? `Nothing was decided: ${r.text}. Try again.` : "Nothing from this request is shown: a newer action, a switch or Reset replaced it." })));
-  const send = async (you, start) => {
+  const send = async (you, start, own = false) => {
     const id = ++turnSeq.current;
     setTurns((ts) => [...ts, { id, you, working: true }]);
-    turnFor(id, await start());
+    const r = await start();
+    turnFor(id, r, own);
+    return r;
   };
   // A pick is remembered by its title (that is what the chips show, so "tried" works); typed words are remembered as typed, for the Up arrow.
   const say = (s, typed = null) => { setHistory((h) => [...h, typed ?? s.title]); return send(typed ?? promptOf(s), () => runPicked(s.id)); };
@@ -277,14 +282,17 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
     if (!typed) return;
     const s = scenarioFor(typed, story.scenarios);
     if (s) { say(s, typed); return; }
-    setHistory((h) => [...h, typed]);
+    const shown = maskText(typed);
     if (real) {
+      setHistory((h) => [...h, shown]);
       const id = ++turnSeq.current;
-      setTurns((ts) => [...ts, { id, you: typed, who: a.name, text: "In Real only the seven scripted actions run, and nothing you type is sent to an AI Gateway, so I sent nothing. Pick one of them below, or switch the header to Mock to have this lab's rules judge your own prompt." }]);
+      setTurns((ts) => [...ts, { id, you: shown, who: a.name, text: "In Real only the seven scripted actions run, and nothing you type is sent to an AI Gateway, so I sent nothing. Pick one of them below, or switch the header to Mock to have this lab's rules judge your own prompt." }]);
       return;
     }
-    send(typed, () => judgeOwn(typedAction(typed)));
+    send(shown, () => judgeOwn(typedAction(typed)), true).then((r) => setHistory((h) => [...h, r?.status === "ok" ? ownWords(r.body) : shown]));
   };
+  // The drawn windows' own type boxes: an action of your own, judged the same way (their turn is the answer, built from the masked call).
+  const typedInWindow = (text) => judgeOwn(typedAction(text)).then((r) => (r.status === "ok" ? r.body : null));
 
   const hops = useMemo(() => demoHops(res), [res]);
   const evKey = res ? `run-${runKey}` : `none-${runKey}`; // a cleared result is a run of its own (nothing), so no count of the old run stays on screen
@@ -305,16 +313,16 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
       {!replace && res && <EvidencePanels r={res} kindLabel={story.kindLabel} panel={panel} onPanel={setPanel} />}
     </Evidence>
   );
-  const left = win === "cursor" ? <div className="ca-agent" data-window="cursor"><CursorWindow key={resetSignal} scenarios={story.scenarios} result={!resetting && res?.agent === "cursor" ? res : null} runScenario={runCursor} host={story.cast.castHost} repo={story.cast.castRepo} resetSignal={resetSignal} running={busy} busy={busy} error={cursorError} /></div>
-    : win === "claude" ? <div className="ca-agent" data-window="claude"><ClaudeWindow key={resetSignal} scenarios={story.scenarios} result={!resetting && res?.agent === "claude-code" ? res : null} runScenario={runClaude} running={busy} activeScenario={scenario} customOn={customOn} resetSignal={resetSignal} onSourceChange={setClaudeSource} />{claudeError && <p className="field-error" role="alert">Scripted run failed: {visible(claudeError.error)}. Pick the prompt again to retry.</p>}</div>
+  const left = win === "cursor" ? <div className="ca-agent" data-window="cursor"><CursorWindow key={resetSignal} scenarios={story.scenarios} result={!resetting && res?.agent === "cursor" ? res : null} runScenario={runCursor} host={story.cast.castHost} repo={story.cast.castRepo} resetSignal={resetSignal} running={busy} busy={busy} error={cursorError} onTyped={typedInWindow} /></div>
+    : win === "claude" ? <div className="ca-agent" data-window="claude"><ClaudeWindow key={resetSignal} scenarios={story.scenarios} result={!resetting && res?.agent === "claude-code" ? res : null} runScenario={runClaude} running={busy} activeScenario={scenario} customOn={customOn} resetSignal={resetSignal} onSourceChange={setClaudeSource} onTyped={typedInWindow} />{claudeError && <p className="field-error" role="alert">Scripted run failed: {visible(claudeError.error)}. Pick the prompt again to retry.</p>}</div>
     : <AgentColumn key={`${agent}|${mode}|${resetSignal}`}
         agent={{ initials: initialsOf(a.name), name: a.name, actingFor: `${visible(story.cast.castAgentId)} · ${visible(story.cast.castBrand)}` }}
         status={status} now={hops.length > 0 && !replace ? nowOf(live) : null}
         starter={<Starter name={a.name} real={real} offline={offline} />}
         turns={turns} scrollKey={last ? `${last.id}:${last.working ? 1 : 0}` : ""}
         chips={{ label: "Try one", items: firstOfKind.map((s) => ({ id: s.id, text: s.title, onPick: () => say(s) })) }}
-        picker={{ heading: "All prompts", label: "All prompts", groups: byKind }}
-        composer={{ kind: "chat", onSubmit: ask, running: busy, maxLength: 2000, history, inputId: "agent-composer", placeholder: real ? "Pick a prompt: in Real only the seven run" : `Ask ${a.name}, or type run …, read …, mcp …` }} />;
+        picker={{ heading: <>All prompts <span className="ca-typed-hint" data-testid="typed-hint">{real ? "· in Real only these seven run" : "· or type your own: a prompt, $ command, read: path, mcp: server tool, tool result: text"}</span></>, label: "All prompts", groups: byKind }}
+        composer={{ kind: "chat", onSubmit: ask, running: busy, maxLength: 2000, history, inputId: "agent-composer", placeholder: real ? "Pick a prompt: in Real only the seven run" : `Ask ${a.name}, or $ …, read: …, mcp: …` }} />;
 
   return (
     <div className="stack" data-testid="agent-tab">
@@ -342,8 +350,13 @@ function RealLayout({ left, right, logs, hooks, result, folded, onFold, realStat
   const hops = useMemo(() => hookEventHops(hooks, "Claude Code"), [hooks]);
   // The events arrive live from the program itself, so each one is drawn as it comes (the shared reveal only carries a run on past a hold, so a key per
   // event count, shown at once, is what keeps every event on screen).
-  const runKey = `events-${hooks.length}`;
-  const live = useRevealedHops({ hops, runKey, animate: false });
+  const revealKey = `events-${hooks.length}`;
+  const live = useRevealedHops({ hops, runKey: revealKey, animate: false });
+  // The run itself (the step the visitor inspects and the Topology layout belong to it): a new run starts from no events (second review, finding 5).
+  const runs = useRef(0); const hadEvents = useRef(false);
+  if (hooks.length && !hadEvents.current) runs.current += 1;
+  hadEvents.current = hooks.length > 0;
+  const runKey = `run-${runs.current}`;
   const [on, setOn] = useState("run");
   const decision = useMemo(() => realDecisionOf(hooks, result), [hooks, result]);
   const cast = ["Claude Code", "Hook", "Lab server", realState === "gateway" ? "AI Gateway" : "Lab rules"].map((id) => ({ id, label: id }));
@@ -371,7 +384,7 @@ function Starter({ name, real, offline }) {
         <p className="ev-muted" data-testid="custom-not-real">What you type is judged in Mock only and is never sent to an AI Gateway. Switch the header to Mock to try an action of your own.</p>
       </> : <>
         <p className="ev-muted">Pick a prompt, or type your own. Each one goes through {name}&apos;s hook (simulated) and the evidence beside this chat draws every step.</p>
-        <p className="ev-muted" data-testid="custom-note">Not from the table: this lab&apos;s own rules judge what you type, in the server&apos;s own process. Nothing leaves this machine, and no agent runs. Type a prompt, or start with <code>run</code> for a shell command, <code>read</code> for a file path, <code>mcp</code> for an MCP call (server, tool, input) or <code>tool result:</code> for a tool&apos;s output.</p>
+        <p className="ev-muted" data-testid="custom-note">Not from the table: this lab&apos;s own rules judge what you type, in the server&apos;s own process. Nothing leaves this machine, and no agent runs. Type a prompt, or start with <code>$ </code> or <code>run:</code> for a shell command, <code>read:</code> for a file path, <code>mcp:</code> for an MCP call (server, tool, input) or <code>tool result:</code> for a tool&apos;s output.</p>
       </>}
     </div>
   );

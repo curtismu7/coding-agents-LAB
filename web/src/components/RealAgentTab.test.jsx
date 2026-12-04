@@ -1,7 +1,7 @@
 // The Real agent tab against a fake lab: the states a visitor can land in (Docker, claude not found, Mock, ready), the simulated labels, the dialog buttons,
 // and the refusals. The terminal widget is replaced by a stub (jsdom has no layout); the real browser run is the Playwright walk in the evidence file.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { forwardRef, useImperativeHandle } from "react";
 
@@ -538,5 +538,34 @@ describe("the Agent tab's real program: the banner and the names come from the r
     const starter = within(screen.getByTestId("evidence-starter"));
     expect(starter.getByText("Lab rules")).toBeInTheDocument();
     expect(starter.queryByText("AI Gateway")).toBeNull();
+  });
+});
+
+// Second review of PR #53, findings 5 and 8.
+describe("the Agent tab's real program while events arrive", () => {
+  const full = { ...story, kindLabel: { prompt: "Prompt", file_read: "File read" }, cast: { castAgentId: "alice.chen", castBrand: "AirGuard Airlines", castHost: "airguard", castRepo: "reservations-api" } };
+  const hook = (hookEvent, decision) => ({ hookEvent, tool: null, request: { hook_event_name: hookEvent }, response: { handled: true, decision, reasonCode: "X", decidedBy: "deterministic rules", outcome: { native: decision }, native: {}, source: "lab rules" } });
+  it("5: a new event of the same run keeps the step the visitor is inspecting; 8: no audit read for a panel that is not on this page", async () => {
+    status(AVAILABLE);
+    handlers["/api/real-agent/terminal"] = () => json({ id: "rt-0123456789abcdef", scenario: "secret-prompt", mode: "real", state: "starting", source: "lab rules", version: "2.1.319", cols: 100, rows: 30 });
+    let more;
+    handlers["/api/real-agent/stream"] = () => new Response(new ReadableStream({ start(c) {
+      const e = new TextEncoder(); const send = (n, d) => c.enqueue(e.encode(`event: ${n}\ndata: ${JSON.stringify(d)}\n\n`));
+      send("hello", {}); send("hook", hook("UserPromptSubmit", "allow"));
+      more = () => { send("hook", hook("PreToolUse", "allow")); send("end", { ended: "completed", mode: "real", tripwire: { nonLoopback: 0, gatewayCallsFromServer: 0 }, stubRequests: 0, obs: { began: false } }); c.close(); };
+    } }));
+    handlers["/api/audit"] = () => json({ audit: [] });
+    render(<EvaluateTab story={full} mode="real" realState="offline" config={{}} resetSignal={0} realProgram onRealProgram={() => {}} />);
+    await userEvent.click(await screen.findByTestId("ra-run"));
+    const layout = within(screen.getByTestId("agent-run"));
+    await waitFor(() => expect(layout.getByTestId("evidence-count")).toHaveTextContent("4 of 4 hops"));
+    await userEvent.click(layout.getByTestId("evtab-reel"));
+    await userEvent.click(layout.getByTestId("frame-2"));
+    expect(layout.getByTestId("step-detail")).toHaveAttribute("aria-label", "Step 2 detail");
+    await act(async () => { more(); });
+    await waitFor(() => expect(layout.getByTestId("evidence-count")).toHaveTextContent("8 of 8 hops"));
+    expect(layout.getByTestId("step-detail")).toHaveAttribute("aria-label", "Step 2 detail");
+    await screen.findByTestId("rt-ended");
+    expect(calls.some((c) => c.u.startsWith("/api/audit"))).toBe(false);
   });
 });

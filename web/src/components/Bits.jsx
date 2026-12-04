@@ -121,14 +121,15 @@ export function Hops({ hops, traceId }) {
   );
 }
 
-export function AuditTable({ audit, caption }) {
+// limit: how many of the newest rows to show (the Agent tab's old panel showed 8; the Audit trail section shows every row the server keeps).
+export function AuditTable({ audit, caption, limit = 8 }) {
   return (
     <div className="scroll"><table className="tbl tbl--wide" data-testid="audit">
       <caption>{caption}</caption>
       <thead><tr><th>Developer</th><th>Device</th><th>Agent</th><th>Action</th><th>Decision</th></tr></thead>
       <tbody>
         {audit.length === 0 && <tr><td colSpan={5} className="muted">Nothing yet: run an action.</td></tr>}
-        {[...audit].reverse().slice(0, 8).map((a, i) => <tr key={`${a.at}-${i}`}><td>{visible(a.identity)}</td><td>{visible(a.device)}</td><td>{visible(a.agent)}</td><td>{visible(a.kind)}: {visible(a.summary)}</td><td><code>{visible(a.reasonCode)}</code></td></tr>)}
+        {[...audit].reverse().slice(0, limit).map((a, i) => <tr key={`${a.at}-${i}`}><td>{visible(a.identity)}</td><td>{visible(a.device)}</td><td>{visible(a.agent)}</td><td>{visible(a.kind)}: {visible(a.summary)}</td><td><code>{visible(a.reasonCode)}</code></td></tr>)}
       </tbody>
     </table></div>
   );

@@ -3,7 +3,9 @@ import { visible } from "../safeText";
 import "./CursorWindow.css";
 
 // A lab-drawn editor, not Cursor: all text, agent replies and tool effects are scripted. Decisions come only from the current evaluation.
-export default function CursorWindow({ scenarios = [], result = null, runScenario, running = false, busy = false, error = null, host = "airguard", repo = "reservations-api", resetSignal = 0 }) {
+// onTyped (optional): text that is not the selected exact script goes to the page as an action of your own (the lab's rules judge it in Mock), and its
+// answer comes back as the window's next turn; without it such text stays local and nothing is sent.
+export default function CursorWindow({ scenarios = [], result = null, runScenario, running = false, busy = false, error = null, host = "airguard", repo = "reservations-api", resetSignal = 0, onTyped = null }) {
   const firstPrompt = scenarios.find((s) => s.kind === "prompt") || scenarios[0];
   const [selected, setSelected] = useState(firstPrompt?.id || "");
   const [prompt, setPrompt] = useState("");
@@ -56,10 +58,19 @@ export default function CursorWindow({ scenarios = [], result = null, runScenari
       if (mine === localSeq.current && answer) setPrompt("");
     } finally { if (mine === localSeq.current) { localActive.current = false; setPendingLocal(false); } }
   };
+  // An action of your own: one at a time, like a scripted one; its turn is the answer the page receives (built from the server's masked text).
+  const own = async (typed) => {
+    if (localActive.current || busy || running) return;
+    localActive.current = true; setPendingLocal(true);
+    const mine = ++localSeq.current;
+    try { const answer = await onTyped(typed); if (mine === localSeq.current && answer) setPrompt(""); }
+    finally { if (mine === localSeq.current) { localActive.current = false; setPendingLocal(false); } }
+  };
   const send = (e) => {
     e.preventDefault();
     if (busy || !prompt.trim()) return;
     if (scenario?.kind === "prompt" && scenario?.call?.text?.trim() === prompt.trim()) { run(scenario); }
+    else if (onTyped) { own(prompt); }
     else { const typed = prompt; const id = `local-${localSeq.current++}`; setMessages((old) => [...old, { key: id, typed, unscripted: true }]); setPrompt(""); }
   };
 
@@ -107,7 +118,7 @@ export default function CursorWindow({ scenarios = [], result = null, runScenari
           <div className="cw-chat-heading"><h2>Agent chat</h2><span>scripted local reply</span></div>
           <div className="cw-disclaimer"><strong>Drawn by this lab. Not a product screenshot.</strong><br />No Cursor, model, shell, file or MCP action runs. The hook shapes and policy outcomes are the lab’s existing Mock simulation.</div>
           <div className="cw-transcript"><ol aria-live="polite">
-            {messages.length === 0 && <li className="cw-welcome"><span className="cw-avatar">✦</span><div><strong>Try a hook interaction</strong><p>Type a prompt or choose a scripted action on the left. The exact script supplied with a choice can run as the mock prompt; other text receives no made-up model answer.</p></div></li>}
+            {messages.length === 0 && <li className="cw-welcome"><span className="cw-avatar">✦</span><div><strong>Try a hook interaction</strong><p>{onTyped ? <>Choose a scripted action, or type a prompt of your own (or <code>$ command</code>, <code>read: path</code>, <code>mcp: server tool</code>, <code>tool result: text</code>): the lab’s rules judge it. No model answers.</> : "Type a prompt or choose a scripted action on the left. The exact script supplied with a choice can run as the mock prompt; other text receives no made-up model answer."}</p></div></li>}
             {prompt && <li className="cw-draft"><span>Draft (not sent)</span><p>{visible(prompt)}</p></li>}
             {messages.map((m, i) => (
               <li key={m.key || i} className="cw-turn"><Message turn={m} /></li>
@@ -117,7 +128,7 @@ export default function CursorWindow({ scenarios = [], result = null, runScenari
           <form className="cw-composer" onSubmit={send}>
             <label htmlFor="cw-prompt">Prompt to simulated Cursor</label>
             <textarea id="cw-prompt" value={prompt} maxLength={2000} rows={3} disabled={busy} onChange={(e) => setPrompt(e.target.value)} placeholder="Try the selected script, e.g. “Fix the deploy…”" onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (prompt.trim() && !busy) send(e); } }} />
-            <div className="cw-compose-foot"><span>Only the selected exact script sends a Mock event.</span><button type="submit" disabled={busy || running || pendingLocal || !prompt.trim()}>Send prompt</button></div>
+            <div className="cw-compose-foot"><span>{onTyped ? "The selected script, or your own action: the lab’s rules judge it (Mock)." : "Only the selected exact script sends a Mock event."}</span><button type="submit" disabled={busy || running || pendingLocal || !prompt.trim()}>Send prompt</button></div>
           </form>
         </section>
       </div>

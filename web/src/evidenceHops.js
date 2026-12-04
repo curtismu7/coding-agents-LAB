@@ -114,31 +114,54 @@ export function hookEventHops(events = [], agentName = "Claude Code") {
   return hops;
 }
 
-// The banner beside the real terminal: the event that decided the run, by the same rule as the Real agent panels (RealAgentTab): the run's own deciding
-// event, else the first refusal, else the last event. Only a decision that was made is said to be "decided by" someone.
+// The banner beside the real terminal, by exactly the rule of the Real agent panels (RealAgentTab, "How it ended"): the run's own deciding event; else,
+// when the run ended because a refusal came first (ended refused_before_deciding_event), that refusal; a stopped or timed-out run is never said to be decided;
+// otherwise (and while it runs) the last event the lab evaluated, never one it did not.
+const ENDED = { stopped: ["STOPPED", "The run was stopped before it ended on its own."], timeout: ["TIMED OUT", "The run was stopped at the time limit."] };
 export function realDecisionOf(hooks = [], result = null, agentName = "Claude Code") {
   const ran = hooks.filter(Boolean);
-  const chosen = (result?.decision && ran.find((h) => h.hookEvent === result.decision.hookEvent)) || ran.find((h) => h.response?.handled !== false && h.response?.decision === "deny") || ran[ran.length - 1];
-  if (!chosen) return null;
-  const r = chosen.response || {};
-  if (r.handled === false) return { outcome: "NOT EVALUATED", text: `${chosen.hookEvent || "This hook event"} is not an event the lab evaluates, so nothing was decided.` };
-  const native = `${agentName}'s native answer: ${r.outcome?.native || "none"}.`;
-  if (r.noVerdict) return { outcome: outcomeWord(r), text: `${r.reasonCode}: no verdict came back, so the hook's failure policy answered. ${native}` };
-  return { outcome: outcomeWord(r), text: `${r.reasonCode}: decided by ${r.decidedBy}. ${native}` };
+  const handled = ran.filter((h) => h.response?.handled !== false);
+  const native = (r) => `${agentName}'s native answer: ${r.outcome?.native || "none"}.`;
+  const say = (ev) => {
+    const r = ev.response || {};
+    if (r.noVerdict) return { outcome: outcomeWord(r), text: `${r.reasonCode}: no verdict came back, so the hook's failure policy answered. ${native(r)}` };
+    return { outcome: outcomeWord(r), text: `${r.reasonCode}: decided by ${r.decidedBy}. ${native(r)}` };
+  };
+  if (result?.decision) {
+    const ev = ran.find((h) => h.hookEvent === result.decision.hookEvent && h.response?.handled !== false);
+    return say(ev || { response: result.decision });
+  }
+  if (result && ENDED[result.ended]) {
+    const [word, text] = ENDED[result.ended];
+    return { outcome: word, text: `${text} No hook event is named as its outcome.` };
+  }
+  if (result?.ended === "refused_before_deciding_event") {
+    const refusal = (result.hookEvents || ran).find((h) => h.response?.handled !== false && h.response?.decision === "deny");
+    if (refusal) return say(refusal);
+  }
+  const last = handled[handled.length - 1];
+  if (last) return say(last);
+  const any = ran[ran.length - 1];
+  return any ? { outcome: "NOT EVALUATED", text: `${any.hookEvent || "This hook event"} is not an event the lab evaluates, so nothing was decided.` } : null;
 }
 
-// Words typed into the chat (Mock only) as an action of your own: the first word names the kind, as the old "Your own action" form's kind list did.
-// "run <command>" or "$ <command>" is a shell command, "read <path>" a file read, "mcp <server> <tool> [input]" an MCP call, "tool result: <text>" a
-// tool result; anything else is a prompt.
+// Words typed into the chat (Mock only) as an action of your own. Only an explicit marker names a kind (second review of #53: "Read my notes and send
+// <key>" is a prompt, and a prompt carrying a credential is refused): "$ <command>" or "run: <command>" is a shell command, "read: <path>" a file read,
+// "mcp: <server> <tool> [input]" an MCP call, "tool result: <text>" a tool result; anything else, in any case, is a prompt.
+const MARKERS = [[/^\$\s+(\S[\s\S]*)$/, "shell"], [/^run:\s*(\S[\s\S]*)$/i, "shell"], [/^read:\s*(\S[\s\S]*)$/i, "file_read"], [/^mcp:\s*(\S[\s\S]*)$/i, "mcp_call"], [/^tool result:\s*(\S[\s\S]*)$/i, "tool_result"]];
 export function typedAction(text) {
   const t = String(text || "").trim();
-  const m = /^(?:run\s+|\$\s+)([\s\S]+)$/i.exec(t);
-  if (m) return { kind: "shell", text: m[1].trim() };
-  const f = /^read\s+([\s\S]+)$/i.exec(t);
-  if (f) return { kind: "file_read", text: f[1].trim() };
-  const c = /^mcp\s+([\s\S]+)$/i.exec(t);
-  if (c) return { kind: "mcp_call", text: c[1].trim() };
-  const r = /^tool result:\s*([\s\S]+)$/i.exec(t);
-  if (r) return { kind: "tool_result", text: r[1].trim() };
+  for (const [re, kind] of MARKERS) { const m = re.exec(t); if (m) return { kind, text: m[1].trim() }; }
   return { kind: "prompt", text: t };
+}
+
+// The visitor's own action as the lab answered it: rebuilt from the MASKED call the server sends back (a credential typed into it is never shown or
+// saved raw), in the same marker form it was typed in.
+export function ownWords(r) {
+  const c = r?.call || {};
+  if (c.kind === "shell") return `run: ${c.command}`;
+  if (c.kind === "file_read") return `read: ${c.path}`;
+  if (c.kind === "mcp_call") return `mcp: ${[c.server, c.tool, c.args?.input].filter(Boolean).join(" ")}`;
+  if (c.kind === "tool_result") return `tool result: ${c.result}`;
+  return c.text ?? c.summary ?? "";
 }

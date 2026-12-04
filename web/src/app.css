@@ -229,8 +229,10 @@ summary { cursor: pointer; font-weight: 700; font-size: 14px; }
    right. The lab only sizes its own wrappers; the shared columns keep their own rules. Each drawn window gets the width its own layout needs: the real terminal about
    640px (60 columns); the Claude window (below 860px) and the Cursor window (below 780px) turn to one column by themselves.
    The evidence sits in a lab wrapper, so below 900px it follows the chat instead of coming first, and it can fold to a rail without unmounting. */
-.ca-agent { flex: 1 1 clamp(380px, 34vw, 520px); min-width: 0; max-width: 100%; }
-.ca-agent[data-window="real"] { flex-basis: 640px; }
+.ca-agent { flex: 1 1 clamp(360px, 30vw, 470px); min-width: 0; max-width: 100%; }
+.ca-agent[data-window="real"] { flex-basis: 560px; }
+/* The hint beside All prompts stays under the chat after the first turn: plain words, not the kicker's capitals. */
+.ca-typed-hint { font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--muted); }
 .ca-agent .claude-window, .ca-agent .cursor-window { margin-bottom: 0; }
 .ca-evidence { flex: 999 1 360px; min-width: 0; max-width: 100%; }
 .ca-evidence--folded { flex: 0 0 auto; }
