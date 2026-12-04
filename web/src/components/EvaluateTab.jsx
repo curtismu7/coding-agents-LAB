@@ -233,7 +233,8 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
   const run = useCallback(async (c, scenarioId, agentId) => { const r = await request(c, scenarioId, agentId); return r.status === "ok" ? r.body : null; }, [request]);
 
   // The chat belongs to one agent, one mode and one workspace: another agent, a switch or Reset starts it again (the history too, so "tried" is true).
-  const clearChat = () => { setTurns([]); setHistory([]); };
+  const chatGen = useRef(0); // a Reset, another agent or a switch starts a new chat: an answer from the old one never touches the new one's history
+  const clearChat = () => { chatGen.current += 1; setTurns([]); setHistory([]); };
   useEffect(() => {
     ++seq.current; controller.current?.abort(); setRunning(false);
     setCursorError(null); setClaudeError(null); setRes(null); onRun?.(null); clearChat();
@@ -265,10 +266,10 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
   // The chat (criterion 21): the visitor's own words are the turn; the reply is read from the run. A turn whose run was replaced says so and shows nothing of it.
   // An action of your own is shown, remembered (Up arrow) and saved only as the server masked it: until its answer arrives the bubble shows it masked
   // here by the same shared masker, then the words rebuilt from the masked call the server sent back (second review of #53, finding 4).
-  const turnFor = (id, r, own = false) => setTurns((ts) => ts.map((t) => (t.id !== id ? t : r.status === "ok"
-    ? { id, you: own ? ownWords(r.body) : t.you, who: a.name, working: false, ...replyOf(r.body), steps: demoHops(r.body) }
+  const turnFor = (id, r, own = null) => setTurns((ts) => ts.map((t) => (t.id !== id ? t : r.status === "ok"
+    ? { id, you: own ? ownWords(r.body, own) : t.you, who: a.name, working: false, ...replyOf(r.body), steps: demoHops(r.body) }
     : { id, you: t.you, who: a.name, working: false, text: r.status === "failed" ? `Nothing was decided: ${r.text}. Try again.` : "Nothing from this request is shown: a newer action, a switch or Reset replaced it." })));
-  const send = async (you, start, own = false) => {
+  const send = async (you, start, own = null) => {
     const id = ++turnSeq.current;
     setTurns((ts) => [...ts, { id, you, working: true }]);
     const r = await start();
@@ -289,7 +290,14 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
       setTurns((ts) => [...ts, { id, you: shown, who: a.name, text: "In Real only the seven scripted actions run, and nothing you type is sent to an AI Gateway, so I sent nothing. Pick one of them below, or switch the header to Mock to have this lab's rules judge your own prompt." }]);
       return;
     }
-    send(shown, () => judgeOwn(typedAction(typed)), true).then((r) => setHistory((h) => [...h, r?.status === "ok" ? ownWords(r.body) : shown]));
+    // The Up arrow has the sent words at once (masked), and the server's words once it answers; an answer that belongs to an earlier chat changes nothing.
+    const action = typedAction(typed); const gen = chatGen.current;
+    setHistory((h) => [...h, shown]);
+    send(shown, () => judgeOwn(action), action).then((r) => {
+      if (gen !== chatGen.current || r?.status !== "ok") return;
+      const words = ownWords(r.body, action);
+      setHistory((h) => { const i = h.lastIndexOf(shown); return i < 0 ? h : [...h.slice(0, i), words, ...h.slice(i + 1)]; });
+    });
   };
   // The drawn windows' own type boxes: an action of your own, judged the same way (their turn is the answer, built from the masked call).
   const typedInWindow = (text) => judgeOwn(typedAction(text)).then((r) => (r.status === "ok" ? r.body : null));

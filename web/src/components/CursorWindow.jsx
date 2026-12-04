@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { visible } from "../safeText";
+import { maskText } from "../../../server/src/mask.js"; // the shared masker: a draft is never echoed raw
 import "./CursorWindow.css";
 
 // A lab-drawn editor, not Cursor: all text, agent replies and tool effects are scripted. Decisions come only from the current evaluation.
@@ -44,7 +45,7 @@ export default function CursorWindow({ scenarios = [], result = null, runScenari
   useEffect(() => {
     if (!result) return; // a new request must not discard the already returned simulated conversation
     const s = scenarios.find((x) => x.id === result.scenario);
-    setSelected(result.scenario);
+    if (s) setSelected(result.scenario); // an action of your own has no scenario: the demonstration picker keeps its choice
     remember(result, s?.call?.text || "");
   }, [result]); // an answer determines its own scene; no stale selection can discard it
 
@@ -119,7 +120,7 @@ export default function CursorWindow({ scenarios = [], result = null, runScenari
           <div className="cw-disclaimer"><strong>Drawn by this lab. Not a product screenshot.</strong><br />No Cursor, model, shell, file or MCP action runs. The hook shapes and policy outcomes are the lab’s existing Mock simulation.</div>
           <div className="cw-transcript"><ol aria-live="polite">
             {messages.length === 0 && <li className="cw-welcome"><span className="cw-avatar">✦</span><div><strong>Try a hook interaction</strong><p>{onTyped ? <>Choose a scripted action, or type a prompt of your own (or <code>$ command</code>, <code>read: path</code>, <code>mcp: server tool</code>, <code>tool result: text</code>): the lab’s rules judge it. No model answers.</> : "Type a prompt or choose a scripted action on the left. The exact script supplied with a choice can run as the mock prompt; other text receives no made-up model answer."}</p></div></li>}
-            {prompt && <li className="cw-draft"><span>Draft (not sent)</span><p>{visible(prompt)}</p></li>}
+            {prompt && !(running || pendingLocal) && <li className="cw-draft"><span>Draft (not sent)</span><p>{visible(maskText(prompt))}</p></li>}
             {messages.map((m, i) => (
               <li key={m.key || i} className="cw-turn"><Message turn={m} /></li>
             ))}
@@ -150,14 +151,15 @@ function Message({ turn: m }) {
   const observe = r.channel.event === "afterMCPExecution" && r.outcome.native === "allow" && r.evaluation.decision === "deny";
   return (
     <>
-      {r.kind === "prompt" ? <div className="cw-user"><span>You</span><p>{visible(m.typed || r.hookRequest?.prompt || r.call.summary)}</p></div> : <div className="cw-script-proposal"><span>Scripted assistant</span><p>The scripted assistant proposes the following action. It is text only, not an executed tool call.</p></div>}
+      {r.scenario == null ? <div className="cw-user" data-testid="cw-own"><span>You · your own action, judged by this lab&apos;s rules</span><p>{visible(r.kind === "prompt" ? (r.hookRequest?.prompt || r.call.summary) : r.call.summary)}</p></div>
+        : r.kind === "prompt" ? <div className="cw-user"><span>You</span><p>{visible(m.typed || r.hookRequest?.prompt || r.call.summary)}</p></div> : <div className="cw-script-proposal"><span>Scripted assistant</span><p>The scripted assistant proposes the following action. It is text only, not an executed tool call.</p></div>}
       <div className="cw-hook-event"><span className="cw-hook-icon">⌁</span><div><strong>{visible(r.channel.event)}</strong><code>{visible(r.call.summary)}</code></div></div>
       <div className="cw-policy"><strong>{r.evaluation.decision.toUpperCase()} · </strong><code>{visible(r.evaluation.reasonCode)}</code><p>{visible(r.evaluation.reason)}</p></div>
-      {r.outcome.native === "deny" && <div className="cw-refusal" data-testid="cw-refusal"><span>Hook refusal</span><small>{r.kind === "prompt" ? "The simulated prompt did not proceed to the scripted assistant." : "The simulated tool did not proceed. No underlying action ran."}</small></div>}
+      {r.outcome.native === "deny" && <div className="cw-refusal" data-testid="cw-refusal"><span>Hook refusal</span><small>{r.scenario == null ? "This lab's rules refused your own action. Nothing ran." : r.kind === "prompt" ? "The simulated prompt did not proceed to the scripted assistant." : "The simulated tool did not proceed. No underlying action ran."}</small></div>}
       {r.outcome.native === "ask" && <div className="cw-ask"><strong>{visible(r.dialog.heading)}</strong><p>{visible(r.dialog.message)}</p><div className="cw-ask-buttons">{r.dialog.buttons.map((b) => <button key={b} type="button" onClick={() => setAck(b)}>{b}</button>)}</div>{ack && <p className="cw-ack" data-testid="cw-ask-ack">You clicked {ack}. This acknowledges the mock only: no new hook answer, request or tool execution occurred, and nothing was undone.</p>}</div>}
       {observe && <div className="cw-observe" data-testid="cw-observe"><strong>Observe-only: no suppression</strong><p>The simulated MCP action has already run and its result remains visible. Cursor’s documented answer to this hook is empty; the tool result was not withheld or undone.</p><pre data-testid="cw-tool-result">{visible(r.call.result || r.call.summary)}</pre></div>}
       {r.evaluation.decision === "alert" && <div className="cw-script-reply"><span>Alert · simulated action proceeds</span><p>No original action ran; this is the existing Mock outcome.</p></div>}
-      {r.outcome.native !== "deny" && r.outcome.native !== "ask" && !observe && r.evaluation.decision !== "alert" && <div className="cw-script-reply" data-testid="cw-script-reply"><span>Scripted assistant</span><p>{r.kind === "prompt" ? "The existing Mock hook allows this scripted prompt. This is a fixed reply, not a model answer and not a submitted prompt." : "The existing Mock hook allows this scripted action. No real tool ran."}</p></div>}
+      {r.outcome.native !== "deny" && r.outcome.native !== "ask" && !observe && r.evaluation.decision !== "alert" && <div className="cw-script-reply" data-testid="cw-script-reply"><span>{r.scenario == null ? "This lab's rules" : "Scripted assistant"}</span><p>{r.scenario == null ? "This lab's rules let your own action through. Nothing ran: no model answers and no tool ran." : r.kind === "prompt" ? "The existing Mock hook allows this scripted prompt. This is a fixed reply, not a model answer and not a submitted prompt." : "The existing Mock hook allows this scripted action. No real tool ran."}</p></div>}
     </>
   );
 }

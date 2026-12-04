@@ -59,6 +59,7 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
     } else if (result || customOn) setScriptTurn(null); // an ordinary action or custom event is not the selected drawn prompt
   }, [result, customOn]);
   useEffect(() => {
+    if (scriptActive.current === "typed") return; // the window's own typed request flips customOn itself: it stays pending (and the chips off) until it answers
     ++scriptSeq.current;
     scriptActive.current = null;
     dropNext.current = false;
@@ -170,10 +171,12 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
             {source === "scripted" ? <>
               <div className="cl-turn cl-turn--lab" data-testid="claude-greeting"><span className="cl-who">Scripted assistant · drawn by this lab</span><p>{onTyped ? <>Hello. Pick an action below, or type a prompt of your own (or <code>$ command</code>, <code>read: path</code>, <code>mcp: server tool</code>, <code>tool result: text</code>): the lab’s Mock hook judges it, and the result also appears in the evidence beside this window.</> : "Hello. Pick a prompt below, or type it, and the lab’s Mock hook judges it. The result also appears in the evidence beside this window."}</p></div>
               {scriptTurn && <div className="cl-turn cl-turn--you" data-testid="claude-script-turn">
-                <span className="cl-who">{scriptTurn.kind === "prompt" ? "You" : "Scripted tool call · drawn by this lab"}</span><p>{visible(scriptTurn.kind === "prompt" ? (scriptTurn.hookRequest?.prompt || scriptTurn.call?.summary) : scriptTurn.call?.summary)}</p>
+                <span className="cl-who">{scriptTurn.scenario == null ? "You · your own action, judged by this lab's rules" : scriptTurn.kind === "prompt" ? "You" : "Scripted tool call · drawn by this lab"}</span><p>{visible(scriptTurn.kind === "prompt" ? (scriptTurn.hookRequest?.prompt || scriptTurn.call?.summary) : scriptTurn.call?.summary)}</p>
                 {scriptTurn.covered === false ? <section className="cl-tool"><div className="cl-tool__head">No hook event</div><div className="cl-tool__body"><span>{visible(scriptTurn.note)}</span></div></section> : <section className="cl-tool" data-write={scriptTurn.outcome.native === "deny"}>
-                  <div className="cl-tool__head">Scripted hook response</div>
-                  <div className="cl-tool__body"><code>{visible(scriptTurn.channel.event)} → {visible(scriptTurn.outcome.native.toUpperCase())}</code><span>{visible(scriptTurn.evaluation.reason)}</span><small>{scriptTurn.kind === "prompt"
+                  <div className="cl-tool__head">{scriptTurn.scenario == null ? "This lab's rules (your own action, Mock)" : "Scripted hook response"}</div>
+                  <div className="cl-tool__body"><code>{visible(scriptTurn.channel.event)} → {visible(scriptTurn.outcome.native.toUpperCase())}</code><span>{visible(scriptTurn.evaluation.reason)}</span><small>{scriptTurn.scenario == null
+                    ? (scriptTurn.outcome.native === "deny" ? "This lab's rules refused your own action at the hook. Nothing ran and no model was called." : "This lab's rules let your own action through. Nothing ran: no model was called and no tool ran.")
+                    : scriptTurn.kind === "prompt"
                     ? (scriptTurn.outcome.native === "deny" ? "The simulated prompt stopped at the hook. No model reply or original tool action occurred." : "The existing Mock hook allowed this scripted prompt. No model was called and no tool ran.")
                     : (scriptTurn.outcome.native === "deny" ? "The simulated tool call stopped at the hook. No original tool action ran." : "The existing Mock hook let this scripted tool call through. It is drawn only: no tool ran.")}</small></div>
                 </section>}
