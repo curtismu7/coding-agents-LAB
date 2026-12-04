@@ -175,10 +175,10 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
                 {scriptTurn.covered === false ? <section className="cl-tool"><div className="cl-tool__head">No hook event</div><div className="cl-tool__body"><span>{visible(scriptTurn.note)}</span></div></section> : <section className="cl-tool" data-write={scriptTurn.outcome.native === "deny"}>
                   <div className="cl-tool__head">{scriptTurn.scenario == null ? "This lab's rules (your own action, Mock)" : "Scripted hook response"}</div>
                   <div className="cl-tool__body"><code>{visible(scriptTurn.channel.event)} → {visible(scriptTurn.outcome.native.toUpperCase())}</code><span>{visible(scriptTurn.evaluation.reason)}</span><small>{scriptTurn.scenario == null
-                    ? (scriptTurn.outcome.native === "deny" ? "This lab's rules refused your own action at the hook. Nothing ran and no model was called." : "This lab's rules let your own action through. Nothing ran: no model was called and no tool ran.")
+                    ? (scriptTurn.outcome.native === "deny" ? "This lab's rules refused your own action at the hook. Nothing ran and no model was called." : scriptTurn.outcome.native === "ask" ? "This lab's rules ask the developer before your own action runs. Nothing ran and no model was called." : "This lab's rules let your own action through. Nothing ran: no model was called and no tool ran.")
                     : scriptTurn.kind === "prompt"
                     ? (scriptTurn.outcome.native === "deny" ? "The simulated prompt stopped at the hook. No model reply or original tool action occurred." : "The existing Mock hook allowed this scripted prompt. No model was called and no tool ran.")
-                    : (scriptTurn.outcome.native === "deny" ? "The simulated tool call stopped at the hook. No original tool action ran." : "The existing Mock hook let this scripted tool call through. It is drawn only: no tool ran.")}</small></div>
+                    : (scriptTurn.outcome.native === "deny" ? "The simulated tool call stopped at the hook. No original tool action ran." : scriptTurn.outcome.native === "ask" ? "The existing Mock hook asks the developer before this scripted tool call runs. It is drawn only: no tool ran." : "The existing Mock hook let this scripted tool call through. It is drawn only: no tool ran.")}</small></div>
                 </section>}
               </div>}
               {unscripted && <div className="cl-turn cl-turn--you" data-testid="claude-unscripted">
