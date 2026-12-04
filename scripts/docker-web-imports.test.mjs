@@ -1,5 +1,6 @@
 // Review of PR #53 (third): the Docker image builds the page from what its build stage copies. A web module that imports a file outside web/
 // (the shared masker in server/src) must have that file copied into the build stage, or `docker build` fails while CI's full checkout stays green.
+import '../server/test/isolate.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
