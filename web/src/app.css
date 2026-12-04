@@ -234,7 +234,9 @@ summary { cursor: pointer; font-weight: 700; font-size: 14px; }
 /* The hint beside All prompts stays under the chat after the first turn: plain words, not the kicker's capitals. */
 .ca-typed-hint { font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--muted); }
 .ca-agent .claude-window, .ca-agent .cursor-window { margin-bottom: 0; }
-.ca-evidence { flex: 999 1 360px; min-width: 0; max-width: 100%; }
+/* The evidence keeps at least 820px beside the agent: narrower, the shared Sequence cuts its step titles and the Movie reel's cards break words, so on a
+   screen too small for both it goes under the agent at full width instead (as it does below 900px). */
+.ca-evidence { flex: 999 1 820px; min-width: 0; max-width: 100%; }
 .ca-evidence--folded { flex: 0 0 auto; }
 .ca-evidence__rail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; max-width: 200px; padding: 8px 12px; writing-mode: vertical-rl; }
 @media (max-width: 899px) {
