@@ -226,11 +226,10 @@ summary { cursor: pointer; font-weight: 700; font-size: 14px; }
 .prov-steps li + li { margin-top: 6px; }
 
 /* The Agent tab (spec 2026-12-03): the shared two-column frame (agent-run/agent-run.css) holds the agent's own window on the left and the evidence on the
-   right. The lab only sizes its own wrappers; the shared columns keep their own rules. Each drawn window gets the width its own layout needs: the Cursor
-   window's three panes need about 800px, the real terminal about 640px (60 columns), the Claude window turns to one column by itself below 860px.
+   right. The lab only sizes its own wrappers; the shared columns keep their own rules. Each drawn window gets the width its own layout needs: the real terminal about
+   640px (60 columns); the Claude window (below 860px) and the Cursor window (below 780px) turn to one column by themselves.
    The evidence sits in a lab wrapper, so below 900px it follows the chat instead of coming first, and it can fold to a rail without unmounting. */
 .ca-agent { flex: 1 1 clamp(380px, 34vw, 520px); min-width: 0; max-width: 100%; }
-.ca-agent[data-window="cursor"] { flex-basis: 800px; }
 .ca-agent[data-window="real"] { flex-basis: 640px; }
 .ca-agent .claude-window, .ca-agent .cursor-window { margin-bottom: 0; }
 .ca-evidence { flex: 999 1 360px; min-width: 0; max-width: 100%; }

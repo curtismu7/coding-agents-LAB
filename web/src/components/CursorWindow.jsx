@@ -25,7 +25,19 @@ export default function CursorWindow({ scenarios = [], result = null, runScenari
   // EvaluateTab keys this client by its reset signal: remounting clears drafts and old turns before the automatic result.
 
   useEffect(() => { if (result?.scenario && scenarios.some((s) => s.id === result.scenario)) setSelected(result.scenario); }, [result]);
-  useEffect(() => { if (!window.matchMedia) return; const q = window.matchMedia("(max-width: 900px)"); const update = () => setNarrow(q.matches); update(); q.addEventListener("change", update); return () => q.removeEventListener("change", update); }, []);
+  // Narrow (one pane at a time, with a Show picker) on a narrow screen, and also when the window itself is narrow: beside the evidence column it has
+  // about half the page, not the whole width (CursorWindow.css has the same rule as a container query).
+  const root = useRef(null);
+  useEffect(() => {
+    let small = false; let thin = false;
+    const update = () => setNarrow(small || thin);
+    const q = window.matchMedia ? window.matchMedia("(max-width: 900px)") : null;
+    const onQ = () => { small = Boolean(q?.matches); update(); };
+    onQ(); q?.addEventListener("change", onQ);
+    const ro = typeof ResizeObserver === "undefined" || !root.current ? null : new ResizeObserver((entries) => { const w = entries[0]?.contentRect?.width || 0; thin = w > 0 && w < 780; update(); });
+    ro?.observe(root.current);
+    return () => { q?.removeEventListener("change", onQ); ro?.disconnect(); };
+  }, []);
   useEffect(() => { ++localSeq.current; setPendingLocal(false); }, [firstPrompt?.id, host, repo]);
   useEffect(() => {
     if (!result) return; // a new request must not discard the already returned simulated conversation
@@ -52,7 +64,7 @@ export default function CursorWindow({ scenarios = [], result = null, runScenari
   };
 
   return (
-    <section className="cursor-window" data-testid="cursor-window" aria-label="Interactive simulated Cursor client">
+    <section ref={root} className="cursor-window" data-testid="cursor-window" aria-label="Interactive simulated Cursor client">
       <header className="cw-titlebar">
         <span className="cw-dots" aria-hidden="true"><i /><i /><i /></span>
         <span className="cw-title">{visible(host)} — {visible(repo)}</span>

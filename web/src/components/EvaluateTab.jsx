@@ -132,17 +132,29 @@ const readFold = () => { try { return window.localStorage.getItem(FOLD_KEY) === 
 function Evidence({ live, hops, runKey, decision, real, cast, folded, onFold, lead, replace, saveTurns, children }) {
   const [selected, setSelected] = useState(null);
   useEffect(() => { setSelected(null); }, [runKey]);
-  const rail = useRef(null); const hide = useRef(null); const moved = useRef(false);
+  const rail = useRef(null); const hide = useRef(null); const moved = useRef(false); const wrap = useRef(null);
+  // The Sequence view keeps its step titles at full size and cuts the long ones at its edges in a column narrower than about 820px (beside the
+  // drawn Claude and Cursor windows and the real terminal). Until the visitor picks a view, a narrow column opens on the Movie reel, which wraps them.
+  const [width, setWidth] = useState(0);
+  const [picked, setPicked] = useState(null);
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el || typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver((entries) => { const w = Math.round(entries[0]?.contentRect?.width || 0); if (w) setWidth(w); });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const view = picked ?? (width && width < 820 ? "reel" : "sequence");
   useEffect(() => { if (!moved.current) return; moved.current = false; (folded ? rail : hide).current?.focus(); }, [folded]);
   const fold = (v) => { moved.current = true; onFold(v); };
   const count = hops.length ? `${live.revealed} of ${hops.length} hops` : "nothing run yet";
   return (
-    <div className={`ca-evidence${folded ? " ca-evidence--folded" : ""}`} data-testid="evidence-wrap">
+    <div ref={wrap} className={`ca-evidence${folded ? " ca-evidence--folded" : ""}`} data-testid="evidence-wrap">
       {folded && <button ref={rail} type="button" className="ca-evidence__rail" aria-expanded="false" onClick={() => fold(false)} data-testid="evidence-unfold"><span aria-hidden="true">‹</span> Show the evidence <span className="muted">{count}</span></button>}
       <div hidden={folded} className="ca-evidence__body">
         <EvidenceColumn hops={hops} shown={live.shown} started={live.revealed > 0} selected={selected} onSelect={setSelected} onCloseDetail={() => setSelected(null)}
           decision={live.done ? decision : null} working={live.playing} JsonView={Json} onReplay={live.replay} onSkip={live.skip} saveTurns={saveTurns}
-          views={["sequence", "reel", "topology"]} real={real} starterCast={cast} runKey={runKey} active={!folded} lead={lead} replace={replace}
+          views={["sequence", "reel", "topology"]} view={view} onView={setPicked} real={real} starterCast={cast} runKey={runKey} active={!folded} lead={lead} replace={replace}
           hint="Pick a step for what went over the wire at that stage."
           headerExtra={<button ref={hide} type="button" className="evcol__act" aria-expanded="true" onClick={() => fold(true)} data-testid="evidence-fold">Hide the evidence</button>}>
           {children}

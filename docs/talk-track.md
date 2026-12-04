@@ -26,7 +26,7 @@ A prompt carrying a credential is stopped outright, so it never reaches the mode
 
 ## Who ran what, on which laptop
 
-Every evaluation carries the developer and the device, taken from the machine's certificate. In the lab the certificate subject is a mock string; the audit list on the Agent tab shows the person and the device for each action. Prompts are kept redacted.
+Every evaluation carries the developer and the device, taken from the machine's certificate. In the lab the certificate subject is a mock string; the audit trail in How it works shows the person and the device for each action. Prompts are kept redacted.
 
 ## Never in the way of a working developer
 
