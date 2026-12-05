@@ -52,7 +52,7 @@ export default function ProvenanceTab({ story, config, setConfig, resetSignal })
           <button type="button" aria-pressed={!!config.FailClosed} onClick={() => setConfig({ ...config, FailClosed: !config.FailClosed })} data-testid="prov-failclosed-toggle">FailClosed: {config.FailClosed ? "true (refuse)" : "false (keep working)"}</button>
           <SourceTag swagger />
         </div>
-        <p className="muted">FailClosed is the same switch as on the Gateway down tab. Default open: the push continues without the trailer and the gap is recorded.</p>
+        <p className="muted">FailClosed is the same switch as in Setup, Gateway down. Default open: the push continues without the trailer and the gap is recorded.</p>
         <p><button type="button" className="primary" onClick={run} data-testid="prov-run">Push through the proxy</button></p>
       </section>
       {error && <p className="field-error" role="alert" data-testid="prov-error">Could not run ({visible(error)}).</p>}

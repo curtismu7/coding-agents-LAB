@@ -19,8 +19,10 @@ const plain = (text) => String(text).replace(/\s+/g, " ").trim().toLowerCase();
 
 // A desktop chat window drawn by this lab. Scripted turns are the existing Mock hook evaluation; API turns are consented Claude Messages
 // replies. The simulated-tools source is a separate lab loop with virtual files (ClaudeSandbox).
-export default function ClaudeWindow({ scenarios = [], result = null, runScenario, running = false, activeScenario = "", customOn = false, resetSignal = 0 }) {
-  const scripts = scenarios.filter((s) => s.kind === "prompt");
+// onTyped (optional): words typed to the scripted assistant that are not one of the actions go to the page as an action of your own (the lab's rules
+// judge them in Mock); without it they are asked about and nothing is sent.
+export default function ClaudeWindow({ scenarios = [], result = null, runScenario, running = false, activeScenario = "", customOn = false, resetSignal = 0, onSourceChange = null, onTyped = null }) {
+  const scripts = onTyped ? scenarios : scenarios.filter((s) => s.kind === "prompt"); // on the Agent tab every action is in the scripted list
   const [source, setSource] = useState("scripted");
   const [task, setTask] = useState(0); // New task: a fresh virtual project and tool conversation
   const [status, setStatus] = useState(null);
@@ -51,12 +53,13 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
 
   useEffect(() => { let live = true; getJson("/api/claude-chat").then((s) => { if (live) setStatus(s); }, () => { if (live) setStatus({ configured: false }); }); return () => { live = false; }; }, []);
   useEffect(() => {
-    if (result?.agent === "claude-code" && result.kind === "prompt") {
+    if (result?.agent === "claude-code" && (onTyped || result.kind === "prompt")) {
       if (dropNext.current) { dropNext.current = false; return; }
       setScriptTurn(result);
     } else if (result || customOn) setScriptTurn(null); // an ordinary action or custom event is not the selected drawn prompt
   }, [result, customOn]);
   useEffect(() => {
+    if (scriptActive.current === "typed") return; // the window's own typed request flips customOn itself: it stays pending (and the chips off) until it answers
     ++scriptSeq.current;
     scriptActive.current = null;
     dropNext.current = false;
@@ -64,6 +67,7 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
     if (activeScenario !== script.current) setScriptTurn(null);
   }, [activeScenario, customOn]);
   useEffect(() => () => { ++seq.current; controller.current?.abort(); }, []);
+  useEffect(() => { onSourceChange?.(source); }, [source]); // eslint-disable-line react-hooks/exhaustive-deps -- the page beside it says when a source makes no hook decision
 
   const sendScript = useCallback(async (id) => {
     if (!id || scriptActive.current !== null || sending) return;
@@ -77,6 +81,16 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
       if (mine === scriptSeq.current) { scriptActive.current = null; setPendingScript(null); }
     }
   }, [sending, runScenario]);
+  // Words of your own: the page judges them (Mock) and the answer comes back as the scripted turn, built from the server's masked text.
+  const sendTyped = useCallback(async (typed) => {
+    if (scriptActive.current !== null || sending) return;
+    const mine = ++scriptSeq.current;
+    scriptActive.current = "typed"; script.current = "";
+    dropNext.current = false;
+    setPendingScript("typed"); setScriptDraft(""); setUnscripted("");
+    try { await onTyped(typed); }
+    finally { if (mine === scriptSeq.current) { scriptActive.current = null; setPendingScript(null); } }
+  }, [sending, onTyped]);
   const scriptRunning = (id) => running && !customOn && activeScenario === id;
 
   // Typed words are read back to a script; anything else is asked about and goes nowhere.
@@ -86,6 +100,7 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
     if (!typed || busy) return;
     const match = scripts.find((s) => plain(s.call?.text) === plain(typed) || plain(s.title) === plain(typed));
     if (match) { sendScript(match.id); return; }
+    if (onTyped) { sendTyped(typed); return; }
     setUnscripted(typed); setScriptDraft("");
   }
 
@@ -154,17 +169,21 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
         {source === "agent" ? <ClaudeSandbox key={`agent-${resetSignal}-${task}`} resetSignal={resetSignal} configured={configured} /> : <div className="cl-chat">
           <div className="cl-transcript" ref={transcript} tabIndex="0" role="log" aria-label="Conversation" aria-busy={busy} data-testid="claude-transcript">
             {source === "scripted" ? <>
-              <div className="cl-turn cl-turn--lab" data-testid="claude-greeting"><span className="cl-who">Scripted assistant · drawn by this lab</span><p>Hello. Pick a prompt below, or type it, and the lab’s Mock hook judges it. The result also appears in the evaluation panels under this window.</p></div>
+              <div className="cl-turn cl-turn--lab" data-testid="claude-greeting"><span className="cl-who">Scripted assistant · drawn by this lab</span><p>{onTyped ? <>Hello. Pick an action below, or type a prompt of your own (or <code>$ command</code>, <code>read: path</code>, <code>mcp: server tool</code>, <code>tool result: text</code>): the lab’s Mock hook judges it, and the result also appears in the evidence beside this window.</> : "Hello. Pick a prompt below, or type it, and the lab’s Mock hook judges it. The result also appears in the evidence beside this window."}</p></div>
               {scriptTurn && <div className="cl-turn cl-turn--you" data-testid="claude-script-turn">
-                <span className="cl-who">You</span><p>{visible(scriptTurn.hookRequest?.prompt || scriptTurn.call?.summary)}</p>
-                <section className="cl-tool" data-write={scriptTurn.outcome.native === "deny"}>
-                  <div className="cl-tool__head">Scripted hook response</div>
-                  <div className="cl-tool__body"><code>{visible(scriptTurn.channel.event)} → {visible(scriptTurn.outcome.native.toUpperCase())}</code><span>{visible(scriptTurn.evaluation.reason)}</span><small>{scriptTurn.outcome.native === "deny" ? "The simulated prompt stopped at the hook. No model reply or original tool action occurred." : "The existing Mock hook allowed this scripted prompt. No model was called and no tool ran."}</small></div>
-                </section>
+                <span className="cl-who">{scriptTurn.scenario == null ? "You · your own action, judged by this lab's rules" : scriptTurn.kind === "prompt" ? "You" : "Scripted tool call · drawn by this lab"}</span><p>{visible(scriptTurn.kind === "prompt" ? (scriptTurn.hookRequest?.prompt || scriptTurn.call?.summary) : scriptTurn.call?.summary)}</p>
+                {scriptTurn.covered === false ? <section className="cl-tool"><div className="cl-tool__head">No hook event</div><div className="cl-tool__body"><span>{visible(scriptTurn.note)}</span></div></section> : <section className="cl-tool" data-write={scriptTurn.outcome.native === "deny"}>
+                  <div className="cl-tool__head">{scriptTurn.scenario == null ? "This lab's rules (your own action, Mock)" : "Scripted hook response"}</div>
+                  <div className="cl-tool__body"><code>{visible(scriptTurn.channel.event)} → {visible(scriptTurn.outcome.native.toUpperCase())}</code><span>{visible(scriptTurn.evaluation.reason)}</span><small>{scriptTurn.scenario == null
+                    ? (scriptTurn.outcome.native === "deny" ? "This lab's rules refused your own action at the hook. Nothing ran and no model was called." : scriptTurn.outcome.native === "ask" ? "This lab's rules ask the developer before your own action runs. Nothing ran and no model was called." : "This lab's rules let your own action through. Nothing ran: no model was called and no tool ran.")
+                    : scriptTurn.kind === "prompt"
+                    ? (scriptTurn.outcome.native === "deny" ? "The simulated prompt stopped at the hook. No model reply or original tool action occurred." : "The existing Mock hook allowed this scripted prompt. No model was called and no tool ran.")
+                    : (scriptTurn.outcome.native === "deny" ? "The simulated tool call stopped at the hook. No original tool action ran." : scriptTurn.outcome.native === "ask" ? "The existing Mock hook asks the developer before this scripted tool call runs. It is drawn only: no tool ran." : "The existing Mock hook let this scripted tool call through. It is drawn only: no tool ran.")}</small></div>
+                </section>}
               </div>}
               {unscripted && <div className="cl-turn cl-turn--you" data-testid="claude-unscripted">
                 <span className="cl-who">You</span><p>{visible(unscripted)}</p>
-                <div className="cl-said"><span className="cl-who">Scripted assistant</span><p>Which prompt did you mean? I only know the scripted ones, so nothing was evaluated or sent. Pick one below, use “Your own action” under this window, or choose a Claude source.</p></div>
+                <div className="cl-said"><span className="cl-who">Scripted assistant</span><p>Which prompt did you mean? I only know the scripted ones, so nothing was evaluated or sent. Pick one below, use “Your own action” under the two columns, or choose a Claude source.</p></div>
               </div>}
               {scriptPending && <p className="cl-wait" role="status">Evaluating the scripted hook event…</p>}
             </> : <>
@@ -177,7 +196,7 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
           {source === "scripted" ? <form className="cl-composer" onSubmit={submitScript}>
             <Chips items={scripts} isDisabled={(s) => busy || scriptRunning(s.id)} onPick={(s) => sendScript(s.id)} />
             <label htmlFor="cl-script-draft">Message to the scripted assistant</label>
-            <textarea id="cl-script-draft" rows="2" maxLength="2000" value={scriptDraft} onChange={(e) => setScriptDraft(e.target.value)} placeholder="Type a scripted prompt, or pick one above" data-testid="claude-script-draft" />
+            <textarea id="cl-script-draft" rows="2" maxLength="2000" value={scriptDraft} onChange={(e) => setScriptDraft(e.target.value)} placeholder={onTyped ? "Type a prompt, or $ …, read: …, mcp: …" : "Type a scripted prompt, or pick one above"} data-testid="claude-script-draft" />
             <div className="cl-foot"><span>Free · nothing is sent to a model</span><button type="submit" className="primary" disabled={busy || !scriptDraft.trim()} data-testid="claude-script-send">Send</button></div>
           </form> : capped ? <div className="cl-composer" data-testid="claude-cap">
             <p>{used} of {MAX_SUBMISSIONS} paid submissions used. This conversation sends nothing more.</p>

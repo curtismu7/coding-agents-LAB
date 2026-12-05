@@ -8,28 +8,41 @@ import GatewayTab from "./components/GatewayTab";
 import ProvenanceTab from "./components/ProvenanceTab";
 import ConfigTab from "./components/ConfigTab";
 import DiagramTab from "./components/DiagramTab";
-import RealAgentTab from "./components/RealAgentTab";
 import TalkTrack from "./components/TalkTrack";
+import AuditTab from "./components/AuditTab";
 import ClaudeCodeGuide from "./components/ClaudeCodeGuide";
 import HelpDialog from "./help-dialog/HelpDialog";
 import { HELP_SECTIONS } from "./helpContent";
 import { getJson, resetWorkspace, setMode } from "./api";
 
+// Four tabs (spec docs/specs/2026-12-03-agent-tab-four-tabs.md). The former tabs are sections of the tab that holds them now; each keeps its own
+// behaviour and test ids, and its old address still opens it.
 export const TABS = [
-  { id: "agents", label: "Agents" },
-  { id: "evaluate", label: "Evaluate" },
-  { id: "real-agent", label: "Real agent" },
-  { id: "claude-code", label: "Run with Claude Code" },
-  { id: "gateway", label: "Gateway down" },
-  { id: "provenance", label: "Provenance" },
-  { id: "config", label: "Config" },
-  { id: "diagram", label: "Diagram" },
+  { id: "agent", label: "Agent" },
+  { id: "how", label: "How it works" },
+  { id: "setup", label: "Setup" },
   { id: "talk", label: "Talk track" },
 ];
+export const SECTIONS = {
+  how: [{ id: "agents", label: "Agents" }, { id: "diagram", label: "Diagram" }, { id: "provenance", label: "Provenance" }, { id: "audit", label: "Audit trail" }],
+  setup: [{ id: "config", label: "Config" }, { id: "gateway", label: "Gateway down" }, { id: "claude-code", label: "Run with Claude Code" }],
+};
+// What an address opens: a tab, a section of it, and on the Agent tab whether the real Claude Code program is the agent picked (#real-agent).
+export function routeOf(hash) {
+  const h = String(hash || "").replace(/^#/, "");
+  if (h === "evaluate" || h === "agent") return { tab: "agent", section: null };
+  if (h === "real-agent") return { tab: "agent", section: "real-agent" };
+  for (const [tab, list] of Object.entries(SECTIONS)) {
+    if (h === tab) return { tab, section: list[0].id };
+    if (list.some((s) => s.id === h)) return { tab, section: h };
+  }
+  if (h === "talk") return { tab: "talk", section: null };
+  return { tab: "agent", section: null };
+}
 // The banner is never blank and never claims one mode before it knows: until the story answers it says both, honestly.
-const TAIL = "Broader product claims remain Ping release claims, UNVERIFIED on our tenant (release 2026-11-02). Vendor docs, lab simulation and six scoped gateway block observations are separate evidence. On every tab except Real agent, agents, identity and original tool actions stay simulated, and no person's own agent configuration is written. One exception: on the Real agent tab Claude Code itself runs for real (the actual claude program, in a throwaway folder under the OS temp directory that is deleted afterwards, with a scripted local model, its scripted tool calls really running inside that folder when the hook lets them, nothing leaving this machine except, in Real with an AI Gateway set, the one AI Gateway call the lab's server makes for its hook decisions). Everything else stays simulated.";
+const TAIL = "Broader product claims remain Ping release claims, UNVERIFIED on our tenant (release 2026-11-02). Vendor docs, lab simulation and six scoped gateway block observations are separate evidence. Everywhere except \"Claude Code (real program)\" on the Agent tab, agents, identity and original tool actions stay simulated, and no person's own agent configuration is written. One exception: with \"Claude Code (real program)\" picked on the Agent tab, Claude Code itself runs for real (the actual claude program, in a throwaway folder under the OS temp directory that is deleted afterwards, with a scripted local model, its scripted tool calls really running inside that folder when the hook lets them, nothing leaving this machine except, in Real with an AI Gateway set, the one AI Gateway call the lab's server makes for its hook decisions). Everything else stays simulated.";
 export const BANNER_UNKNOWN = `SIMULATED, MOCK or REAL mode. ${TAIL}`;
-const PRESENTER_TALK = { agents: ["say-first", "managed", "emulation"], evaluate: ["native", "secrets", "identity"], "real-agent": ["native", "fail"], gateway: ["fail"], provenance: ["provenance"], config: ["managed", "triton"], diagram: ["why-hook"] };
+const PRESENTER_TALK = { agents: ["say-first", "managed", "emulation"], agent: ["native", "secrets", "identity"], "real-agent": ["native", "fail"], audit: ["identity"], gateway: ["fail"], provenance: ["provenance"], config: ["managed", "triton"], diagram: ["why-hook"] };
 // The page keeps no mode of its own: the header shows what the server runs. The key below is only read to notice a browser that saved the removed third mode.
 const OLD_MODE_KEY = "ca.mode";
 export const SAVED_LIVE_NOTE = "This browser had the old Live mode saved. The Live mode is gone, so the page opened in Mock.";
@@ -38,7 +51,7 @@ export const SYNC_MS = 4000; // how often the page asks the server which mode it
 const REAL_STATE_LINE = { gateway: "Decided by your AI Gateway", offline: "Offline: decided by this lab's rules, not your AI Gateway" };
 const MODE_WORD = { mock: "Mock", real: "Real" };
 
-const tabFromHash = () => { const h = window.location.hash.replace("#", ""); return TABS.some((t) => t.id === h) ? h : "agents"; };
+const routeFromHash = () => routeOf(window.location.hash);
 const savedOldLive = () => { try { return window.localStorage.getItem(OLD_MODE_KEY) === "live"; } catch { return false; } };
 
 const THEME_KEY = "codingagents.theme";
@@ -59,8 +72,9 @@ export default function App() {
   const [mode, setModeState] = useState(null);
   const [config, setConfig] = useState(null);
   const [error, setError] = useState(null);
-  const [tab, setTab] = useState(tabFromHash());
-  const [lastRun, setLastRun] = useState(null); // the evaluate tab's last run; the diagram tab shows its hops in the expanded boxes
+  const [route, setRoute] = useState(routeFromHash);
+  const { tab, section } = route;
+  const [lastRun, setLastRun] = useState(null); // the Agent tab's last run; the Diagram section shows its hops in the expanded boxes
   const [presenter, setPresenter] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [resetSignal, setResetSignal] = useState(0);
@@ -126,7 +140,7 @@ export default function App() {
     getJson(`/api/story?vertical=${encodeURIComponent(vertical)}`).then((j) => { setStory(j); setConfig((c) => c || structuredClone(j.defaultConfig)); setError(null); }, (e) => setError(e.message));
   }, [vertical]);
   useEffect(() => {
-    const on = () => setTab(tabFromHash());
+    const on = () => setRoute(routeFromHash());
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
   }, []);
@@ -141,7 +155,13 @@ export default function App() {
     setModeNote("");
     adopt(r.body);
   }, [mode, adopt, sync]);
-  const select = (id) => { setTab(id); try { window.history.replaceState(null, "", `#${id}`); } catch { /* ignore */ } };
+  // A section is named in the address (#diagram, #real-agent), so a link opens it again. A tab opens at the section it was last left at (its first, the
+  // first time), and its own link does nothing while it is open: "Claude Code (real program)" stays picked, and a run in it keeps going.
+  const lastSection = useRef({});
+  lastSection.current[tab] = section;
+  const go = (next) => { setRoute(next); try { window.history.replaceState(null, "", `#${next.section || next.tab}`); } catch { /* ignore */ } };
+  const select = (id) => { if (id === tab) return; go({ tab: id, section: id in lastSection.current ? lastSection.current[id] : SECTIONS[id]?.[0].id ?? null }); };
+  const selectSection = (id) => go({ tab, section: id });
 
   useEffect(() => {
     const on = (e) => {
@@ -173,7 +193,7 @@ export default function App() {
         </span>
         <nav className="shell-nav" aria-label="Lab sections">
           {TABS.map((t) => (
-            <a key={t.id} href={`#${t.id}`} aria-current={tab === t.id ? "page" : undefined}
+            <a key={t.id} href={`#${t.id}`} aria-current={tab === t.id ? "page" : undefined} data-testid={`nav-${t.id}`}
               onClick={(e) => { e.preventDefault(); select(t.id); }}>{t.label}</a>
           ))}
         </nav>
@@ -203,18 +223,24 @@ export default function App() {
             <>
               {presenter && tab !== "talk" && (
                 <aside className="presenter-say" data-testid="presenter-say" aria-label="Talk track">
-                  {story.talkTrack.filter((t) => (PRESENTER_TALK[tab] || []).includes(t.id)).map((t) => <p key={t.id}><strong>{t.title}.</strong> {t.say}</p>)}
+                  {story.talkTrack.filter((t) => (PRESENTER_TALK[section || tab] || []).includes(t.id)).map((t) => <p key={t.id}><strong>{t.title}.</strong> {t.say}</p>)}
                 </aside>
               )}
-              {tab === "agents" && <AgentsTab story={story} />}
-              {tab === "evaluate" && <EvaluateTab key={vertical} story={story} mode={mode} realState={real.state} config={config} resetSignal={resetSignal} onRun={setLastRun} onStale={sync} />}
-              {tab === "real-agent" && <RealAgentTab key={vertical} story={story} mode={mode} realState={real.state} realReason={real.reason} config={config} resetSignal={resetSignal} onStale={sync} />}
-              {tab === "gateway" && <GatewayTab key={vertical} story={story} mode={mode} realState={real.state} config={config} setConfig={setConfig} resetSignal={resetSignal} onStale={sync} />}
-              {tab === "provenance" && <ProvenanceTab key={vertical} story={story} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
-              {tab === "config" && <ConfigTab story={story} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
-              {tab === "diagram" && <DiagramTab vertical={vertical} resetSignal={resetSignal} run={lastRun} />}
+              {SECTIONS[tab] && (
+                <div className="seg" role="group" aria-label={`${TABS.find((t) => t.id === tab).label}: sections`} data-testid="sections">
+                  {SECTIONS[tab].map((x) => <button key={x.id} type="button" aria-pressed={section === x.id} onClick={() => selectSection(x.id)} data-testid={`section-${x.id}`}>{x.label}</button>)}
+                </div>
+              )}
+              {tab === "agent" && <EvaluateTab key={vertical} story={story} mode={mode} realState={real.state} realReason={real.reason} config={config} resetSignal={resetSignal} onRun={setLastRun} onStale={sync}
+                realProgram={section === "real-agent"} onRealProgram={(on) => go({ tab: "agent", section: on ? "real-agent" : null })} />}
+              {tab === "how" && section === "agents" && <AgentsTab story={story} />}
+              {tab === "how" && section === "diagram" && <DiagramTab vertical={vertical} resetSignal={resetSignal} run={lastRun} />}
+              {tab === "how" && section === "provenance" && <ProvenanceTab key={vertical} story={story} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
+              {tab === "how" && section === "audit" && <AuditTab resetSignal={resetSignal} />}
+              {tab === "setup" && section === "config" && <ConfigTab story={story} config={config} setConfig={setConfig} resetSignal={resetSignal} />}
+              {tab === "setup" && section === "gateway" && <GatewayTab key={vertical} story={story} mode={mode} realState={real.state} config={config} setConfig={setConfig} resetSignal={resetSignal} onStale={sync} />}
+              {tab === "setup" && section === "claude-code" && <ClaudeCodeGuide />}
               {tab === "talk" && <TalkTrack talk={story.talkTrack} />}
-              {tab === "claude-code" && <ClaudeCodeGuide />}
             </>
           )}
         </div>

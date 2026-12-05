@@ -41,8 +41,8 @@ else {
   const version = await claudeVersion(claude, { timeoutMs: PROBE_MS });
   const py = resolvePython(process.env);
   const pyOk = await pythonUsable(py, { timeoutMs: PROBE_MS });
-  if (!version) report('info', 'real-agent', `claude --version gave no answer within ${PROBE_MS / 1000} s (slow, hung or unreadable): skipped. The Real agent tab will probe again when you use it`);
-  else if (!TESTED_RANGE.test(version)) report('info', 'real-agent', `WARNING: claude ${version} is outside the tested range 2.1.x: the stand-in model and hook wiring were proven on 2.1.x only, so the Real agent tab will refuse it (everything else is unaffected)`);
+  if (!version) report('info', 'real-agent', `claude --version gave no answer within ${PROBE_MS / 1000} s (slow, hung or unreadable): skipped. "Claude Code (real program)" on the Agent tab probes again when you use it`);
+  else if (!TESTED_RANGE.test(version)) report('info', 'real-agent', `WARNING: claude ${version} is outside the tested range 2.1.x: the stand-in model and hook wiring were proven on 2.1.x only, so "Claude Code (real program)" on the Agent tab will refuse it (everything else is unaffected)`);
   else if (!py) report('info', 'real-agent', `WARNING: claude ${version} is fine, but python3 is not on the PATH, so the real terminal is off (the headless runner and the tests still work)`);
   else if (!pyOk) report('info', 'real-agent', `WARNING: claude ${version} is fine, but python3 could not import pty within ${PROBE_MS / 1000} s (missing, slow or hung), so the real terminal is off (the headless runner and the tests still work)`);
   else report('pass', 'real-agent', `claude ${version} is in the tested range and python3 pty works; the full spike is opt-in: npm run doctor:real-agent`);

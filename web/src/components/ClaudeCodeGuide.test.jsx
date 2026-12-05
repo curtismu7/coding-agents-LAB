@@ -53,11 +53,11 @@ describe("Run with Claude Code guide", () => {
   });
 });
 
-describe("ClaudeCodeGuide and the Real agent tab", () => {
-  it("says the Real agent tab runs the actual claude program, so the two are not confused", () => {
+describe("ClaudeCodeGuide and Claude Code (real program)", () => {
+  it("says Claude Code (real program) on the Agent tab runs the actual claude program, so the two are not confused", () => {
     render(<ClaudeCodeGuide />);
     const note = screen.getByTestId("claude-guide-real-agent").textContent;
-    expect(note).toMatch(/Real agent/);
+    expect(note).toMatch(/Claude Code \(real program\), one of the agents on the Agent tab/);
     expect(note).toMatch(/actual claude program/);
     expect(note).toMatch(/not in Docker/);
     expect(note).toMatch(/nothing goes to Anthropic/);

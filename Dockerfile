@@ -7,6 +7,9 @@ COPY web/package.json web/
 COPY server/package.json server/
 RUN npm ci
 COPY web web
+# The page masks what a visitor types with the server's own shared masker (web imports it from server/src), so the build stage needs those files.
+COPY server/src/mask.js server/src/mask.js
+COPY server/src/shared server/src/shared
 RUN npm run build -w web
 
 FROM node:26-alpine

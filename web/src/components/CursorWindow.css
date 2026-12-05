@@ -1,5 +1,5 @@
 /* A lab-drawn Cursor-shaped client: existing app tokens only, nothing here is a product screenshot. */
-.cursor-window { display: flex; flex-direction: column; min-width: 0; margin-bottom: 24px; overflow: hidden; border: 1px solid var(--skin-cursor-border); border-radius: 9px; background: var(--skin-term-bg); color: var(--skin-term-text); font-family: var(--font-mono); font-size: 13px; }
+.cursor-window { container-type: inline-size; container-name: cursor-window; display: flex; flex-direction: column; min-width: 0; margin-bottom: 24px; overflow: hidden; border: 1px solid var(--skin-cursor-border); border-radius: 9px; background: var(--skin-term-bg); color: var(--skin-term-text); font-family: var(--font-mono); font-size: 13px; }
 .cursor-window button, .cursor-window textarea { font: inherit; }
 .cw-titlebar { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-bottom: 1px solid var(--skin-cursor-border); background: var(--skin-cursor-bar); }
 .cw-dots { display: flex; gap: 6px; }.cw-dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--skin-term-label); }
@@ -19,7 +19,7 @@
 .cw-breadcrumb { display: flex; flex-wrap: wrap; gap: 14px; padding: 12px 16px; font-size: 13px; color: var(--skin-term-label); }.cw-breadcrumb span { margin-left: auto; }
 .cw-editor pre { flex: 1; margin: 0; padding: 12px 20px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.85; color: var(--skin-term-text); font-size: 13px; }
 .cw-note { margin: auto 16px 18px; padding: 10px; font-size: 13px; border: 1px dashed var(--skin-cursor-border); color: var(--skin-term-label); }
-.cw-chat { display: flex; flex-direction: column; min-width: 0; }.cw-chat-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 15px 18px 8px; }.cw-chat-heading h2 { font-size: 16px; margin: 0; }.cw-chat-heading span { color: var(--skin-term-label); font-size: 13px; }
+.cw-chat { display: flex; flex-direction: column; min-width: 0; }.cw-chat-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 15px 18px 8px; }.cw-chat-heading h2 { font-size: 16px; margin: 0; color: var(--skin-term-text); }.cw-chat-heading span { color: var(--skin-term-label); font-size: 13px; }
 .cw-disclaimer { margin: 0 16px 12px; padding: 10px 12px; border: 1px solid var(--status-warn); border-radius: 5px; background: var(--warn-bg); color: var(--text); font-family: var(--font-primary); font-size: 13px; }
 .cw-transcript { padding: 0 18px; overflow: auto; flex: 1; }.cw-transcript ol { margin: 0; padding: 0; list-style: none; }.cw-turn { padding: 12px 0; border-top: 1px solid var(--skin-cursor-border); }.cw-turn > div { margin-top: 10px; }
 .cw-welcome { display: flex; gap: 12px; padding: 18px 0; }.cw-welcome p { margin-bottom: 0; color: var(--skin-term-label); font-size: 13px; }.cw-avatar { font-size: 20px; color: var(--accent-line); }
@@ -37,6 +37,12 @@
 .cw-terminal { border-top: 1px solid var(--skin-cursor-border); padding: 14px 20px; background: var(--skin-cursor-bar); }.cw-terminal-head { font-size: 13px; color: var(--skin-term-label); }.cw-terminal-head span { margin-left: 14px; }.cw-terminal pre { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 0; font-size: 13px; color: var(--skin-term-label); }
 .cw-statusbar { display: flex; gap: 10px 18px; flex-wrap: wrap; padding: 7px 16px; font-size: 13px; background: var(--accent); color: var(--on-accent); }.cw-statusbar span:nth-child(3) { margin-left: auto; }.cw-error { margin: 0; padding: 12px; background: var(--warn-bg); color: var(--text); }
 @media (max-width: 900px) {
+  .cw-body { display: flex; flex-direction: column; min-height: 0; }.cw-chat { order: 0; }.cw-files { order: 1; border-top: 1px solid var(--skin-cursor-border); border-left: 0; }
+  .cw-editor { border-right: 0; }.cw-sim-badge { font-size: 13px; }
+  .cw-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }.cw-tools h3 { grid-column: 1 / -1; }.cw-composer { position: static; }.cw-terminal { padding: 12px; }
+}
+/* The same one-pane layout when the window itself is narrow (beside the evidence column on the Agent tab), whatever the screen. */
+@container cursor-window (width < 780px) {
   .cw-body { display: flex; flex-direction: column; min-height: 0; }.cw-chat { order: 0; }.cw-files { order: 1; border-top: 1px solid var(--skin-cursor-border); border-left: 0; }
   .cw-editor { border-right: 0; }.cw-sim-badge { font-size: 13px; }
   .cw-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }.cw-tools h3 { grid-column: 1 / -1; }.cw-composer { position: static; }.cw-terminal { padding: 12px; }
