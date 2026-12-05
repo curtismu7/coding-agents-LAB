@@ -110,6 +110,20 @@ describe("lab-drawn Claude window", () => {
     expect(screen.getByTestId("claude-api-reply")).toHaveTextContent("no tools used");
   });
 
+  it("the text-only source shows a reply's Markdown as formatting; the visitor's own words stay plain", async () => {
+    await mount();
+    vi.spyOn(api, "postJson").mockResolvedValue({ ok: true, body: { text: "Use **one** retry:\n\n- wrap `fn()`", model: "claude-test", stopReason: "end_turn" } });
+    await pick("api");
+    await userEvent.type(screen.getByTestId("claude-draft"), "Is **this** bold?");
+    await userEvent.click(screen.getByTestId("claude-consent"));
+    await userEvent.click(screen.getByTestId("claude-send"));
+    const reply = await screen.findByTestId("claude-api-reply");
+    expect(reply.querySelector("strong")).toHaveTextContent("one");
+    expect(reply.querySelector("li code")).toHaveTextContent("fn()");
+    expect(reply).not.toHaveTextContent("**");
+    expect(screen.getByText("Is **this** bold?")).toBeInTheDocument();
+  });
+
   it("retains the draft on upstream failure and requires consent again after editing", async () => {
     await mount();
     vi.spyOn(api, "postJson").mockResolvedValue({ ok: false, body: { error: "claude_upstream", message: "Claude API could not complete this request. Your draft is retained." } });

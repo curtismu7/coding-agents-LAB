@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import ReplyText from "./ReplyText";
 import { getJson, postJson } from "../api";
 import { visible } from "../safeText";
 import "./ClaudeWindow.css";
@@ -188,7 +189,7 @@ export default function ClaudeWindow({ scenarios = [], result = null, runScenari
               {scriptPending && <p className="cl-wait" role="status">Evaluating the scripted hook event…</p>}
             </> : <>
               <div className="cl-turn cl-turn--lab" data-testid="claude-greeting"><span className="cl-who">This lab · greeting, not a model reply</span><p>Ask a programming question. Text only: no repository access, commands, tools or agent actions. Nothing is sent until you tick consent and press Send.</p></div>
-              {messages.map((m, i) => <div className={`cl-turn ${m.role === "user" ? "cl-turn--you" : "cl-turn--claude"}`} key={`${i}-${m.role}`} data-testid={m.role === "assistant" ? "claude-api-reply" : undefined}><span className="cl-who">{m.role === "user" ? "You" : "Claude API reply · AI-generated"}</span><p>{visible(m.content)}</p>{m.model && <small>{visible(m.model)} · no tools used{m.stopReason === "max_tokens" ? " · reply reached token limit" : ""}</small>}</div>)}
+              {messages.map((m, i) => <div className={`cl-turn ${m.role === "user" ? "cl-turn--you" : "cl-turn--claude"}`} key={`${i}-${m.role}`} data-testid={m.role === "assistant" ? "claude-api-reply" : undefined}><span className="cl-who">{m.role === "user" ? "You" : "Claude API reply · AI-generated"}</span>{m.role === "user" ? <p>{visible(m.content)}</p> : <ReplyText text={m.content} />}{m.model && <small>{visible(m.model)} · no tools used{m.stopReason === "max_tokens" ? " · reply reached token limit" : ""}</small>}</div>)}
               {sending && <p className="cl-wait" role="status">Waiting for one Claude API reply…</p>}
             </>}
           </div>
