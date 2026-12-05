@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { postJson } from "../api";
 import { visible } from "../safeText";
+import ReplyText from "./ReplyText";
 
 export const INITIAL_VIRTUAL_PROJECT = [
   { path: "sandbox:/retry.js", content: "export function retry(fn) {\n  return fn();\n}\n" },
@@ -145,7 +146,7 @@ export default function ClaudeSandbox({ resetSignal = 0, configured = true }) {
       <div className="cl-transcript" ref={transcript} tabIndex="0" role="log" aria-label="Conversation" aria-busy={sending} data-testid="claude-transcript">
         <div className="cl-turn cl-turn--lab" data-testid="claude-greeting"><span className="cl-who">This lab · greeting, not a model reply</span><p>Ask Claude to read or improve the small virtual project. It can ask to list, read or write those files: you run each card, and you approve each write.</p></div>
         {messages.map((message, index) => <div className={`cl-turn ${message.role === "user" ? "cl-turn--you" : "cl-turn--claude"}`} key={`${index}-${message.role}`}>
-          {message.role === "user" && typeof message.content === "string" ? <><span className="cl-who">You</span><p>{visible(message.content)}</p></> : message.role === "user" ? <div className="cl-sent" data-testid="virtual-tool-results-sent"><span className="cl-who">Virtual results sent with fresh consent</span><small>The results remain on their original tool cards above.</small></div> : message.content.map((block, part) => block.type === "text" ? <div key={`${index}-text-${part}`} className="cl-said"><span className="cl-who">Claude · real model reply</span><p>{visible(block.text)}</p></div> : <section className="cl-tool" data-write={block.name === "write_file"} key={block.id} data-testid={`virtual-tool-${block.name}`}>
+          {message.role === "user" && typeof message.content === "string" ? <><span className="cl-who">You</span><p>{visible(message.content)}</p></> : message.role === "user" ? <div className="cl-sent" data-testid="virtual-tool-results-sent"><span className="cl-who">Virtual results sent with fresh consent</span><small>The results remain on their original tool cards above.</small></div> : message.content.map((block, part) => block.type === "text" ? <div key={`${index}-text-${part}`} className="cl-said"><span className="cl-who">Claude · real model reply</span><ReplyText text={block.text} /></div> : <section className="cl-tool" data-write={block.name === "write_file"} key={block.id} data-testid={`virtual-tool-${block.name}`}>
             <div className="cl-tool__head">Real Claude requested <code>{block.name}</code></div>
             <div className="cl-tool__body">
               {block.name === "write_file" ? <>

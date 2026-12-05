@@ -72,6 +72,15 @@ describe("Real Claude with virtual tools", () => {
     expect(screen.getByTestId("agent-submit")).toBeDisabled();
   });
 
+  it("shows a reply's Markdown as formatting, not as raw asterisks", async () => {
+    const request = await mount();
+    request.mockImplementationOnce(answer([{ type: "text", text: "**What changed:**\n\nThe call is retried once." }], "end_turn"));
+    await act(async () => { screen.getByTestId("agent-submit").click(); });
+    const bold = await screen.findByText("What changed:", { selector: "strong" });
+    expect(bold.closest(".cl-said")).toHaveTextContent("Claude · real model reply");
+    expect(screen.queryByText(/\*\*What changed/)).toBeNull();
+  });
+
   it("blocks an arbitrary tool or file operation through the browser handler", () => {
     const files = structuredClone(INITIAL_VIRTUAL_PROJECT);
     expect(runVirtualTool({ type: "tool_use", name: "Bash", input: { command: "pwd" } }, files).changed).toBeNull();
