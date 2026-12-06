@@ -11,6 +11,7 @@ import RealAgentTab, { Unavailable } from "./RealAgentTab";
 import EvaluateTab from "./EvaluateTab";
 import { forgetWorkspace } from "../workspace";
 import { forgetStops, whenStopped } from "../realAgentApi";
+import { AIRLINE } from "../../../server/src/brand/airlineBrand.js";
 
 const story = {
   vertical: "airlines", claimLabel: "Ping release claim, UNVERIFIED on our tenant",
@@ -494,7 +495,7 @@ describe("the Agent tab with Claude Code (real program) picked", () => {
     const hook = { hookEvent: "UserPromptSubmit", tool: null, request: { hook_event_name: "UserPromptSubmit", prompt: "hi" }, response: { decision: "deny", reasonCode: "DENY-SECRET-IN-PROMPT", reason: "r", decidedBy: "deterministic rules", findings: [], outcome: { native: "deny" }, native: { decision: "block" }, source: "lab rules" } };
     handlers["/api/real-agent/stream"] = () => new Response(sse([["hello", {}], ["hook", hook], ["state", { state: "running", asking: false }], ["end", { ended: "completed", mode: "real", decision: { hookEvent: "UserPromptSubmit", decision: "deny", decidedBy: "deterministic rules" }, tripwire: { nonLoopback: 0, gatewayCallsFromServer: 0 }, stubRequests: 0, obs: { began: false } }]]));
     handlers["/api/audit"] = () => json({ audit: [] });
-    const full = { ...story, kindLabel: { prompt: "Prompt", file_read: "File read" }, cast: { castAgentId: "alice.chen", castBrand: "AirGuard Airlines", castHost: "airguard", castRepo: "reservations-api" } };
+    const full = { ...story, kindLabel: { prompt: "Prompt", file_read: "File read" }, cast: { castAgentId: "alice.chen", castBrand: AIRLINE.name, castHost: AIRLINE.host, castRepo: "reservations-api" } };
     render(<EvaluateTab story={full} mode="real" realState="offline" config={{}} resetSignal={0} realProgram onRealProgram={() => {}} />);
     expect(screen.getByTestId("ev-agent-real")).toHaveAttribute("aria-pressed", "true");
     const layout = within(screen.getByTestId("agent-run"));
@@ -511,7 +512,7 @@ describe("the Agent tab with Claude Code (real program) picked", () => {
 
 // Review of PR #53, findings 6 and 7: the banner beside the real terminal is the event that decided the run, and the run is named by its own state.
 describe("the Agent tab's real program: the banner and the names come from the run", () => {
-  const full = { ...story, kindLabel: { prompt: "Prompt", file_read: "File read" }, cast: { castAgentId: "alice.chen", castBrand: "AirGuard Airlines", castHost: "airguard", castRepo: "reservations-api" } };
+  const full = { ...story, kindLabel: { prompt: "Prompt", file_read: "File read" }, cast: { castAgentId: "alice.chen", castBrand: AIRLINE.name, castHost: AIRLINE.host, castRepo: "reservations-api" } };
   const start = (events, end, extra = {}) => {
     status(AVAILABLE);
     handlers["/api/real-agent/terminal"] = () => json({ id: "rt-0123456789abcdef", scenario: "secret-prompt", mode: "real", state: "starting", source: "lab rules", version: "2.1.319", cols: 100, rows: 30, ...extra });
@@ -543,7 +544,7 @@ describe("the Agent tab's real program: the banner and the names come from the r
 
 // Second review of PR #53, findings 5 and 8.
 describe("the Agent tab's real program while events arrive", () => {
-  const full = { ...story, kindLabel: { prompt: "Prompt", file_read: "File read" }, cast: { castAgentId: "alice.chen", castBrand: "AirGuard Airlines", castHost: "airguard", castRepo: "reservations-api" } };
+  const full = { ...story, kindLabel: { prompt: "Prompt", file_read: "File read" }, cast: { castAgentId: "alice.chen", castBrand: AIRLINE.name, castHost: AIRLINE.host, castRepo: "reservations-api" } };
   const hook = (hookEvent, decision) => ({ hookEvent, tool: null, request: { hook_event_name: hookEvent }, response: { handled: true, decision, reasonCode: "X", decidedBy: "deterministic rules", outcome: { native: decision }, native: {}, source: "lab rules" } });
   it("5: a new event of the same run keeps the step the visitor is inspecting; 8: no audit read for a panel that is not on this page", async () => {
     status(AVAILABLE);

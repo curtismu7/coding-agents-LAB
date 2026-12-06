@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { visible } from "../safeText";
 import { maskText } from "../../../server/src/mask.js"; // the shared masker: a draft is never echoed raw
+import { AIRLINE } from "../../../server/src/brand/airlineBrand.js"; // the airline default host (the Dockerfile copies it into the web build)
 import "./CursorWindow.css";
 
 // A lab-drawn editor, not Cursor: all text, agent replies and tool effects are scripted. Decisions come only from the current evaluation.
 // onTyped (optional): text that is not the selected exact script goes to the page as an action of your own (the lab's rules judge it in Mock), and its
 // answer comes back as the window's next turn; without it such text stays local and nothing is sent.
-export default function CursorWindow({ scenarios = [], result = null, runScenario, running = false, busy = false, error = null, host = "airguard", repo = "reservations-api", resetSignal = 0, onTyped = null }) {
+export default function CursorWindow({ scenarios = [], result = null, runScenario, running = false, busy = false, error = null, host = AIRLINE.host, repo = "reservations-api", resetSignal = 0, onTyped = null }) {
   const firstPrompt = scenarios.find((s) => s.kind === "prompt") || scenarios[0];
   const [selected, setSelected] = useState(firstPrompt?.id || "");
   const [prompt, setPrompt] = useState("");
