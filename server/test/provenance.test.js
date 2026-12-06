@@ -6,7 +6,7 @@ import { DEFAULT_CAST } from '../src/cast.js';
 import { provenancePush } from '../src/provenance.js';
 import { buildStory } from '../src/story.js';
 import { post, withServer } from './helpers.js';
-import { AIRLINE, airlineEmail } from '../src/brand/airlineBrand.js';
+import { airlineEmail } from '../src/brand/airlineBrand.js';
 
 const TRAILER = 'Agent-Provenance: aurora-coder';
 const MSG = 'Fix the retry delay in reservations-api';
@@ -34,7 +34,7 @@ test('unreachable proxy, FailClosed false: the push continues WITHOUT the traile
   const r = run('agent-push', true, false);
   assert.deepEqual([r.outcome, r.reasonCode, r.trailer, r.received], ['continued_uninspected', 'PROV-GAP-CONTINUED', null, MSG]);
   assert.deepEqual([r.gap.outcome, r.gap.kind, r.gap.agent, r.gap.failClosed, r.gap.identity, r.gap.device], ['proceeded', 'git_push', 'aurora-coder', false, airlineEmail('alice.chen'), 'LT-5530']);
-  assert.equal(r.gap.summary, `push fix/retry-delay to https://git.${AIRLINE.emailDomain}/reservations-api.git`);
+  assert.equal(r.gap.summary, `push fix/retry-delay to https://git.${DEFAULT_CAST.castHost}.example/reservations-api.git`);
 });
 
 test('unreachable proxy, FailClosed true: the push is refused, the remote receives nothing, a gap is recorded', () => {
@@ -67,7 +67,7 @@ test('POST /api/provenance: both pushes, source mock, and the gap shows in GET /
 
     const open = await (await post(url, '/api/provenance', { scenario: 'agent-push', down: true }, ws)).json();
     assert.deepEqual([open.outcome, open.trailer], ['continued_uninspected', null]);
-    const closedCfg = { Enabled: true, FailClosed: true, Agents: {}, Gateways: [`https://tunnel-1.${AIRLINE.emailDomain}/`] };
+    const closedCfg = { Enabled: true, FailClosed: true, Agents: {}, Gateways: [`https://tunnel-1.${DEFAULT_CAST.castHost}.example/`] };
     const closed = await (await post(url, '/api/provenance', { scenario: 'agent-push', down: true, config: closedCfg }, ws)).json();
     assert.deepEqual([closed.outcome, closed.received], ['refused_uninspected', null]);
     const gaps = (await (await fetch(`${url}/api/gaps`, { headers: ws })).json()).gaps;
@@ -102,7 +102,7 @@ test('the story carries the card: the two new claims, lab-invented and not-model
   const s = buildStory(DEFAULT_CAST, 'airlines');
   assert.deepEqual(s.provenance.scenarios.map((x) => x.id), ['agent-push', 'person-push']);
   assert.deepEqual([s.provenance.agent, s.provenance.trailerKey], ['aurora-coder', 'Agent-Provenance']);
-  assert.equal(s.provenance.push.remote, `https://git.${AIRLINE.emailDomain}/reservations-api.git`);
+  assert.equal(s.provenance.push.remote, `https://git.${DEFAULT_CAST.castHost}.example/reservations-api.git`);
   assert.ok(s.provenance.labInvented.length >= 5 && s.provenance.notModelled.length >= 4);
   assert.match(s.provenance.notModelled[0], /real trailer format/);
   const text = JSON.stringify(s.provenance);
