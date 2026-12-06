@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AGENT_IDS } from '../src/agents.js';
 import { DEFAULT_CAST } from '../src/cast.js';
+import { AIRLINE } from '../src/brand/airlineBrand.js';
 import { CONFIG_FIELDS, coveredAgents, defaultConfig, generateAll, generateFor, isCovered, validateConfig } from '../src/codingConfig.js';
 
 test('the field names are the console swagger names (schema only) and nothing else is claimed as one', () => {
@@ -50,7 +51,7 @@ test('generated managed configuration: text only, parseable, carries the failure
   assert.equal(all.length, 6);
   for (const g of all) {
     assert.equal(typeof g.text, 'string');
-    assert.match(g.text, /--fail-closed/); assert.match(g.text, /tunnel-1\.airguard\.example/); assert.ok(['documented', 'illustrative'].includes(g.bodyStatus) && g.caveat);
+    assert.match(g.text, /--fail-closed/); assert.match(g.text, new RegExp(`tunnel-1\\.${AIRLINE.emailDomain.replace(/\./g, '\\.')}`)); assert.ok(['documented', 'illustrative'].includes(g.bodyStatus) && g.caveat);
     assert.equal(g.checked, '2026-11-30');
     if (g.format === 'json') assert.doesNotThrow(() => JSON.parse(g.text), g.agent);
     else assert.match(g.text, /^allow_managed_hooks_only = true/m);

@@ -6,6 +6,7 @@ import { DEFAULT_CAST } from '../src/cast.js';
 import { provenancePush } from '../src/provenance.js';
 import { buildStory } from '../src/story.js';
 import { post, withServer } from './helpers.js';
+import { AIRLINE, airlineEmail } from '../src/brand/airlineBrand.js';
 
 const TRAILER = 'Agent-Provenance: aurora-coder';
 const MSG = 'Fix the retry delay in reservations-api';
@@ -16,7 +17,7 @@ test('an agent push through a reachable proxy gets the trailer line, no gap', ()
   assert.equal(r.source, 'mock');
   assert.deepEqual([r.outcome, r.reasonCode, r.origin, r.agent, r.trailer, r.gap], ['trailer_added', 'PROV-TRAILER-ADDED', 'agent-process', 'aurora-coder', TRAILER, null]);
   assert.equal(r.received, `${MSG}\n\n${TRAILER}`);
-  assert.deepEqual(r.identity, { identity: 'alice.chen@airguard.example', device: 'LT-5530', mock: true });
+  assert.deepEqual(r.identity, { identity: airlineEmail('alice.chen'), device: 'LT-5530', mock: true });
   assert.deepEqual(r.steps.map((s) => s.n), [1, 2, 3, 4, 5]);
   assert.match(r.steps[3].result, /^Added by the proxy: Agent-Provenance: aurora-coder$/);
 });
@@ -26,14 +27,14 @@ test('the developer\'s own push gets no trailer, and is attributed to the same d
   assert.deepEqual([r.outcome, r.reasonCode, r.origin, r.agent, r.trailer, r.gap], ['no_trailer', 'PROV-PERSON-NO-TRAILER', 'person-shell', null, null, null]);
   assert.equal(r.received, MSG);
   assert.ok(!r.received.includes('Agent-Provenance'));
-  assert.deepEqual(r.identity, { identity: 'alice.chen@airguard.example', device: 'LT-5530', mock: true });
+  assert.deepEqual(r.identity, { identity: airlineEmail('alice.chen'), device: 'LT-5530', mock: true });
 });
 
 test('unreachable proxy, FailClosed false: the push continues WITHOUT the trailer and a gap is recorded', () => {
   const r = run('agent-push', true, false);
   assert.deepEqual([r.outcome, r.reasonCode, r.trailer, r.received], ['continued_uninspected', 'PROV-GAP-CONTINUED', null, MSG]);
-  assert.deepEqual([r.gap.outcome, r.gap.kind, r.gap.agent, r.gap.failClosed, r.gap.identity, r.gap.device], ['proceeded', 'git_push', 'aurora-coder', false, 'alice.chen@airguard.example', 'LT-5530']);
-  assert.equal(r.gap.summary, 'push fix/retry-delay to https://git.airguard.example/reservations-api.git');
+  assert.deepEqual([r.gap.outcome, r.gap.kind, r.gap.agent, r.gap.failClosed, r.gap.identity, r.gap.device], ['proceeded', 'git_push', 'aurora-coder', false, airlineEmail('alice.chen'), 'LT-5530']);
+  assert.equal(r.gap.summary, `push fix/retry-delay to https://git.${AIRLINE.emailDomain}/reservations-api.git`);
 });
 
 test('unreachable proxy, FailClosed true: the push is refused, the remote receives nothing, a gap is recorded', () => {
@@ -66,7 +67,7 @@ test('POST /api/provenance: both pushes, source mock, and the gap shows in GET /
 
     const open = await (await post(url, '/api/provenance', { scenario: 'agent-push', down: true }, ws)).json();
     assert.deepEqual([open.outcome, open.trailer], ['continued_uninspected', null]);
-    const closedCfg = { Enabled: true, FailClosed: true, Agents: {}, Gateways: ['https://tunnel-1.airguard.example/'] };
+    const closedCfg = { Enabled: true, FailClosed: true, Agents: {}, Gateways: [`https://tunnel-1.${AIRLINE.emailDomain}/`] };
     const closed = await (await post(url, '/api/provenance', { scenario: 'agent-push', down: true, config: closedCfg }, ws)).json();
     assert.deepEqual([closed.outcome, closed.received], ['refused_uninspected', null]);
     const gaps = (await (await fetch(`${url}/api/gaps`, { headers: ws })).json()).gaps;
@@ -101,7 +102,7 @@ test('the story carries the card: the two new claims, lab-invented and not-model
   const s = buildStory(DEFAULT_CAST, 'airlines');
   assert.deepEqual(s.provenance.scenarios.map((x) => x.id), ['agent-push', 'person-push']);
   assert.deepEqual([s.provenance.agent, s.provenance.trailerKey], ['aurora-coder', 'Agent-Provenance']);
-  assert.equal(s.provenance.push.remote, 'https://git.airguard.example/reservations-api.git');
+  assert.equal(s.provenance.push.remote, `https://git.${AIRLINE.emailDomain}/reservations-api.git`);
   assert.ok(s.provenance.labInvented.length >= 5 && s.provenance.notModelled.length >= 4);
   assert.match(s.provenance.notModelled[0], /real trailer format/);
   const text = JSON.stringify(s.provenance);

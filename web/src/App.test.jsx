@@ -12,6 +12,7 @@ import { setJsonView } from "./components/JsonPane";
 import { labelOffsets } from "./components/PatternDiagram";
 import { visible } from "./safeText";
 import { forgetWorkspace } from "./workspace";
+import { airlineEmail } from "../../server/src/brand/airlineBrand.js";
 
 let server; let base; const realFetch = globalThis.fetch; let savedEnv;
 beforeAll(async () => {
@@ -273,7 +274,7 @@ describe("evaluate tab, Mock", () => {
     expect(screen.getByTestId("native-response")).toHaveTextContent('"decision": "block"');
     expect(screen.getByTestId("dialog")).toHaveAttribute("data-state", "denied");
     expect(screen.getByTestId("dialog")).toHaveTextContent(/never reaches the model provider|before it reaches the model provider/);
-    expect(screen.getByTestId("who")).toHaveTextContent("alice.chen@airguard.example");
+    expect(screen.getByTestId("who")).toHaveTextContent(airlineEmail("alice.chen"));
     expect(screen.getByTestId("channel-note")).toHaveTextContent(/documented/);
     expect(screen.getByTestId("scan-limit")).toHaveTextContent(/first 4000 and the last 4000/);
     expect(screen.getByTestId("cert")).toHaveTextContent("(MOCK)");
@@ -913,14 +914,14 @@ describe("provenance tab", () => {
     expect(screen.getByTestId("prov-received")).toHaveTextContent(/Fix the retry delay in reservations-api/);
     expect(screen.getByTestId("prov-received")).toHaveTextContent("Agent-Provenance: aurora-coder");
     expect(screen.getByTestId("prov-source")).toHaveTextContent("source: mock");
-    expect(screen.getByTestId("prov-who")).toHaveTextContent(/alice\.chen@airguard\.example.*LT-5530.*agent-process/);
+    expect(screen.getByTestId("prov-who")).toHaveTextContent(new RegExp(`${airlineEmail("alice.chen").replace(/\./g, "\\.")}.*LT-5530.*agent-process`));
     expect(within(screen.getByTestId("prov-steps")).getAllByRole("listitem")).toHaveLength(5);
     await click("prov-sc-person-push");
     expect(screen.queryByTestId("prov-result")).toBeNull(); // a new choice clears the old answer
     await click("prov-run");
     await waitFor(() => expect(screen.getByTestId("prov-word")).toHaveTextContent("NO TRAILER"), T);
     expect(screen.getByTestId("prov-received")).not.toHaveTextContent("Agent-Provenance");
-    expect(screen.getByTestId("prov-who")).toHaveTextContent(/alice\.chen@airguard\.example.*LT-5530.*person-shell/);
+    expect(screen.getByTestId("prov-who")).toHaveTextContent(new RegExp(`${airlineEmail("alice.chen").replace(/\./g, "\\.")}.*LT-5530.*person-shell`));
   }, 90000);
 
   it("unreachable proxy: continues without the trailer and records a gap; FailClosed refuses; both are in the gap list", async () => {

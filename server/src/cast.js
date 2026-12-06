@@ -2,6 +2,7 @@
 // Tokens are filled from one of four vertical packs (airlines is the default). A test fails on any token a pack does not define.
 import fs from 'node:fs';
 import { scanHosts } from './safety.js';
+import { AIRLINE } from './brand/airlineBrand.js'; // the family's airline name, copied unchanged from AI-DEMO-Standalone shared/brand
 
 const TOKEN = /\{\{(\w+)\}\}/g;
 const MAX_CAST = 40;
@@ -11,7 +12,7 @@ const ID = /^[a-z0-9.-]{1,40}$/;
 // risky actions look like. Only brand, agentId (the developer's account name) and host are overridable by customer.config.json.
 export const VERTICALS = {
   airlines: {
-    castBrand: 'AirGuard Airlines', castAgentId: 'alice.chen', castHost: 'airguard', castDevice: 'LT-5530', castRepo: 'reservations-api',
+    castBrand: AIRLINE.name, castAgentId: 'alice.chen', castHost: AIRLINE.host, castDevice: 'LT-5530', castRepo: 'reservations-api',
     castMcp: 'itinerary-mcp', castSecretLabel: 'PSS gateway key', castTestCmd: 'npm test -- reservations', castCleanDir: 'reservations-cache',
   },
   finance: {
