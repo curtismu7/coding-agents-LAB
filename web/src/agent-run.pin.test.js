@@ -10,6 +10,10 @@ import { createHash } from "node:crypto";
 const src = path.dirname(fileURLToPath(import.meta.url));
 const hash = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const pinsOf = (file) => fs.readFileSync(file, "utf8").split("\n").filter((l) => l && !l.startsWith("#")).map((l) => l.split(/\s+/));
+const treeOf = (dir, prefix = "") => fs.readdirSync(dir).flatMap((f) => {
+  const relative = prefix ? `${prefix}/${f}` : f;
+  return fs.statSync(path.join(dir, f)).isDirectory() ? [relative, ...treeOf(path.join(dir, f), relative)] : [relative];
+});
 
 describe.each([["agent-run", "agent-run.sha256"], ["evidence", "evidence.sha256"]])("vendored %s", (folder, pinFile) => {
   const dir = path.join(src, folder);
@@ -18,10 +22,24 @@ describe.each([["agent-run", "agent-run.sha256"], ["evidence", "evidence.sha256"
     expect(first).toMatch(new RegExp(`^# vendored byte for byte from curtismu7/AI-DEMO-Standalone shared/${folder} at [0-9a-f]{7,40}`));
     const pins = pinsOf(path.join(dir, pinFile));
     expect(pins.length).toBeGreaterThan(5);
-    // The dancing Ping mark is served from web/public/branding (the guide's place for it), not from the component folder.
-    for (const [h, f] of pins) expect(hash(f.startsWith("branding/") ? path.join(src, "..", "public", f) : path.join(dir, f)), f).toBe(h);
-    const listed = new Set([pinFile, "README.md", ...pins.map(([, f]) => f)]);
-    expect(fs.readdirSync(dir).filter((f) => !listed.has(f))).toEqual([]);
+    // The canonical kit carries its own mark; the lab also serves the identical hash-pinned copy from web/public.
+    for (const [h, f] of pins) {
+      expect(hash(path.join(dir, f)), f).toBe(h);
+      if (f.startsWith("branding/")) expect(hash(path.join(src, "..", "public", f)), `public/${f}`).toBe(h);
+    }
+    const files = pins.map(([, f]) => f);
+    // A pinned nested file also lists its parent directory, but never a file the canonical manifest omitted.
+    const listed = new Set([pinFile, "README.md", ...files, ...files.flatMap((f) => f.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/")))]);
+    expect(treeOf(dir).filter((f) => !listed.has(f))).toEqual([]);
+  });
+
+  it("does not mark an unlisted nested file or top-level directory as listed", () => {
+    const files = pinsOf(path.join(dir, pinFile)).map(([, f]) => f);
+    const listed = new Set([pinFile, "README.md", ...files, ...files.flatMap((f) => f.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/")))]);
+    expect(listed.has("unpinned.js")).toBe(false);
+    expect(listed.has("branding/unpinned.png")).toBe(false);
+    expect(listed.has("unpinned")).toBe(false);
+    expect([...listed].sort()).toEqual([...new Set([...treeOf(dir)])].sort());
   });
 });
 
