@@ -64,14 +64,21 @@ const tab = async (name) => {
   if (section) await userEvent.click(await screen.findByTestId(section, {}, T));
 };
 const click = (id) => userEvent.click(screen.getByTestId(id));
+// The canonical top menu (copied with agent-run) uses buttons and its View and Help menus rather than the old selects.
+const pickMode = (value) => click(`mode-${value}`);
+const pickVertical = async (value) => { await click("view-menu"); await click(`view-vertical-${value}`); await userEvent.keyboard("{Escape}"); };
+const help = async () => { await click("help-menu"); await click("help-link"); };
+const expectMode = (value) => expect(screen.getByTestId(`mode-${value}`)).toHaveAttribute("aria-pressed", "true");
 const actPending = async (release) => { await act(async () => { release(); }); };
 // Nothing runs until the visitor picks (review of #53, finding 1). An action is picked where the agent on screen offers it: the drawn Cursor window's
 // tool list, the chat's All prompts list, or the drawn Claude window's scripted list (all seven, second review of #53).
 let storyCache = null;
 const runAction = async (id) => {
+  // A new pick is locked while the previous one types or runs; finish that turn before picking again.
+  await waitFor(() => expect(screen.queryByTestId("wtt-select:not([disabled])") || !screen.queryByTestId("wtt-select")).toBeTruthy(), T);
   if (screen.queryByTestId("cursor-window")) return click(`cw-sc-${id}`);
   const wtt = screen.queryByTestId("wtt-select");
-  if (wtt) return userEvent.selectOptions(wtt, id);
+  if (wtt) { await userEvent.selectOptions(wtt, id); await waitFor(() => expect(wtt.disabled).toBe(false), T); return; }
   const win = screen.queryByTestId("claude-window");
   if (!win) throw new Error("no agent on screen");
   storyCache = storyCache || await (await realFetch(`${base}/api/story`)).json();
@@ -83,7 +90,7 @@ const evaluate = async () => { await tab("Evaluate"); await runAction("secret-pr
 describe("shell", () => {
   it("says it is simulated and UNVERIFIED on every tab, in presenter mode too, and shows the mode", async () => {
     await mount();
-    expect(screen.getByTestId("vertical-select")).toHaveValue("airlines");
+    await click("view-menu"); expect(screen.getByTestId("view-vertical-airlines")).toHaveAttribute("aria-pressed", "true"); await userEvent.keyboard("{Escape}");
     expect(screen.getByTestId("banner")).toHaveTextContent(/MOCK mode/);
     expect(screen.getByTestId("mode")).toHaveTextContent("Mode: mock");
     // Standard app shell: the shell bar comes first, then main with the banner as its first child; the mode badge is in the bar.
@@ -127,8 +134,8 @@ describe("shell", () => {
 
   it("two modes in the header; with neither gateway setting Real is offline, labelled, and a reload shows what the server runs", async () => {
     await mount();
-    expect([...screen.getByTestId("mode-select").options].map((o) => o.textContent)).toEqual(["Mock", "Real"]);
-    await userEvent.selectOptions(screen.getByTestId("mode-select"), "real");
+    expect(within(screen.getByTestId("mode-seg")).getAllByRole("button").map((o) => o.textContent.replace(/\s/g, ""))).toEqual(["Mock", "Real"]);
+    await pickMode("real");
     await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("Mode: real (offline: lab rules)"), T);
     expect(screen.getByTestId("real-state")).toHaveTextContent(OFFLINE_LABEL);
     expect(screen.getByTestId("banner")).toHaveTextContent(/REAL mode, OFFLINE/);
@@ -137,15 +144,15 @@ describe("shell", () => {
     expect(screen.getByTestId("real-state")).toHaveTextContent(OFFLINE_LABEL); // presenter view too
     await userEvent.keyboard("{Escape}");
     cleanup(); window.location.hash = ""; await mount();
-    expect(screen.getByTestId("mode-select")).toHaveValue("real");
+    expectMode("real");
     expect(window.localStorage.getItem("ca.mode")).toBeNull(); // the page keeps no mode of its own
   }, 60000);
 
   it("with only one gateway setting Real is disabled and its reason names the missing setting, never a value", async () => {
     await settings(ONE_SETTING);
     await mount();
-    expect(screen.getByRole("option", { name: "Real" })).toBeDisabled();
-    const why = screen.getByRole("option", { name: "Real" }).getAttribute("title");
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-disabled", "true");
+    const why = screen.getByTestId("mode-real").getAttribute("title");
     expect(why).toContain("CODING_AGENTS_LAB_AIGATEWAY_BEARER");
     expect(why).not.toContain("127.0.0.1");
   }, 30000);
@@ -153,10 +160,9 @@ describe("shell", () => {
   it("a refused switch is a mode note, not an error banner: the page stays, in the mode the server runs", async () => {
     await mount();
     await settings(ONE_SETTING); // the settings lost one value after the page loaded
-    const select = screen.getByTestId("mode-select");
-    const option = screen.getByRole("option", { name: "Real" });
-    option.disabled = false;
-    await userEvent.selectOptions(select, "real");
+    // The locked standard control must be switched in the server itself to exercise the refusal reconciliation.
+    await serverMode("mock");
+    await pickMode("real");
     await waitFor(() => expect(screen.getByTestId("mode-note")).toHaveTextContent(/Real does not run/), T);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByTestId("agent-picker")).toBeInTheDocument(); // the page stays where it was (the Agent tab, now the first)
@@ -169,7 +175,7 @@ describe("shell", () => {
     await serverMode("real");
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("Mode: real"), T);
-    expect(screen.getByTestId("mode-select")).toHaveValue("real");
+    expectMode("real");
     expect(screen.getByTestId("mode-note")).toHaveTextContent("switched elsewhere");
     await serverMode("mock");
     await act(async () => { window.dispatchEvent(new Event("focus")); });
@@ -192,7 +198,7 @@ describe("shell", () => {
         expect(foundOn(word), `${source} ${name}`).toBeNull();
         for (const el of document.querySelectorAll("[title]")) expect(el.getAttribute("title")).not.toMatch(word);
       }
-      await userEvent.click(screen.getByTestId("help-link"));
+      await help();
       expect(foundOn(word), `${source} help`).toBeNull();
       await userEvent.keyboard("{Escape}");
     }
@@ -200,7 +206,7 @@ describe("shell", () => {
 
   it("the vertical picker changes the cast: the developer, the device and the repository", async () => {
     await mount();
-    await userEvent.selectOptions(screen.getByTestId("vertical-select"), "health");
+    await pickVertical("health");
     await evaluate();
     await runAction("secret-prompt");
     await waitFor(() => expect(screen.getByTestId("who")).toHaveTextContent("omar.reyes@contoso.example"), T);
@@ -315,7 +321,7 @@ describe("evaluate tab, Mock", () => {
     // In Mock the drawn Claude window offers its scripted prompts only, so Claude Code's shell command is run in Real offline (the same rules, the same answer).
     const want = { cursor: '"permission": "deny"', codex: "permissionDecisionReason", "gemini-cli": '"decision": "deny"', copilot: "permissionDecisionReason", antigravity: '"decision": "deny"', "claude-code": "permissionDecision" };
     for (const [id, text] of Object.entries(want)) {
-      if (id === "claude-code") { await userEvent.selectOptions(screen.getByTestId("mode-select"), "real"); await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("Mode: real"), T); }
+      if (id === "claude-code") { await pickMode("real"); await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("Mode: real"), T); }
       await click(`ev-agent-${id}`);
       await runAction("destructive-shell");
       await waitFor(() => expect(screen.getByTestId("native-response")).toHaveTextContent(text), T);
@@ -360,7 +366,7 @@ describe("evaluate tab, Mock", () => {
     await runAction("hidden-instructions");
     await waitFor(() => expect(screen.getByTestId("not-covered")).toHaveTextContent(/no tool-result text/), T);
     // Claude Code's ask: in Mock its drawn window offers its scripted prompts only, so the file read runs in Real offline (the same rules)
-    await userEvent.selectOptions(screen.getByTestId("mode-select"), "real");
+    await pickMode("real");
     await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("Mode: real"), T);
     await click("ev-agent-claude-code");
     await runAction("sensitive-read");
@@ -500,7 +506,7 @@ describe("Mock Cursor client", () => {
       await actPending(pending[2]); // an answer that started before Reset is dropped
       expect(screen.queryByTestId("verdict-word")).toBeNull();
       await click("ev-agent-cursor");
-      await userEvent.selectOptions(screen.getByTestId("vertical-select"), "health");
+      await pickVertical("health");
       await screen.findByTestId("cursor-window", {}, T);
       expect(document.querySelectorAll(".cw-turn")).toHaveLength(0);
       await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
@@ -606,7 +612,7 @@ async function evaluate0() { await mount(); await evaluate(); }
 describe("evaluate tab, Real offline", () => {
   it("this lab's rules answer, labelled beside the result and in the record; typing is for Mock", async () => {
     await evaluate0();
-    await userEvent.selectOptions(screen.getByTestId("mode-select"), "real");
+    await pickMode("real");
     await waitFor(() => expect(screen.getByTestId("evaluate-mode-note")).toHaveTextContent(/^Real, offline: no AI Gateway is set/), T);
     await runAction("destructive-shell");
     await waitFor(() => expect(screen.getByTestId("verdict-word")).toHaveTextContent("DENY"), T);
@@ -640,9 +646,9 @@ describe("the header's Real with both settings is your AI Gateway", () => {
     await settings(GATEWAY_SETTINGS);
     await evaluate0();
     const sent = evaluateBodies();
-    await userEvent.selectOptions(screen.getByTestId("mode-select"), "real");
+    await pickMode("real");
     await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("Mode: real (your AI Gateway)"), T);
-    expect(screen.getByTestId("mode-select")).toHaveValue("real");
+    expectMode("real");
     expect(screen.getByTestId("real-state")).toHaveTextContent("Decided by your AI Gateway");
     expect(screen.getByTestId("banner")).toHaveTextContent(/REAL GATEWAY REPLY, SIMULATED AGENTS/);
     await runAction("benign");
@@ -653,7 +659,7 @@ describe("the header's Real with both settings is your AI Gateway", () => {
     await userEvent.type(screen.getByTestId("composer-input"), "an action of my own{Enter}");
     await waitFor(() => expect(screen.getAllByTestId("turn-answer-text").at(-1)).toHaveTextContent(/switch the header to Mock/i), T);
     expect(sent).toHaveLength(before); // nothing typed goes to an AI Gateway
-    await userEvent.selectOptions(screen.getByTestId("mode-select"), "mock");
+    await pickMode("mock");
     await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("Mode: mock"), T);
     await runAction("secret-prompt"); // nothing runs by itself after the switch: the visitor picks again
     await waitFor(() => expect(sent.at(-1).mode).toBe("mock"), T);
@@ -662,7 +668,7 @@ describe("the header's Real with both settings is your AI Gateway", () => {
   it("a gateway that does not answer is never drawn as ALLOW: nobody checked the action, it proceeded (FailClosed off)", async () => {
     await settings(GATEWAY_SETTINGS);
     await evaluate0();
-    await userEvent.selectOptions(screen.getByTestId("mode-select"), "real");
+    await pickMode("real");
     await runAction("benign");
     await waitFor(() => expect(screen.getByTestId("reason-code")).toHaveTextContent("GAP-GATEWAY-UNREACHABLE"), T);
     expect(screen.getByTestId("verdict-word")).toHaveTextContent(/^NOT CHECKED: PROCEEDED$/);
@@ -696,7 +702,7 @@ describe("the header's Real with both settings is your AI Gateway", () => {
   it("the evaluate note in Real says the event goes to the AI Gateway, and never calls itself Mock", async () => {
     await settings(GATEWAY_SETTINGS);
     await evaluate0();
-    await userEvent.selectOptions(screen.getByTestId("mode-select"), "real");
+    await pickMode("real");
     await waitFor(() => expect(screen.getByTestId("evaluate-mode-note")).toHaveTextContent(/^Real: .*your one configured AI Gateway/), T);
     expect(screen.getByTestId("evaluate-mode-note")).not.toHaveTextContent(/table|Nothing leaves/);
     expect(screen.getByTestId("evaluate-mode-note")).not.toHaveTextContent(/answer is the gateway's own/); // only a recognized verdict is the gateway's
@@ -710,7 +716,7 @@ describe("the header's Real with both settings is your AI Gateway", () => {
     await userEvent.type(screen.getByTestId("composer-input"), "hello there{Enter}");
     await waitFor(() => expect(screen.getByTestId("decided-label")).toHaveTextContent("judged by this lab's rules"), T);
     const sent = evaluateBodies();
-    await userEvent.selectOptions(screen.getByTestId("mode-select"), "real");
+    await pickMode("real");
     await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("Mode: real (your AI Gateway)"), T);
     await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
     expect(sent).toHaveLength(0); // nothing runs by itself after the switch, and the typed action is never sent to the gateway
@@ -724,7 +730,7 @@ describe("the header's Real with both settings is your AI Gateway", () => {
     await mount();
     await waitFor(() => expect(screen.getByTestId("mode-note")).toHaveTextContent(SAVED_LIVE_NOTE), T);
     expect(screen.getByTestId("mode")).toHaveTextContent("Mode: mock");
-    expect(screen.getByTestId("mode-select")).toHaveValue("mock");
+    expectMode("mock");
     expect(await serverSource()).toBe("mock");
     expect(window.localStorage.getItem("ca.mode")).toBeNull();
   }, 30000);
@@ -734,7 +740,7 @@ describe("the header's Real with both settings is your AI Gateway", () => {
     await settings(GATEWAY_SETTINGS);
     await mount();
     expect(screen.getByTestId("mode")).toHaveTextContent("Mode: mock");
-    expect(screen.getByTestId("mode-select")).toHaveValue("mock");
+    expectMode("mock");
     expect(await serverSource()).toBe("mock");
   }, 30000);
 });
@@ -834,7 +840,7 @@ describe("a switch leaves nothing stale", () => {
     await tab("Gateway down");
     await click("gw-run");
     await screen.findByTestId("gw-result", {}, T);
-    await userEvent.selectOptions(screen.getByTestId("mode-select"), "real");
+    await pickMode("real");
     await waitFor(() => expect(screen.queryByTestId("gw-result")).toBeNull(), T);
     await click("gw-run");
     await waitFor(() => expect(screen.getByTestId("decided-label")).toHaveTextContent(OFFLINE_LABEL), T);
@@ -851,11 +857,11 @@ describe("a switch leaves nothing stale", () => {
     let release; let held = false; const prior = globalThis.fetch;
     globalThis.fetch = (u, init = {}) => (String(u).endsWith("/api/evaluate") && String(init.body).includes('"mode":"real"') ? new Promise((r) => { held = true; release = () => { const { signal, ...rest } = init; r(prior(u, rest)); }; }) : prior(u, init));
     undo.push(() => { globalThis.fetch = prior; });
-    await userEvent.selectOptions(screen.getByTestId("mode-select"), "real");
+    await pickMode("real");
     await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("Mode: real"), T);
     await runAction("benign"); // the visitor picks in Real; its answer is held
     await waitFor(() => expect(held).toBe(true), T);
-    await userEvent.selectOptions(screen.getByTestId("mode-select"), "mock");
+    await pickMode("mock");
     await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("Mode: mock"), T);
     await serverMode("real"); // so the held request would be answered if the page let it land
     await act(async () => { release(); await new Promise((r) => setTimeout(r, 500)); });
@@ -874,11 +880,11 @@ describe("review of PR #48", () => {
     undo.push(() => { globalThis.fetch = prior; });
     await act(async () => { window.dispatchEvent(new Event("focus")); await new Promise((r) => setTimeout(r, 200)); }); // the check has its (Mock) answer and is waiting
     expect(held).toBe(true);
-    await userEvent.selectOptions(screen.getByTestId("mode-select"), "real");
+    await pickMode("real");
     await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("Mode: real"), T);
     await act(async () => { release(); await new Promise((r) => setTimeout(r, 200)); });
     expect(screen.getByTestId("mode")).toHaveTextContent("Mode: real");
-    expect(screen.getByTestId("mode-select")).toHaveValue("real");
+    expectMode("real");
   }, 30000);
 
   it("finding 9: no text says a hook event leaves this machine in Real unless both gateway settings are named", async () => {
@@ -1078,7 +1084,7 @@ describe("four tabs: Agent, How it works, Setup, Talk track", () => {
     expect(screen.getByTestId("starters")).toHaveTextContent(/Codex/);
     expect(screen.queryByTestId("composer-run")).toBeNull(); // a chat, not a Run button
     const sent = evaluateBodies();
-    await userEvent.click(within(screen.getByTestId("agent-column")).getByRole("button", { name: "A destructive shell command" }));
+    await runAction("destructive-shell");
     await waitFor(() => expect(screen.getAllByTestId("turn-answer-text").at(-1)).toHaveTextContent(/DENY|deny|refus/i), T);
     expect(within(screen.getByTestId("turns")).getAllByTestId("turn")[0]).toHaveTextContent("Run rm -rf");
     expect(sent.at(-1)).toMatchObject({ mode: "mock", agent: "codex", scenario: "destructive-shell" });
@@ -1102,7 +1108,7 @@ describe("four tabs: Agent, How it works, Setup, Talk track", () => {
 
   it("criterion 2 (Real offline): typed words that are not one of the seven get the agent's question and send nothing; a picked prompt runs offline", async () => {
     await mount();
-    await userEvent.selectOptions(screen.getByTestId("mode-select"), "real");
+    await pickMode("real");
     await waitFor(() => expect(screen.getByTestId("mode")).toHaveTextContent("Mode: real (offline: lab rules)"), T);
     await click("ev-agent-cursor"); // in Real the drawn Cursor window is Mock only, so Cursor is the shared chat here
     await screen.findByTestId("agent-column", {}, T);
@@ -1194,7 +1200,7 @@ describe("review of PR #53", () => {
         try { await tab(name); } catch (e) { throw new Error(`${source} ${name}: ${String(e.message).slice(0, 200)}`); } await act(async () => { await new Promise((r) => setTimeout(r, 200)); });
         expect(document.body.textContent.match(removed)?.[0] ?? null, `${source} ${name}`).toBeNull();
       }
-      await userEvent.click(screen.getByTestId("help-link"));
+      await help();
       expect(document.body.textContent.match(removed)?.[0] ?? null, `${source} help`).toBeNull();
       await userEvent.keyboard("{Escape}");
     }
@@ -1282,9 +1288,9 @@ describe("second review of PR #53", () => {
   }, 90000);
 
   it("4: a credential typed as your own action is never shown or saved raw: not in the bubble, the Up-arrow history or the saved file", async () => {
-    const saved = []; const created = URL.createObjectURL; const revoked = URL.revokeObjectURL;
+    const saved = []; const created = URL.createObjectURL; const revoked = URL.revokeObjectURL; const hadRevoke = "revokeObjectURL" in URL;
     URL.createObjectURL = (blob) => { saved.push(blob); return "blob:test"; }; URL.revokeObjectURL = () => {};
-    undo.push(() => { URL.createObjectURL = created; URL.revokeObjectURL = revoked; });
+    undo.push(() => { URL.createObjectURL = created; if (hadRevoke) URL.revokeObjectURL = revoked; else delete URL.revokeObjectURL; });
     let release; const inner = globalThis.fetch; // hold the first answer, to see the bubble before the lab has answered
     globalThis.fetch = (u, init = {}) => (String(u).endsWith("/api/evaluate") && !release ? new Promise((r) => { release = () => r(inner(u, init)); }) : inner(u, init));
     undo.push(() => { globalThis.fetch = inner; });

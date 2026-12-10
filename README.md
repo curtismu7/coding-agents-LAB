@@ -232,6 +232,10 @@ The shapes tagged "documented" were checked on 2026-11-30 in the vendors' public
 
 Limits kept visible: Codex parses "ask" for PreToolUse but reports it as unsupported and continues the tool, so the lab conservatively degrades ask to refusal. Gemini CLI v0.36.0's reference lists allow/deny while its versioned `HookDecision` source includes ask; this is a source discrepancy, not proven interoperability, and the lab keeps the deny fallback. Its public pages say Gemini CLI was replaced by Antigravity CLI on 2026-06-18. Copilot's prompt hook cannot allow or deny; `postToolUse` can replace model-facing text only after the tool ran, and its own error/timeout semantics differ from the lab's FailClosed flag. Antigravity documents `PreInvocation` prompt inspection and `PostToolUse` with no result text, but **no machine-level managed path** (only workspace `.agents/hooks.json` and per-user `~/.gemini/config/hooks.json`), which does not match the deck: confirm with Ping before presenting it. Claude Code's generated hook body and any fields still explicitly tagged illustrative remain UNVERIFIED. Generated text has not been installed into a vendor client.
 
+## Third-party notices
+
+This lab includes [elkjs 0.12.2](https://github.com/kieler/elkjs/tree/0.12.2) (Eclipse Layout Kernel), used unmodified under the [Eclipse Public License 2.0](https://www.eclipse.org/legal/epl-2.0/). Its complete license is in [`THIRD-PARTY-NOTICES/elkjs-EPL-2.0.txt`](THIRD-PARTY-NOTICES/elkjs-EPL-2.0.txt); source code is available from the linked elkjs project. It is also offered under GPL-3.0-or-later; this lab uses the EPL-2.0 option.
+
 ## Ownership
 
 - Owner: the Ping demo family owner (Demo tier).
