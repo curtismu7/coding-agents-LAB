@@ -13,6 +13,7 @@ import { useRevealedHops } from "../agent-run/useRevealedHops";
 import { nowOf } from "../agent-run/nowLine";
 import { calledGateway, decisionOf, demoHops, hookEventHops, ownWords, promptOf, realDecisionOf, replyOf, scenarioFor, typedAction } from "../evidenceHops";
 import { maskText } from "../../../server/src/mask.js"; // the lab's adapter over the shared masker (no node APIs): what you type is never shown raw
+import { mockPause } from "../typing";
 
 // Everything shown here comes from the run's own answer (its mode, its state, its label): a later switch or settings change never relabels a finished decision.
 const evaluationTitle = (r) => {
@@ -208,7 +209,8 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
     setRes(null); setCursorError(null); setError(null);
     try {
       const { ok, body: b } = await postJson("/api/evaluate", body, own.signal);
-      if (mine !== seq.current || (ok && b.agent !== agentId)) return { status: "stale" };
+      await mockPause(mode, { signal: own.signal });
+      if (resetting || mine !== seq.current || (ok && b.agent !== agentId)) return { status: "stale" };
       if (ok) {
         setRes(b); setRunKey((k) => k + 1); onRun?.(b);
         return { status: "ok", body: b };
@@ -276,8 +278,8 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
     turnFor(id, r, own);
     return r;
   };
-  // A pick is remembered by its title (that is what the chips show, so "tried" works); typed words are remembered as typed, for the Up arrow.
-  const say = (s, typed = null) => { setHistory((h) => [...h, typed ?? s.title]); return send(typed ?? promptOf(s), () => runPicked(s.id)); };
+  // Typed and picked turns share one history: title-only matches still work for existing tests, while the visible prompt words power Up and "tried".
+  const say = (s, typed = null) => { setHistory((h) => [...h, typed ?? promptOf(s)]); return send(typed ?? promptOf(s), () => runPicked(s.id)); };
   const ask = (text) => {
     const typed = String(text).trim();
     if (!typed) return;
@@ -313,8 +315,7 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
   const last = turns[turns.length - 1];
   const d = decisionOf(res);
   const status = busy || last?.working ? "running" : d?.outcome === "DENY" ? "refused" : res ? "done" : "ready";
-  const byKind = Object.keys(story.kindLabel).map((k) => ({ label: story.kindLabel[k], items: story.scenarios.filter((s) => s.kind === k).map((s) => ({ id: s.id, text: s.title, title: promptOf(s), testId: `prompt-${s.id}`, onPick: () => say(s) })) })).filter((g) => g.items.length);
-  const firstOfKind = Object.keys(story.kindLabel).map((k) => story.scenarios.find((s) => s.kind === k)).filter(Boolean).slice(0, 3); // a short "Try one" list; All prompts has every action
+  const byKind = Object.keys(story.kindLabel).map((k) => ({ label: story.kindLabel[k], items: story.scenarios.filter((s) => s.kind === k).map((s) => ({ id: s.id, text: promptOf(s), title: s.title, testId: `prompt-${s.id}` })) })).filter((g) => g.items.length);
 
   const evidence = (
     <Evidence live={live} hops={hops} runKey={evKey} decision={replace ? null : d} real={res ? calledGateway(res) : real && realState === "gateway"} cast={castOf(a.name)} folded={folded} onFold={fold} lead={lead} replace={replace} saveTurns={turns.slice(-1)}>
@@ -328,8 +329,7 @@ export default function EvaluateTab({ story, mode, realState = null, realReason 
         status={status} now={hops.length > 0 && !replace ? nowOf(live) : null}
         starter={<Starter name={a.name} real={real} offline={offline} />}
         turns={turns} scrollKey={last ? `${last.id}:${last.working ? 1 : 0}` : ""}
-        chips={{ label: "Try one", items: firstOfKind.map((s) => ({ id: s.id, text: s.title, onPick: () => say(s) })) }}
-        picker={{ heading: <>All prompts <span className="ca-typed-hint" data-testid="typed-hint">{real ? "· in Real only these seven run" : "· or type your own: a prompt, $ command, read: path, mcp: server tool, tool result: text"}</span></>, label: "All prompts", groups: byKind }}
+        picker={{ fillInput: true, heading: <>All prompts <span className="ca-typed-hint" data-testid="typed-hint">{real ? "· in Real only these seven run" : "· or type your own: a prompt, $ command, read: path, mcp: server tool, tool result: text"}</span></>, label: "All prompts", groups: byKind }}
         composer={{ kind: "chat", onSubmit: ask, running: busy, maxLength: 2000, history, inputId: "agent-composer", placeholder: real ? "Pick a prompt: in Real only the seven run" : `Ask ${a.name}, or $ …, read: …, mcp: …` }} />;
 
   return (

@@ -56,14 +56,16 @@ export function decisionOf(r) {
   return { outcome: outcomeWord(e), text: `${e.reasonCode}: ${e.reason} ${r.agentName}'s native answer: ${r.outcome?.native}.${note}` };
 }
 
-// What the agent says back in the chat: read from the run (its dialog, the reason and the note), never written by the page.
+// What the agent says back in the chat: read from the run (its masked action, dialog, reason and note), never written by the page.
+// The action is dialogFor's masked server summary, including the prompt/shell/read/MCP/tool-result detail, so the reply says what this run actually judged.
 export function replyOf(r) {
   if (!r) return null;
   if (!r.installed || !r.covered) return { text: r.note || "No hook event: nothing was evaluated.", outcome: null };
   const e = r.evaluation;
   const head = r.dialog?.heading ? `${r.dialog.heading}.` : "";
+  const action = r.dialog?.action ? ` Action judged: ${r.dialog.action}.` : "";
   const note = r.outcome?.note ? ` ${r.outcome.note}` : "";
-  return { text: `${head} ${r.channel?.event || "Hook"} answered ${String(r.outcome?.native || "").toUpperCase()}: ${e.reason}${note}`.trim(), outcome: outcomeWord(e) };
+  return { text: `${head}${action} ${r.channel?.event || "Hook"} answered ${String(r.outcome?.native || "").toUpperCase()}: ${e.reason}${note}`.trim(), outcome: outcomeWord(e) };
 }
 
 // The words a visitor would say for one of the seven actions, read from the action's own call (so the chips, the list and the tests say the same).

@@ -1,13 +1,19 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { cloneElement, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import ToolCallLine from "./ToolCallLine";
 import TurnSteps from "./TurnSteps";
-import { useAgentFold } from "./AgentRunLayout";
+import { useAgentFold, useAgentPlace } from "./AgentRunLayout";
 import { readPref, writePref } from "../evidence/lanes";
 import { Tag } from "../evidence/Tag";
 import PingSpinner from "./PingSpinner";
 import CopyButton from "./CopyButton";
 import { isParked } from "./smartScroll";
 import { norm, tryNext } from "./tryNext";
+import { BUSY, BeatHost } from "./beatHost";
+import { labKey, readJSON, stepsKey, writeJSON } from "./agentPlacement";
+import { useConsumerView } from "./consumerView";
+import { AgentHoldContext, AgentPresetContext } from "./AgentSlot";
+import { clearChat } from "./chatResume";
 
 // The agent column of the standard agent-run page: header, the Now line, starter or chat turns, a footer (chips), and the composer. It is presentational
 // and slot-based so a lab keeps everything its own column had: it passes what its engine produced and its own pieces, nothing here decides anything.
@@ -25,13 +31,27 @@ import { norm, tryNext } from "./tryNext";
 //   scrollKey  anything that changes when the newest turn changes (smart scroll)
 //   chips      { label, items: [{ id, text, onPick, pressed, stops?, outcome? }], tryNext?: false, nextLabel?, stopsLabel? }   "What to type" chips, or use cases
 //   picker     { heading, label, groups: [{ label, items: [{ id, text, title?, testId?, onPick }] }] }   "What to type" as a drop-down (owner amendment 2) above
-//              the composer, one <optgroup> per group (e.g. "Runs here" / "Opens its own app"). Choosing an option calls its onPick() (it sends, like a chip click),
-//              puts the select back on its heading and hands focus to the composer. Locked while the agent works. A prompt already used reads "· tried".
+//              the composer, one <optgroup> per group (e.g. "Runs here" / "Opens its own app"). By default choosing an option calls onPick() (it sends, like a chip click).
+//              Opt-in fillInput: true puts the words in the composer's input, where the visitor sees them land, then submits that form
+//              (owner 2026-12-08: fill and send); add picker.fillOnly: true to keep that draft unsent. Editing or clearing the input first calls the send off, and onPick() is not called. In either mode the select returns to its heading
+//              and the composer gets focus. Locked while the agent works. A prompt already used reads "· tried".
 //   foot       node                                  the lab's own footer (replaces chips), e.g. a "no demo pack yet" note
 //   composer   { kind: "chat", onSubmit(text), running, maxLength, placeholder }          free text + Send (uncontrolled; Enter or Send)
+//   composer.actions  a native button rendered beside Send; the kit disables it while the composer is busy or held
 //              { kind: "chat", value, onChange, onSubmit(), running, placeholder }       controlled
 //              { kind: "run", onSubmit(), running, disabled, disabledReason, label }      one Run button (testers and tools with no agent); say WHY it is off in disabledReason
+//   composer.multiLine  opt-in three-row textarea beside Send; Enter sends, Shift+Enter adds a newline (default one-line input)
 //   composer.inputId  the input's id (default "composer-input"); give each column its own when a page has two
+//   composer.pickerRef  receives { fill(text, fillOnly) }; picker.fillInput calls it, putting a chosen prompt in the input and then sending it
+//   onStartOver, denyHeld, heldAt   Start over (criterion 25); AgentRunLayout's props win. See AgentRunLayout.jsx.
+//   renderTurn(turn, { showSteps, thinking, stepsNode, mark })  a lab's own turn (kit round 6): the column decides, the turn only draws.
+//              showSteps  "Show each step" is on; thinking  this turn is still working (its run pending or still being revealed): hold the
+//              reply back; stepsNode  what goes at the top of the turn body (TurnSteps, the "N steps hidden" note, or nothing in the consumer
+//              views); mark  the agent's avatar, the Ping mark, dancing while thinking. A lab's reply card (the turn's `extra`) still renders.
+//   live       the lab's useRevealedHops result: while it plays, the newest turn counts as working (the reply waits for the reveal)
+//   panel      the planned control panel (criterion 29.10, build plan P5): a slot in the dock above the chips and the composer; Start over never resets it
+// Consumer views (criterion 29, inside ConsumerViews): the consumer greeting replaces the starter, and no outcome tag, status tag, Now line,
+// "N steps hidden" note or See evidence line is drawn. The details page is unchanged.
 //
 // Every agent has these (owner 2026-11-28, "all agents"; each is built in, a lab only feeds it data):
 //   1. Up / Down arrow in the input walks the prompts the visitor used before (history = composer.history, else the turns' you / said); Down past the
@@ -57,7 +77,28 @@ const OUTCOME = { PERMIT: "ok", DENY: "bad", HOLD: "warn" };
 export const historyOf = (composer, turns) =>
   ((composer && composer.history) || turns.map((t) => t.you ?? t.said)).filter((x) => typeof x === "string" && x.trim()).filter((x, i, a) => x !== a[i - 1]);
 
-function DefaultTurn({ t, newest = false }) {
+// "Show each step" off (criterion 25): where the steps were, say in real text how many are hidden. The evidence is unchanged.
+export function HiddenSteps({ steps }) {
+  const n = (Array.isArray(steps) ? steps : []).filter(Boolean).length;
+  if (!n) return null;
+  return <p className="turn__hidden-steps" data-testid="steps-hidden">{n === 1 ? "1 step hidden" : `${n} steps hidden. The evidence shows each one.`}</p>;
+}
+
+// The agent's avatar everywhere (criterion 29.6): the official Ping mark, still when idle, dancing (ping-spinner.css's keyframes, via consumer.css
+// and agent-run.css) while its turn works. It hides itself when branding/ping-logo.png is missing.
+export function Mark({ working = false, big = false }) {
+  return (
+    <span className={`avatar avatar--agent avatar--mark${big ? " avatar--big" : ""}${working ? " is-working" : ""}`} aria-hidden="true" data-testid="agent-mark">
+      <img className="avatar__mark" src="branding/ping-logo.png" alt="" onError={(e) => { e.currentTarget.style.visibility = "hidden"; }} />
+    </span>
+  );
+}
+
+// What goes at the top of a turn's body: the steps when "Show each step" is on, else the "N steps hidden" note (details page) or nothing
+// (consumer views, criterion 29.6).
+export const stepsNodeOf = (steps, showSteps, consumer) => (showSteps ? <TurnSteps steps={steps} /> : consumer ? null : <HiddenSteps steps={steps} />);
+
+function DefaultTurn({ t, newest = false, showSteps = true, thinking = false, consumer = false }) {
   return (
     <li className="turn" data-testid="turn">
       <div className="turn__you">
@@ -65,18 +106,18 @@ function DefaultTurn({ t, newest = false }) {
         <p className="turn__said">{t.you}</p>
       </div>
       <div className="turn__agent">
-        <span className="avatar avatar--agent" aria-hidden="true">AI</span>
+        <Mark working={thinking} />
         <div className="turn__body">
-          <TurnSteps steps={t.steps} />
-          {t.working ? (t.workingNode || <PingSpinner size={44} label="Working on it…" />) : (
+          {stepsNodeOf(t.steps, showSteps, consumer)}
+          {thinking ? (t.workingNode || <PingSpinner size={44} label="Working on it…" />) : (
             <div className="turn__answer" data-testid="turn-answer">
               {t.who && <p className="turn__who kicker">{t.who}</p>}
               <p data-testid="turn-answer-text">{t.text}</p>
               <div className="turn__tools">
-                {t.outcome && <Tag state={OUTCOME[t.outcome] || "info"}>{t.outcome}</Tag>}
+                {t.outcome && !consumer && <Tag state={OUTCOME[t.outcome] || "info"}>{t.outcome}</Tag>}
                 {t.text && <CopyButton text={t.text} label="Copy reply" />}
               </div>
-              <ToolCallLine call={t.call} newest={newest} />
+              {!consumer && <ToolCallLine call={t.call} newest={newest} />}
               {t.governance && <p className="turn__gov" data-testid="turn-governance"><span className="turn__gov-k">Governance</span> {t.governance.text}</p>}
             </div>
           )}
@@ -91,18 +132,85 @@ function DefaultTurn({ t, newest = false }) {
 // same breath is blocked by the next render and cannot start a second run on top of the first.
 const busyOf = (composer, turns) => Boolean((composer && composer.running) || turns.some((t) => t && t.working));
 
-function Composer({ composer, turns, inputRef, beatOpen = false }) {
+const PICK_SEND_MS = 600; // long enough to see the picked words in the input before they go
+// Owner 2026-12-10: a pick is typed into the box the way a person would, a few characters at a time (about 1.2s whatever the length),
+// then held for PICK_SEND_MS and sent. Reduced motion (or no matchMedia) fills at once.
+const TYPE_TICK_MS = 25;
+const TYPE_TICKS = 48;
+const typesPicks = () => window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === false;
+
+function Composer({ composer, turns, inputRef, beatOpen = false, blockedReason = "", evidenceHold = null, preset = null }) {
   const hintId = useId();
-  const busy = busyOf(composer, turns) || beatOpen;
+  const busy = busyOf(composer, turns) || beatOpen || Boolean(blockedReason) || Boolean(evidenceHold);
   const [own, setOwn] = useState("");
   const [pos, setPos] = useState(null); // null: a fresh draft; a number: the prompt from history being shown
   const draft = useRef("");
+  const form = useRef(null);
+  const fillOnly = useRef(false); // the chosen pick's own mode; console presets use the ordinary auto-send fill
+  const pickerCancel = useRef(null);
+  const [picked, setPicked] = useState(null); // a picked prompt waiting in the input to be sent
+  const shown = composer.value !== undefined ? composer.value : own;
+  const previousPreset = useRef(null);
+  const typing = useRef(null);
+  const stopTyping = () => { clearTimeout(typing.current); typing.current = null; };
+  useEffect(() => {
+    // Releasing Console's pending request also cancels its already filled pick. The picked
+    // timer must not restart as an ordinary picker fill when the preset context disappears.
+    if (previousPreset.current && !preset) {
+      pickerCancel.current?.();
+      setPicked(null);
+      previousPreset.current.cancel?.();
+    }
+    if (previousPreset.current && !preset) stopTyping();
+    previousPreset.current = preset;
+  }, [preset]);
+  useEffect(() => {
+    if (picked === null) return undefined;
+    // A cancelled Console request may never re-arm when its run becomes idle again.
+    if (busy) { pickerCancel.current?.(); setPicked(null); preset?.cancel?.(); return undefined; }
+    if (shown !== picked) { pickerCancel.current?.(); setPicked(null); preset?.cancel?.(); return undefined; }
+    // fillOnly is the explicit editable-draft opt-out; ordinary fillInput still uses Send's path and blocks.
+    const timer = setTimeout(() => {
+      pickerCancel.current = null;
+      setPicked(null);
+      preset?.done?.();
+      if (!fillOnly.current && !busy) form.current?.requestSubmit();
+    }, PICK_SEND_MS);
+    pickerCancel.current = () => { clearTimeout(timer); pickerCancel.current = null; };
+    return () => { pickerCancel.current?.(); preset?.cancel?.(); };
+  }, [picked, shown, busy]);
+  useEffect(() => {
+    if (!composer.pickerRef) return undefined;
+    composer.pickerRef.current = {
+      fill(value, keepDraft = false) {
+        stopTyping(); pickerCancel.current?.(); fillOnly.current = keepDraft; setPos(null); draft.current = value;
+        if (keepDraft || !typesPicks()) { setText(value); setPicked(value); return; }
+        setPicked(null);
+        const step = Math.max(1, Math.ceil(value.length / TYPE_TICKS));
+        let typed = 0;
+        const tick = () => {
+          typed = Math.min(value.length, typed + step);
+          setText(value.slice(0, typed));
+          if (typed < value.length) typing.current = setTimeout(tick, TYPE_TICK_MS);
+          else { typing.current = null; setPicked(value); }
+        };
+        typing.current = setTimeout(tick, TYPE_TICK_MS);
+      },
+      cancel() { stopTyping(); pickerCancel.current?.(); setPos(null); setPicked(null); },
+      clear() { stopTyping(); pickerCancel.current?.(); setPos(null); setPicked(null); setText(""); },
+    };
+    return undefined;
+  });
+  useEffect(() => () => { if (composer.pickerRef) composer.pickerRef.current = null; }, [composer.pickerRef]);
+  useEffect(() => stopTyping, []);
+  // A run that starts, or an approval that opens, while a pick is still typing calls it off.
+  useEffect(() => { if (busy && typing.current) { stopTyping(); preset?.cancel?.(); } }, [busy]);
   const own_ = useRef(null);
   const input = inputRef || own_;
   const inputId = composer.inputId || "composer-input"; // two agent columns on one page pass different ids
   if (composer.kind === "run") {
     const off = Boolean(busy || composer.disabled);
-    const why = beatOpen ? "Respond to the approval request first." : busy ? "A run is in progress." : composer.disabledReason || "Not available right now.";
+    const why = busyOf(composer, turns) ? "A run is in progress." : evidenceHold || blockedReason || (beatOpen ? "Respond to the approval request first." : busy ? "A run is in progress." : composer.disabledReason || "Not available right now.");
     return (
       <>
         <button type="button" className="primary agentcol__run" aria-disabled={off ? "true" : undefined} aria-describedby={off ? hintId : undefined}
@@ -118,9 +226,10 @@ function Composer({ composer, turns, inputRef, beatOpen = false }) {
   const setText = (v) => (controlled ? composer.onChange(v) : setOwn(v));
   const empty = !String(text).trim();
   const blocked = busy || empty;
-  const why = beatOpen ? "Respond to the approval request first." : busy ? "The agent is working. Wait for its answer." : empty ? "Type a message to send." : "";
+  const why = busyOf(composer, turns) ? "The agent is working. Wait for its answer." : evidenceHold || blockedReason || (beatOpen ? "Respond to the approval request first." : busy ? "The agent is working. Wait for its answer." : empty ? "Type a message to send." : "");
   const history = historyOf(composer, turns);
   const submit = (e) => {
+    if (typing.current) { e.preventDefault(); return; } // a half-typed pick is never sent
     e.preventDefault();
     if (blocked) return;
     setPos(null);
@@ -128,6 +237,11 @@ function Composer({ composer, turns, inputRef, beatOpen = false }) {
   };
   const keys = (e) => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.nativeEvent?.isComposing) return;
+    if (composer.multiLine && e.key === "Enter") {
+      e.preventDefault();
+      submit(e);
+      return;
+    }
     if (e.key === "ArrowUp" && history.length) {
       e.preventDefault();
       const next = pos == null ? history.length - 1 : Math.max(0, pos - 1);
@@ -148,13 +262,22 @@ function Composer({ composer, turns, inputRef, beatOpen = false }) {
           {sug.items.map((i) => <option key={i.id} value={i.id}>{i.text}</option>)}
         </select>
       )}
-      <form className="composer" onSubmit={submit}>
+      <form ref={form} className={`composer${composer.multiLine ? " composer--multiline" : ""}`} data-preset-pending={preset ? "" : undefined} onSubmit={submit}>
         <label className="sr-only" htmlFor={inputId}>Message the agent</label>
-        <input id={inputId} ref={input} type="text" value={text} maxLength={composer.maxLength} autoComplete="off" data-testid="composer-input"
-          onChange={(e) => { setPos(null); setText(e.target.value); }} onKeyDown={keys} placeholder={composer.placeholder} />
+        {composer.multiLine ? <textarea id={inputId} ref={input} value={text} maxLength={composer.maxLength} rows={3} data-testid="composer-input"
+          onChange={(e) => { if (typing.current) { stopTyping(); preset?.cancel?.(); } setPos(null); setText(e.target.value); }} onKeyDown={keys} placeholder={composer.placeholder} /> : <input id={inputId} ref={input} type="text" value={text} maxLength={composer.maxLength} autoComplete="off" data-testid="composer-input"
+          onChange={(e) => { if (typing.current) { stopTyping(); preset?.cancel?.(); } setPos(null); setText(e.target.value); }} onKeyDown={keys} placeholder={composer.placeholder} />}
+        {composer.step && <button type="button" className="composer__step" aria-disabled={composer.step.disabled ? "true" : undefined} title={composer.step.title} onClick={(event) => { if (!composer.step.disabled) composer.step.onStep(event); }} data-testid="composer-step">Step</button>}
         <button type="submit" className="primary" aria-disabled={blocked ? "true" : undefined} aria-describedby={blocked ? hintId : undefined} data-testid="composer-send">
           {busyOf(composer, turns) ? "Running…" : beatOpen ? "Approval required" : "Send"}
         </button>
+        {composer.actions && cloneElement(composer.actions, {
+          // Keep the action focusable so its reason can be read; block the callback, including keyboard-generated clicks, while the composer works.
+          disabled: composer.actions.props.disabled,
+          "aria-disabled": busy || composer.actions.props.disabled ? "true" : composer.actions.props["aria-disabled"],
+          "aria-describedby": busy ? [composer.actions.props["aria-describedby"], hintId].filter(Boolean).join(" ") : composer.actions.props["aria-describedby"],
+          onClick: (event) => { if (busy) { event.preventDefault(); return; } composer.actions.props.onClick?.(event); },
+        })}
         <span id={hintId} className="sr-only">{blocked ? why : ""}</span>
       </form>
     </>
@@ -162,7 +285,7 @@ function Composer({ composer, turns, inputRef, beatOpen = false }) {
 }
 
 const BROWSE_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"]);
-function Picker({ picker, used, busy, focusInput }) {
+function Picker({ picker, used, busy, focusInput, fillInput }) {
   const groups = (picker.groups || []).map((g) => ({ ...g, items: (g.items || []).filter((i) => i && i.id != null) })).filter((g) => g.items.length > 0);
   const hintId = useId();
   const lastKey = useRef({ k: "", at: 0 });
@@ -170,7 +293,7 @@ function Picker({ picker, used, busy, focusInput }) {
   if (!groups.length) return null;
   const seen = new Set(used.map(norm));
   const find = (id) => groups.flatMap((g) => g.items).find((i) => String(i.id) === String(id));
-  const send = (hit) => { setPending(null); if (hit && typeof hit.onPick === "function") { hit.onPick(); if (focusInput) focusInput(); } };
+  const send = (hit) => { setPending(null); if (picker.fillInput && hit) { fillInput?.(hit.text); return; } if (hit && typeof hit.onPick === "function") { hit.onPick(); if (focusInput) focusInput(); } };
   const change = (e) => {
     const el = e.target;
     const hit = find(el.value);
@@ -243,19 +366,43 @@ function Chips({ chips, used, busy, focusInput }) {
   );
 }
 
-export default function AgentColumn({ agent, status = "ready", now, beat, starter, turns = [], renderTurn, scrollKey, chips, picker, foot, composer,
-  folded: controlledFold, onFold, onAnswer, answerRequest: answerProp = 0 }) {
+// Icons for the header tools (criteria 24-25). Start over has its own icon, never the header's Reset the lab icon.
+const Icon = ({ d }) => <svg className="agentcol__ic" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{d}</svg>;
+const FLOAT_IC = <><rect x="3" y="7" width="13" height="13" rx="1.5" /><path d="M8 7V5a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-4" /></>;
+const POP_IC = <><rect x="3" y="4" width="18" height="16" rx="1.5" /><path d="M3 8h18" /><path d="M11 16l5-5" /><path d="M12 11h4v4" /></>;
+const DOCK_IC = <><rect x="3" y="4" width="18" height="16" rx="1.5" /><path d="M9 4v16" /><path d="M17 12h-5" /><path d="M14 9l-3 3 3 3" /></>;
+const START_OVER_IC = <><path d="M4 12a8 8 0 1 0 2.4-5.7" /><path d="M4 4v4h4" /><path d="M12 8v4l2.5 1.5" /></>;
+const EDGES = ["e", "w", "s", "se", "sw"];
+const STORY_WHY = "Not while Story runs. The agent stays in the page until it ends.";
+// ConsoleViews supplies its destination through AgentRunLayout placement.
+
+export default function AgentColumn({ agent, status = "ready", now: nowProp, beat, starter: labStarter, turns = [], renderTurn, scrollKey, chips, picker, foot, composer,
+  folded: controlledFold, onFold, onAnswer, answerRequest: answerProp = 0, onStartOver: ownStartOver, denyHeld: ownDenyHeld, heldAt: ownHeldAt, live, panel }) {
   const foldContext = useAgentFold();
+  // Criterion 29: inside ConsumerViews the column is the consumer assistant on the site and the full page (no Now line, no tags, the consumer greeting).
+  const cv = useConsumerView();
+  const consumer = Boolean(cv && cv.consumer);
+  const now = consumer ? null : nowProp;
+  const starter = consumer && cv.starter ? cv.starter : labStarter;
+  // Criterion 24: where the column sits (dock, float, own window) comes from AgentRunLayout; without it the column is always docked.
+  const pl = useAgentPlace();
+  const consolePreset = useContext(AgentPresetContext);
+  const evidenceHold = useContext(AgentHoldContext);
+  const pendingPreset = pl?.view === "console" ? consolePreset : null;
+  const floating = pl?.place === "float";
+  const inWindow = pl?.place === "window";
   // Inside AgentRunLayout the layout's fold props win over the column's own, as they did when the layout cloned the column.
   if (foldContext.onFold !== undefined) onFold = foldContext.onFold;
   if (onAnswer === undefined) onAnswer = foldContext.onAnswer;
   // Inside AgentRunLayout the Answer request arrives through context, so a lab's own wrapper around this column still gets it.
   const answerRequest = answerProp || foldContext.answerRequest || 0;
-  const foldKey = `agent-run.folded:${typeof window === "undefined" ? "page" : window.location.pathname}`;
+  // per lab (criterion 26): the labId the lab gives AgentRunLayout, else the page path's first segment, like the width and steps keys
+  const foldKey = labKey("folded", foldContext.labId);
   // The column starts OPEN (standard §1 criterion 20 and the approved mock). Only the visitor's own fold or unfold is remembered
   // per lab: a hold, Answer or Story opens the column for now and leaves that choice as it was.
   const [ownFold, setOwnFold] = useState(() => readPref(foldKey, (v) => v === "true" || v === "false", "false") === "true");
-  const folded = foldContext.folded ?? controlledFold ?? ownFold;
+  // Console cannot offer Details' fold rail; show the persistent chat there without overwriting the Details preference.
+  const folded = Boolean(foldContext.folded ?? controlledFold ?? ownFold) && pl?.view !== "console" && !floating && !inWindow; // fold only while docked
   const focusFold = useRef(false);
   const setFolded = (next, remember = true) => {
     const value = typeof next === "function" ? next(folded) : next;
@@ -266,13 +413,51 @@ export default function AgentColumn({ agent, status = "ready", now, beat, starte
   setFoldedRef.current = setFolded;
   const root = useRef(null);
   const unfoldButton = useRef(null);
+  const docOf = () => root.current?.ownerDocument || document;
+  const frame = (fn) => (docOf().defaultView || window).requestAnimationFrame(fn);
+  // One React tree wherever the column is drawn (criterion 24 build note): the section is portalled into a host node that
+  // sits in the page (in this column's place) or in the agent's own window, so the chat, a draft, a Beat's lock and the run
+  // all keep their state when it moves. This effect is first so the column's other effects see it attached.
+  const [host] = useState(() => {
+    if (typeof document === "undefined") return null;
+    const el = document.createElement("div");
+    el.className = "agentcol-host";
+    el.style.display = "contents";
+    return el;
+  });
+  const home = useRef(null);
+  const windowDoc = pl?.windowDoc || null;
+  useLayoutEffect(() => {
+    const target = windowDoc ? windowDoc.body : home.current;
+    if (host && target && host.parentNode !== target) target.appendChild(host);
+  }, [windowDoc]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { host?.remove(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { if (pl) pl.colRef.current = root.current; });
+  // The pop-out window carries the consumer skin too (consumer.css is scoped to .ca[data-view]; the window has no such ancestor).
+  const skin = cv?.skin || "";
+  useLayoutEffect(() => {
+    const body = windowDoc?.body;
+    if (!body || !skin) return undefined;
+    body.classList.add("ca"); body.setAttribute("data-view", skin);
+    return () => { body.classList.remove("ca"); body.removeAttribute("data-view"); };
+  }, [windowDoc, skin]);
+  // Focus after a move: Float -> Put back; Put back -> the float button; pop-out -> the side tab in the page.
+  const awayButton = useRef(null);
+  const focusN = pl?.focusReq?.n || 0;
+  useLayoutEffect(() => {
+    if (!pl || !focusN) return;
+    const t = pl.focusReq.target;
+    const el = t === "away" ? awayButton.current : root.current?.querySelector(t === "putback" ? '[data-testid="agent-putback"]' : '[data-testid="agent-float"]');
+    el?.focus({ preventScroll: true });
+  }, [focusN]); // eslint-disable-line react-hooks/exhaustive-deps
   const pending = Boolean(beat || now?.state === "held" || turns.some((turn) => turn?.extra));
   const held = status === "held" || status === "waiting" || pending;
   const pendingFocus = useRef(false);
   useEffect(() => { if (held && folded) { pendingFocus.current = true; setFolded(false, false); } }, [held]);
   useLayoutEffect(() => {
     if (folded) {
-      if (root.current?.contains(document.activeElement) || document.activeElement === document.body) unfoldButton.current?.focus({ preventScroll: true });
+      const active = docOf().activeElement;
+      if (root.current?.contains(active) || active === docOf().body) unfoldButton.current?.focus({ preventScroll: true });
     } else if (pending && pendingFocus.current) { focusBeat(); pendingFocus.current = false; }
     else if (focusFold.current) root.current?.querySelector(".agentcol__fold")?.focus({ preventScroll: true });
     focusFold.current = false;
@@ -295,15 +480,18 @@ export default function AgentColumn({ agent, status = "ready", now, beat, starte
     if (!answerRequest || answerRequest === answered.current) return;
     answered.current = answerRequest;
     setFolded(false, false);
-    requestAnimationFrame(focusBeat);
+    frame(focusBeat);
   }, [answerRequest]);
   // Story opens the agent (with or without a full-screen view); it does not move focus.
+  // A take ("agent-run:take", dispatched by a lab's video/take.py) opens it and turns steps on the same way (criterion 24).
   useEffect(() => {
-    const story = (event) => { if (event.detail?.on) setFoldedRef.current(false, false); };
+    const story = (event) => { setStoryOn(Boolean(event.detail?.on)); if (event.detail?.on) setFoldedRef.current(false, false); };
+    const take = (event) => { setTakeOn(Boolean(event.detail?.on)); if (event.detail?.on) setFoldedRef.current(false, false); };
     window.addEventListener("story:view", story);
-    return () => window.removeEventListener("story:view", story);
+    window.addEventListener("agent-run:take", take);
+    return () => { window.removeEventListener("story:view", story); window.removeEventListener("agent-run:take", take); };
   }, []);
-  const openHeld = () => { if (foldContext.onAnswer) foldContext.onAnswer(); else { setFolded(false, false); onAnswer?.(); requestAnimationFrame(focusBeat); } };
+  const openHeld = () => { if (foldContext.onAnswer) foldContext.onAnswer(); else { setFolded(false, false); onAnswer?.(); frame(focusBeat); } };
   const [state, label] = STATUS[status] || STATUS.ready;
   const box = useRef(null);
   const follow = useRef(true);       // the visitor is parked at the newest end
@@ -332,18 +520,26 @@ export default function AgentColumn({ agent, status = "ready", now, beat, starte
   // The tall column (owner amendment 3) is taller than the window, and its dock is pinned to the window's bottom edge, so the newest turn can sit below the fold
   // or behind the dock even when it is at the end of its own scroller. Bring it above the dock by scrolling the PAGE the little that is needed (never so far that
   // the top of the turn leaves the window). Only where the column is taller than the window; nothing moves when the turn is already in view.
+  // Criterion 26 (owner, 2026-12-06): not while a run is still revealing steps; the page stays put so the Evidence views beside the chat stay in view as they fill in.
   const keepInWindow = (b) => {
+    // An embedded Console has a bounded local transcript and a flow-positioned
+    // dock, not the tall column's sticky dock. Moving the page here hides its
+    // introductory content after a restored run or payload-bearing resize.
+    if (running.current || b.closest('[data-flow="console"]')) return;
     const last = b.querySelector(".turn:last-child");
-    if (!last || typeof window === "undefined") return;
+    const view = b.ownerDocument?.defaultView; // the agent's own window when it is popped out (criterion 24 build note)
+    if (!last || !view) return;
     const r = last.getBoundingClientRect();
     if (!(r.height > 0)) return;
     const dock = b.closest(".agentcol")?.querySelector(".agentcol__dock");
-    const floor = Math.min(window.innerHeight, dock ? dock.getBoundingClientRect().top : window.innerHeight);
+    const floor = Math.min(view.innerHeight, dock ? dock.getBoundingClientRect().top : view.innerHeight);
     const over = r.bottom + 8 - floor;
-    if (over > 0 && typeof window.scrollBy === "function") window.scrollBy({ top: Math.min(over, Math.max(0, r.top - 60)), behavior: "auto" });
+    if (over > 0 && typeof view.scrollBy === "function") view.scrollBy({ top: Math.min(over, Math.max(0, r.top - 60)), behavior: "auto" });
   };
   // What changes in the newest turn without a new turn: its reply arrives, an approval card appears, a governance line is added, a step is revealed.
   const tail = turns[turns.length - 1];
+  const running = useRef(false);
+  running.current = Boolean(tail?.working);
   const autoKey = tail ? [tail.working ? 1 : 0, typeof tail.text === "string" ? tail.text.length : 0, tail.extra ? 1 : 0, tail.governance ? 1 : 0,
     Array.isArray(tail.steps) ? tail.steps.length : 0].join(":") : "";
   const onScroll = () => {
@@ -353,7 +549,7 @@ export default function AgentColumn({ agent, status = "ready", now, beat, starte
     follow.current = parked;
     if (parked) { seen.current = turns.length; setMissed(0); setBehind(false); setArrivals(0); }
   };
-  useEffect(() => { window.addEventListener("resize", onScroll); return () => window.removeEventListener("resize", onScroll); }); // a resize can leave the visitor parked: clear a stale pill
+  useEffect(() => { const view = docOf().defaultView || window; view.addEventListener("resize", onScroll); return () => view.removeEventListener("resize", onScroll); }); // a resize (of the agent's own window, when it has one) can leave the visitor parked: clear a stale pill
   useEffect(() => {
     const b = box.current;
     if (!b) return;
@@ -378,36 +574,181 @@ export default function AgentColumn({ agent, status = "ready", now, beat, starte
   const turnsLen = useRef(turns.length); turnsLen.current = turns.length;
   useEffect(() => {
     const b = box.current;
-    if (!b || typeof ResizeObserver === "undefined") return undefined;
-    const ro = new ResizeObserver(() => { if (follow.current && turnsLen.current > 0 && box.current) toNewest(box.current); });
+    const RO = (b?.ownerDocument?.defaultView || window).ResizeObserver; // the realm the column is drawn in
+    if (!b || typeof RO !== "function") return undefined;
+    const ro = new RO(() => { if (follow.current && turnsLen.current > 0 && box.current) toNewest(box.current); });
     ro.observe(b);
     const dock = b.closest(".agentcol") && b.closest(".agentcol").querySelector(".agentcol__dock");
     if (dock) ro.observe(dock);
     return () => ro.disconnect();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [windowDoc]); // eslint-disable-line react-hooks/exhaustive-deps
   const inputRef = useRef(null);
   const beatDock = useRef(null);
   const hadBeat = useRef(false);
   useEffect(() => {
     const open = Boolean(beat);
-    if (open && !hadBeat.current && !beatDock.current?.contains(document.activeElement)) beatDock.current?.querySelector(".beat")?.focus({ preventScroll: true });
+    if (open && !hadBeat.current && !beatDock.current?.contains(docOf().activeElement)) beatDock.current?.querySelector(".beat")?.focus({ preventScroll: true });
     else if (!open && hadBeat.current) inputRef.current?.focus({ preventScroll: true });
     hadBeat.current = open;
   }, [Boolean(beat)]);
   const focusInput = () => { if (inputRef.current) inputRef.current.focus(); };
+  const fillPicker = useRef(null);
+  const fillInput = (text, fillOnly = picker?.fillOnly) => {
+    // A picker is before the composer, so on the very first pick its effect has not published
+    // the setter yet. Controlled composers already have onChange; fall back to the DOM setter,
+    // including React's value tracker and a real input event.
+    if (fillPicker.current) fillPicker.current.fill(text, fillOnly);
+    else if (composer?.onChange) composer.onChange(text);
+    else if (inputRef.current) {
+      const proto = Object.getPrototypeOf(inputRef.current);
+      const valuePrototype = composer.multiLine ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const desc = Object.getOwnPropertyDescriptor(valuePrototype, "value") || Object.getOwnPropertyDescriptor(proto, "value");
+      desc?.set?.call(inputRef.current, text);
+      inputRef.current.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    focusInput();
+  };
+  const consumedPresetId = useRef(null);
+  useEffect(() => {
+    if (pl?.view !== "console" && consolePreset) {
+      fillPicker.current?.cancel(); // stop a pending Send but keep the visitor's edited draft
+      consolePreset.cancel?.();
+      return;
+    }
+    if (!consolePreset?.text || consumedPresetId.current === consolePreset.id) return;
+    // Resolve a Console preset in the mounted composer's effect phase only after its host
+    // slot has attached. The Composer owns the visible-fill timeout and completion/cancel notice.
+    // An interrupted request retains this id even if a busy prop releases its lock before
+    // the context clears; it must not refill or re-arm on a later idle render.
+    consumedPresetId.current = consolePreset.id;
+    // Console presets always auto-send; a fill-only picker choice must not leak into this contract.
+    fillInput(consolePreset.text, false);
+  }, [consolePreset, pl?.view]); // eslint-disable-line react-hooks/exhaustive-deps -- a request is consumed once, not on every controlled draft render
+
+  // Criterion 25: "Show each step" (remembered per lab; on while Story runs, without overwriting the choice) and Start over.
+  const labId = foldContext.labId;
+  // Off by default everywhere (criterion 29.7, replacing criterion 25's "on where there is no evidence column"); the visitor's own choice is kept per lab.
+  const [ownSteps, setOwnSteps] = useState(() => readJSON(stepsKey(labId), (v) => typeof v === "boolean", false));
+  const [storyOn, setStoryOn] = useState(false);
+  const [takeOn, setTakeOn] = useState(false);
+  const stepsForced = storyOn || takeOn;
+  const showSteps = stepsForced || ownSteps;
+  const stepsControl = pl?.view !== "console";
+  const toggleSteps = () => { if (stepsForced) return; const next = !ownSteps; setOwnSteps(next); writeJSON(stepsKey(labId), next); };
+  const startOverFn = foldContext.onStartOver !== undefined ? foldContext.onStartOver : ownStartOver;
+  const denyHeldFn = foldContext.denyHeld !== undefined ? foldContext.denyHeld : ownDenyHeld;
+  const heldAtName = foldContext.heldAt ?? ownHeldAt;
+  const modalWhy = (inWindow && pl?.modalReason) || "";
+  const soWhy = typeof startOverFn !== "function" ? "Start over is not available in this lab. Use Reset the lab in the header."
+    : modalWhy; // Top Menu Reset also clears an unsent draft before the first turn.
+  const soHint = useId();
+  const [soSaid, setSoSaid] = useState("");
+  const [soNote, setSoNote] = useState("");
+  const generation = useRef(0);
+  const soBusy = useRef(false);
+  const denyFailed = useRef(false);
+  // A docked Beat registers its deny only while its approval is still open (beatHost.js), so a granted or refused card is not a hold.
+  const beatDeny = useRef(null);
+  const [beatLive, setBeatLive] = useState(false);
+  // Criterion 25 (owner 2026-12-08): the Top Menu Reset performs Start over too. The shared
+  // top-menu dispatches `lab:top-menu-reset`; a lab that wires `onStartOver` gets the full
+  // behavior (held deny first when one is live, generation bump, UI + server conversation),
+  // once per click. Other labs' header Reset stays the only reset they need.
+  useEffect(() => {
+    if (typeof startOverFn !== "function") return undefined;
+    const on = () => { startOver(); };
+    window.addEventListener("lab:top-menu-reset", on);
+    return () => window.removeEventListener("lab:top-menu-reset", on);
+  });
+  const beatHost = useMemo(() => ({ register(fn) {
+    beatDeny.current = fn; setBeatLive(true);
+    return () => { if (beatDeny.current === fn) { beatDeny.current = null; setBeatLive(false); } };
+  } }), []);
+  // A live hold only: an open Beat, the Now line at a hold, or the lab's "held" status. An answered card in an old turn is not one.
+  const holdLive = beatLive || now?.state === "held" || status === "held";
+  // A failed deny belongs to the hold it failed on: when that hold ends, the next one is denied first again.
+  useEffect(() => { if (!holdLive) denyFailed.current = false; }, [holdLive]);
+  const lastLen = useRef(turns.length);
+  useEffect(() => { if (turns.length > lastLen.current) setSoNote(""); lastLen.current = turns.length; }, [turns.length]); // the line stays until the next run
+  const startOver = async () => {
+    if (soWhy || soBusy.current) return;
+    // A held call is denied first (owner 2026-12-06), through the docked Beat's own Deny, else the lab's denyHeld. Never approve.
+    // With no deny to call, the hold would stay live at the product: that counts as a failed deny, so nothing is cleared.
+    const afterFail = denyFailed.current;
+    if ((beatDeny.current || now?.state === "held" || status === "held") && !afterFail) {
+      const deny = beatDeny.current || denyHeldFn;
+      let result = false;
+      if (typeof deny === "function") {
+        soBusy.current = true;
+        try { result = await deny(); } catch { result = false; }
+        soBusy.current = false;
+      }
+      if (result === BUSY) { setSoNote("An answer to the approval is still on its way. Press Start over again when it has finished."); return; }
+      if (result === false) {
+        denyFailed.current = true; // a second Start over clears without a second deny
+        setSoNote(`The held call could not be denied at ${heldAtName || "the product"}: deny it there.`);
+        return;
+      }
+    }
+    denyFailed.current = false;
+    if (!afterFail) setSoNote("");
+    generation.current += 1;
+    let result;
+    try {
+      result = startOverFn({ generation: generation.current, story: storyOn });
+      if (result && typeof result.then === "function") result = await result;
+    } catch { result = false; }
+    if (result === false) return; // a failed lab reset preserves every view and its draft together
+    clearChat(labId); // criterion 29.9: the stored chat goes with the conversation
+    fillPicker.current?.clear(); // clear the composer's state, not only its controlled DOM value
+    setSoSaid((said) => (said === "Started over" ? "Started over." : "Started over"));
+    inputRef.current?.focus({ preventScroll: true });
+  };
 
   const start = starter && !turns.length;
   const used = historyOf(composer, turns);
-  return (
-    <>
-    {folded && <div className="agentcol-fold" data-testid="agent-fold"><button ref={unfoldButton} type="button" aria-expanded="false" aria-label={`Show the agent — ${agent?.name || "agent"}`} onClick={() => held ? openHeld() : setFolded(false)}><span aria-hidden="true">›</span> <span className="agentcol-fold__word">Show the agent</span> <span>{agent?.name || "Agent"}</span><Tag state={state}>{label}</Tag>{held && <span>Answer needed</span>}</button></div>}
-    <section className={`agentcol ${folded ? "agentcol--folded" : ""}`} aria-label="Agent" ref={root} hidden={folded} data-testid="agent-column" data-talking={turns.length ? "true" : undefined}>
-      <header className="agentcol__head">
-        <span className="avatar avatar--agent" aria-hidden="true">{agent.initials || "AI"}</span>
+  const promptsBusy = (composer && composer.kind !== "run" ? busyOf(composer, turns) || Boolean(beat) : Boolean(beat)) || Boolean(modalWhy) || Boolean(evidenceHold);
+  const place = pl?.place || "dock";
+  const rect = floating ? pl.rect : null;
+  const tool = (testId, label, icon, onClick) => (
+    <button type="button" className="agentcol__tool" aria-label={label} title={label} aria-disabled={pl.story ? "true" : undefined} aria-describedby={pl.story ? `${soHint}-story` : undefined}
+      onClick={() => { if (!pl.story) onClick(); }} data-testid={testId}><Icon d={icon} /></button>
+  );
+  const section = (
+    <section className={`agentcol ${folded ? "agentcol--folded" : ""}${floating ? " agentcol--floating" : ""}${inWindow ? " agentcol--window" : ""}${showSteps ? "" : " agentcol--result-only"}`} aria-label="Agent" ref={root} hidden={folded} data-testid="agent-column" data-talking={turns.length ? "true" : undefined}
+      data-place={pl ? place : undefined} style={rect ? { left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.w}px`, height: `${rect.h}px` } : undefined}>
+      <header className="agentcol__head" data-testid="agent-head" onPointerDown={pl ? (e) => pl.headerDown(e) : undefined}
+        onDoubleClick={floating ? (e) => { if (!e.target.closest?.("button, a, input, select, label")) pl.dock(); } : undefined}>
+        <Mark working={busyOf(composer, turns) || Boolean(live?.playing)} />
         <p className="agentcol__who"><b>{agent.name || "agent"}</b>{agent.actingFor ? <> acting for {agent.actingFor}</> : null}</p>
-        <Tag state={state} testId="agent-status">{label}</Tag>
-        <button type="button" className="agentcol__fold" aria-label="Fold the agent" aria-expanded="true" onClick={() => setFolded(true)}>‹</button>
+        {!consumer && pl?.view !== "console" && <Tag state={state} testId="agent-status">{label}</Tag>}
+        {pl && pl.detailsView && place === "dock" && pl.wide && (
+          <span className="agentcol__tools" role="group" aria-label="Where the agent sits">
+            {tool("agent-float", "Float the agent over the page", FLOAT_IC, () => pl.float())}
+            {tool("agent-popout", "Open the agent in its own window", POP_IC, () => pl.popOut())}
+            <span id={`${soHint}-story`} className="sr-only">{pl.story ? STORY_WHY : ""}</span>
+          </span>
+        )}
+        {pl && place !== "dock" && (
+          <button type="button" className="agentcol__putback" aria-label="Put the agent back in the page" onClick={() => pl.dock()} data-testid="agent-putback"><Icon d={DOCK_IC} /><span>Put back</span></button>
+        )}
+        {place === "dock" && <button type="button" className="agentcol__fold" aria-label="Fold the agent" aria-expanded="true" onClick={() => setFolded(true)}>‹</button>}
       </header>
+      {/* criteria 24-25: steps or result only, and Start over; both stay usable while a beat is open */}
+      <div className="agentcol__controls">
+        {/* Owner 2026-12-08: no separate Start over button — the Top Menu Reset starts over in
+            every wired chat (criterion 25). The Start over handler (above) still serves the
+            bridge event; soHint only stays as the sr-only explanation of that path. */}
+        <span id={soHint} className="sr-only">{soWhy}</span>
+        {stepsControl && <label className="agentcol__switch">
+          <input type="checkbox" role="switch" checked={showSteps} onChange={toggleSteps} aria-disabled={stepsForced ? "true" : undefined} data-testid="steps-switch" />
+          <span className="agentcol__track" aria-hidden="true" />
+          <span>Show each step</span>
+        </label>}
+      </div>
+      <span className="sr-only" role="status" data-testid="start-over-announce">{soSaid}</span>
+      {soNote && <p className="agentcol__note notice" data-tone="warn" role="status" data-testid="start-over-note"><span className="notice__body">{soNote}</span></p>}
+      {floating && EDGES.map((d) => <span key={d} className="agentcol__edge" data-edge={d} aria-hidden="true" onPointerDown={(e) => pl.edgeDown(e, d)} />)}
       {/* the status region is always mounted, so the first announcement (the text appearing in an existing region) is spoken */}
       <span className="sr-only" role="status" data-testid="now-announce">{now ? now.announce : ""}</span>
       {/* The Now line shares the dock with the approval, prompts and composer, so the chat never ends under them. */}
@@ -416,31 +757,54 @@ export default function AgentColumn({ agent, status = "ready", now, beat, starte
           {start ? (
             starter && starter.title ? (
               <div className="starters" data-testid="starters">
-                <span className="avatar avatar--agent avatar--big" aria-hidden="true">{agent.initials || "AI"}</span>
+                <Mark big />
                 <h2 className="starters__title"><span className="step-num" aria-hidden="true">1</span>{starter.title}</h2>
                 <p className="ev-muted">{starter.blurb}</p>
               </div>
             ) : starter
           ) : (
             <ol className="turns" aria-label="Conversation" aria-live="polite" aria-relevant="additions" data-testid="turns">
-              {turns.map((t, index) => (renderTurn ? renderTurn(t) : <DefaultTurn key={t.id} t={t} newest={index === turns.length - 1} />))}
+              {turns.map((t, index) => {
+                // Kit round 6 (item 11): the column owns the working state. The newest turn works while its run is pending or still being revealed.
+                const newest = index === turns.length - 1;
+                const thinking = Boolean(t && t.working) || (newest && Boolean(live?.playing));
+                if (!renderTurn) return <DefaultTurn key={t.id} t={t} newest={newest} showSteps={showSteps} thinking={thinking} consumer={consumer} />;
+                return renderTurn(t, { showSteps, thinking, stepsNode: stepsNodeOf(t.steps, showSteps, consumer), mark: <Mark working={thinking} />, consumer });
+              })}
             </ol>
           )}
         </div>
       </div>
       {/* the foot (chips or the lab's note), the picker and the composer sit in one dock, pinned to the window's bottom edge on the tall column, so none can cover another */}
       <div className="agentcol__dock">
-        {beat && <div className="agentcol__beat" ref={beatDock}>{beat}</div>}
+        {beat && <div className="agentcol__beat" ref={beatDock}><BeatHost.Provider value={beatHost}>{beat}</BeatHost.Provider></div>}
         {now && <p className="agentcol__now now" data-state={now.state} data-testid="now-line"><span className="agentcol__now-k">{now.word}</span> <span>{now.text}</span></p>}
         <span className="sr-only" role="status" data-testid="jump-announce">{missed > 0 || behind ? `New reply${arrivals > 1 ? ` (${arrivals})` : ""}. Jump to latest is available.` : ""}</span>
         {(missed > 0 || behind) && (
           <button type="button" className="agentcol__jump" onClick={jump} data-testid="jump-latest">{missed > 0 ? `${missed} new` : "New reply"} · Jump to latest</button>
         )}
-        {foot ? <div className="agentcol__foot">{foot}</div> : chips && chips.items.length > 0 && <Chips chips={chips} used={used} busy={composer && composer.kind !== "run" ? busyOf(composer, turns) || Boolean(beat) : Boolean(beat)} focusInput={composer && composer.kind !== "run" ? focusInput : null} />}
-        {picker && <Picker picker={picker} used={used} busy={composer && composer.kind !== "run" ? busyOf(composer, turns) || Boolean(beat) : Boolean(beat)} focusInput={composer && composer.kind !== "run" ? focusInput : null} />}
-        {composer && <div className="agentcol__compose"><Composer composer={composer} turns={turns} inputRef={inputRef} beatOpen={Boolean(beat)} /></div>}
+        {panel && <div className="agentcol__panel" data-testid="agent-panel-slot">{panel}</div>}
+        {foot ? <div className="agentcol__foot">{foot}</div> : chips && chips.items.length > 0 && <Chips chips={chips} used={used} busy={promptsBusy} focusInput={composer && composer.kind !== "run" ? focusInput : null} />}
+        {picker && <Picker picker={picker} used={used} busy={promptsBusy} focusInput={composer && composer.kind !== "run" ? focusInput : null} fillInput={fillInput} />}
+        {composer && <div className="agentcol__compose"><Composer composer={{ ...composer, pickerRef: fillPicker }} turns={turns} inputRef={inputRef} beatOpen={Boolean(beat)} blockedReason={modalWhy} evidenceHold={evidenceHold?.reason} preset={pendingPreset} /></div>}
       </div>
     </section>
+  );
+  return (
+    <>
+    {folded && <div className="agentcol-fold" data-testid="agent-fold"><button ref={unfoldButton} type="button" aria-expanded="false" aria-label={`Show the agent — ${agent?.name || "agent"}`} onClick={() => held ? openHeld() : setFolded(false)}><span aria-hidden="true">›</span> <span className="agentcol-fold__word">Show the agent</span> <span>{agent?.name || "Agent"}</span><Tag state={state}>{label}</Tag>{held && <span>Answer needed</span>}</button></div>}
+    {pl && place !== "dock" && (
+      <div className="agentcol-away" data-testid="agent-away" hidden={pl.dragging}>
+        <button ref={awayButton} type="button" aria-label={`Put the agent back. ${held ? "Held" : label}. ${agent?.name || "Agent"}`} onClick={() => pl.dock()}>
+          <Tag state={held ? "warn" : state}>{held ? "Held" : label}</Tag>
+          <span className="agentcol-away__where">{inWindow ? "In its own window" : "Floating"}</span>
+          <span>Put it back</span>
+          <span className="agentcol-away__name">{agent?.name || "Agent"}</span>
+        </button>
+      </div>
+    )}
+    <div className="agentcol-home" ref={home} style={{ display: "contents" }} />
+    {host ? createPortal(section, host) : section}
     </>
   );
 }

@@ -18,13 +18,19 @@ describe("vendored diagram-kit", () => {
     const pins = pinsOf(path.join(dir, "diagram-kit.sha256"));
     expect(pins.map(([, f]) => f).sort()).toEqual(["DiagramKit.jsx", "DiagramKit.test.jsx", "diagram-kit.css", "diagramKit.js", "diagramKit.test.js"]);
     for (const [h, f] of pins) expect(hash(path.join(dir, f)), f).toBe(h);
-    expect(fs.readdirSync(dir).sort()).toEqual(["DiagramKit.jsx", "DiagramKit.test.jsx", "animation", "diagram-kit.css", "diagram-kit.sha256", "diagramKit.js", "diagramKit.test.js"]);
+    expect(fs.readdirSync(dir).sort()).toEqual(["DiagramKit.jsx", "DiagramKit.test.jsx", "README.md", "animation", "controls", "diagram-kit-copy.sha256", "diagram-kit.css", "diagram-kit.sha256", "diagramKit.js", "diagramKit.test.js"]);
   });
   it("its animation folder matches animation/animation.sha256", () => {
     const anim = path.join(dir, "animation");
     const pins = pinsOf(path.join(anim, "animation.sha256"));
     expect(pins.map(([, f]) => f).sort()).toEqual(["ArrowAnimation.jsx", "ArrowAnimation.test.js", "arrowPlayer.js", "arrowPlayer.test.js"]);
     for (const [h, f] of pins) expect(hash(path.join(anim, f)), f).toBe(h);
-    expect(fs.readdirSync(anim).sort()).toEqual(["ArrowAnimation.jsx", "ArrowAnimation.test.js", "animation.sha256", "arrowPlayer.js", "arrowPlayer.test.js"]);
+    expect(fs.readdirSync(anim).sort()).toEqual(["ArrowAnimation.jsx", "ArrowAnimation.test.js", "README.md", "animation.sha256", "arrowPlayer.js", "arrowPlayer.test.js"]);
+  });
+  it("its supplemental README and optional controls pin names their source commit and every copied file", () => {
+    const text = fs.readFileSync(path.join(dir, "diagram-kit-copy.sha256"), "utf8");
+    expect(text.split("\n")[0]).toContain("curtismu7/AI-DEMO-Standalone dc1afebee29d20fe47fc86f67ef343f3d44a6f20");
+    for (const [h, f] of pinsOf(path.join(dir, "diagram-kit-copy.sha256"))) expect(hash(path.join(dir, f)), f).toBe(h);
+    expect(pinsOf(path.join(dir, "diagram-kit-copy.sha256")).map(([, f]) => f).sort()).toEqual(["README.md", "animation/README.md", ...fs.readdirSync(path.join(dir, "controls")).map((f) => `controls/${f}`)].sort());
   });
 });

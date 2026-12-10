@@ -50,6 +50,8 @@ describe.each([["mock"], ["real"]])("every agent and action, %s", (mode) => {
         expect(d.text, where).toContain(r.evaluation.reasonCode);
         expect(d.text, where).toContain(`native answer: ${r.outcome.native}`);
         expect(replyOf(r).text, where).toContain(r.evaluation.reason);
+        // The prompt's reply names the actual action this run judged (masked by the server), not merely that a hook ran.
+        expect(replyOf(r).text, where).toContain(r.dialog.action);
         // the stage that decided carries the decision, and the last stage what the agent was told
         if (r.evaluation.decision === "deny" && !r.evaluation.noVerdict) expect(hops.some((h) => h.verdict === "deny"), where).toBe(true);
         expect(hops.at(-1).verdict, where).toBe(r.outcome.native === "deny" ? "deny" : "ok");
