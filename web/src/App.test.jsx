@@ -75,7 +75,8 @@ const actPending = async (release) => { await act(async () => { release(); }); }
 let storyCache = null;
 const runAction = async (id) => {
   // A new pick is locked while the previous one types or runs; finish that turn before picking again.
-  await waitFor(() => expect(screen.queryByTestId("wtt-select:not([disabled])") || !screen.queryByTestId("wtt-select")).toBeTruthy(), T);
+  const waitingPicker = screen.queryByTestId("wtt-select");
+  await waitFor(() => expect(!waitingPicker || !waitingPicker.disabled).toBe(true), T);
   if (screen.queryByTestId("cursor-window")) return click(`cw-sc-${id}`);
   const wtt = screen.queryByTestId("wtt-select");
   if (wtt) { await userEvent.selectOptions(wtt, id); await waitFor(() => expect(wtt.disabled).toBe(false), T); return; }
@@ -751,6 +752,7 @@ describe("run observability (rule 27)", () => {
     await mount();
     await click("ev-agent-codex");
     await runAction("secret-prompt");
+    await screen.findByTestId("panel-logs", {}, T);
     await click("panel-logs"); // the run's record is the evidence column's Logs view (owner 2026-12-03); it stays open for the next run
     const panel = await screen.findByTestId("run-observability", {}, T);
     expect(within(panel).getByTestId("ro-basis")).toHaveTextContent(/Simulated/);
@@ -1322,7 +1324,7 @@ describe("second review of PR #53", () => {
 
   it("7: the audit trail says it is loading, then shows every row the server keeps", async () => {
     await mount(); await click("ev-agent-codex");
-    for (let i = 0; i < 10; i += 1) { await runAction("benign"); await waitFor(() => expect(screen.getByTestId("verdict-word")).toHaveTextContent("ALLOW"), T); }
+    for (let i = 0; i < 10; i += 1) { await runAction("benign"); await waitFor(() => expect(screen.getAllByTestId("turn-answer")).toHaveLength(i + 1), T); await waitFor(() => expect(screen.getAllByTestId("turn-answer")[i]).toHaveTextContent("ALLOW"), T); }
     let open; const inner = globalThis.fetch;
     globalThis.fetch = (u, init = {}) => (String(u).endsWith("/api/audit") ? new Promise((r) => { open = () => r(inner(u, init)); }) : inner(u, init));
     undo.push(() => { globalThis.fetch = inner; });

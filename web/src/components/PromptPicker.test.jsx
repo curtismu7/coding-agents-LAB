@@ -22,8 +22,8 @@ const story = {
   claimLabel: "SIMULATED",
   defaultConfig: {},
 };
-const result = (s) => ({
-  agent: "codex", agentName: "Codex", scenario: s.id, installed: true, covered: true, mode: "mock", kind: s.kind,
+const result = (s, agentId = "copilot") => ({
+  agent: agentId, agentName: agentId === "codex" ? "Codex" : "GitHub Copilot", scenario: s.id, installed: true, covered: true, mode: "mock", kind: s.kind,
   evaluation: { decision: "allow", reasonCode: "ALLOW-TEST", reason: "The test rule allowed this action.", findings: [] },
   outcome: { native: "allow" }, native: {}, channel: { event: "beforeToolExecution" }, dialog: { state: "proceeds", title: "Codex", heading: "Test result", action: s.call.command || s.call.path || s.call.text || s.call.tool, message: "Allowed", buttons: ["OK"], note: "" },
   call: s.call, hookRequest: {}, identity: { identity: "developer", device: "test", fingerprint: "f" }, certSubject: "test", hops: [], obs: null,
@@ -36,15 +36,18 @@ const mount = async () => {
 };
 const timers = async (ms) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
 
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("the only prompt chooser fills and sends the shared chat", () => {
-  beforeEach(() => { vi.useFakeTimers(); });
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
+  });
 
   it("has no Try one chips; every prompt family is in the drop-down and a pick is typed, held 600ms, then sent once", async () => {
-    const evaluate = vi.spyOn(api, "postJson").mockImplementation(async (_url, body) => ({ ok: true, body: result(scenarios.find((s) => s.id === body.scenario)) }));
+    const evaluate = vi.spyOn(api, "postJson").mockImplementation(async (_url, body) => ({ ok: true, body: result(scenarios.find((s) => s.id === body.scenario), body.agent) }));
     const input = await mount();
-    vi.spyOn(window, "matchMedia").mockImplementation(() => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.mocked(window.matchMedia).mockImplementation(() => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     expect(screen.queryByTestId("wtt")).toBeNull();
     expect(screen.queryByText("Try one")).toBeNull();
     const options = [...screen.getByTestId("wtt-select").querySelectorAll("option[value]:not([value=''])")];
@@ -69,9 +72,9 @@ describe("the only prompt chooser fills and sends the shared chat", () => {
   });
 
   it("editing or clearing a picked prompt cancels its send; typed text still needs Send or Enter", async () => {
-    const evaluate = vi.spyOn(api, "postJson").mockImplementation(async (_url, body) => ({ ok: true, body: result(scenarios.find((s) => s.id === body.scenario) || scenarios[5]) }));
+    const evaluate = vi.spyOn(api, "postJson").mockImplementation(async (_url, body) => ({ ok: true, body: result(scenarios.find((s) => s.id === body.scenario) || scenarios[5], body.agent) }));
     const input = await mount();
-    vi.spyOn(window, "matchMedia").mockImplementation(() => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.mocked(window.matchMedia).mockImplementation(() => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     fireEvent.change(screen.getByTestId("wtt-select"), { target: { value: "benign" } });
     await timers(50);
     fireEvent.change(input, { target: { value: "my edited prompt" } });
@@ -92,7 +95,7 @@ describe("the only prompt chooser fills and sends the shared chat", () => {
   it("a cleared picked prompt never sends", async () => {
     const evaluate = vi.spyOn(api, "postJson").mockResolvedValue({ ok: true, body: result(scenarios[5]) });
     const input = await mount();
-    vi.spyOn(window, "matchMedia").mockImplementation(() => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    vi.mocked(window.matchMedia).mockImplementation(() => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
     fireEvent.change(screen.getByTestId("wtt-select"), { target: { value: "benign" } });
     expect(input).toHaveValue("Run npm test"); // reduced motion: all the words land together, then the same 600ms hold
     fireEvent.change(input, { target: { value: "" } });
