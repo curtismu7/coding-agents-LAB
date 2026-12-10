@@ -62,8 +62,9 @@ describe("the only prompt chooser fills and sends the shared chat", () => {
     await timers(599);
     expect(evaluate).not.toHaveBeenCalled();
     await timers(1);
-    await waitFor(() => expect(evaluate).toHaveBeenCalledTimes(1));
-    expect(evaluate.mock.calls[0][1]).toMatchObject({ agent: "codex", scenario: "benign", mode: "mock" });
+    expect(evaluate).toHaveBeenCalledTimes(1);
+    expect(evaluate.mock.calls[0][1]).toMatchObject({ agent: "copilot", scenario: "benign", mode: "mock" });
+    await act(async () => { vi.useRealTimers(); });
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("npm test"));
   });
 
