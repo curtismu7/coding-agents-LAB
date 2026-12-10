@@ -8,7 +8,7 @@ import { createApp, startHttpServer } from '../src/app.js';
 import { createHealth } from '../src/health.js';
 import { createRunLog } from '../src/runObs.js';
 import { createWorkspaces } from '../src/workspaces.js';
-import { decisionOf, demoHops } from '../../web/src/evidenceHops.js';
+import { decisionOf, demoHops, replyOf } from '../../web/src/evidenceHops.js';
 
 const COMPLETED = { jsonrpc: '2.0', id: 'x', result: { kind: 'task', id: 't', status: { state: 'completed' }, artifacts: [{ parts: [{ kind: 'text', text: 'Done.' }] }] } };
 const BLOCKED = { jsonrpc: '2.0', id: 'x', error: { code: -32600, message: 'request blocked by security policy' } };
@@ -36,6 +36,8 @@ test('a gateway deny is on the AI Gateway step, the lab reading its reply is nam
     assert.ok(!hops.some((h) => h.to === 'Lab rules' || h.from === 'Lab rules'));
     assert.ok(hops.every((h) => h.source === 'real' && h.mock === false));
     assert.equal(decisionOf(r).outcome, 'DENY');
+    assert.ok(replyOf(r).text.includes(r.dialog.action));
+    assert.ok(replyOf(r).text.includes(r.evaluation.reason));
   });
 });
 
@@ -45,6 +47,8 @@ test('an allow from the gateway is ok on every step', async () => {
     assert.equal(r.evaluation.decision, 'allow');
     assert.deepEqual([...new Set(demoHops(r).map((h) => h.verdict))], ['ok']);
     assert.equal(decisionOf(r).outcome, 'PERMIT');
+    assert.ok(replyOf(r).text.includes(r.dialog.action));
+    assert.ok(replyOf(r).text.includes(r.evaluation.reason));
   });
 });
 
@@ -56,5 +60,7 @@ test('a gateway that does not answer: its call is drawn as failed, the failure p
     assert.equal(hops.find((h) => h.to === 'AI Gateway').verdict, 'error');
     assert.ok(!hops.some((h) => h.to === 'Lab rules'));
     assert.match(decisionOf(r).outcome, /^NOT CHECKED/);
+    assert.ok(replyOf(r).text.includes(r.dialog.action));
+    assert.ok(replyOf(r).text.includes(r.evaluation.reason));
   });
 });
